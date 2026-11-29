@@ -1,7 +1,7 @@
 import type { Logger } from 'pino';
-import { MAX_CV_BYTES, safeFileName, type CvState } from '../bo/cv.js';
+import { CV_EXTENSION, MAX_CV_BYTES, safeFileName, type CvState, type CvType } from '../bo/cv.js';
 import { AppError } from '../exception/app-error.js';
-import { assertPdf } from '../security/pdf-check.js';
+import { checkBiodataFile } from '../security/biodata-file-check.js';
 import type { CvService, CvTarget } from '../service/cv-service.js';
 import type { ProfileActor } from '../service/profile-service.js';
 import type { FileStorage } from '../storage/service/file-storage.js';
@@ -10,7 +10,7 @@ import type { FileStorage } from '../storage/service/file-storage.js';
  * A CV from the file's point of view. It joins the PDF check, the file storage and the database
  * and keeps them consistent, the way photos do:
  *
- * - The PDF is checked before anything is stored.
+ * - The file is checked (and a photo cleaned of its metadata) before anything is stored.
  * - The database record is written only after the file is stored, so a CV in the list always has its file.
  * - If the record cannot be written, the file just stored is deleted again.
  * - When a CV is replaced or removed, the record changes first and the old files go after. A file that
@@ -43,24 +43,27 @@ export class CvProcess {
     bytes: Buffer,
     rawName: string | undefined,
     correlationId: string,
+    declaredType: string = 'application/pdf',
   ): Promise<CvState> {
     if (bytes.length === 0 || bytes.length > MAX_CV_BYTES) throw new AppError(413, 'CV_TOO_LARGE');
     const reservation = await this.cvs.reserve(actor, target);
-    assertPdf(bytes);
-    await this.storage.put(reservation.storageKey, bytes, 'application/pdf');
+    const checked = await checkBiodataFile(bytes, declaredType);
+    const storageKey = reservation.storageKey.replace(/\.pdf$/, `.${CV_EXTENSION[checked.type]}`);
+    const placed = { ...reservation, storageKey, mimeType: checked.type };
+    await this.storage.put(storageKey, checked.bytes, checked.type);
     try {
       const change = await this.cvs.attach(
         actor,
         target,
-        reservation,
-        safeFileName(rawName),
-        bytes.length,
+        placed,
+        safeFileName(rawName, checked.type),
+        checked.bytes.length,
         correlationId,
       );
       await this.deleteQuietly(change.deleteKeys);
       return change.state;
     } catch (error) {
-      await this.deleteQuietly([reservation.storageKey]);
+      await this.deleteQuietly([storageKey]);
       throw error;
     }
   }
@@ -88,7 +91,7 @@ export class CvProcess {
     actor: ProfileActor,
     target: CvTarget,
     which: 'current' | 'replacement',
-  ): Promise<{ bytes: Buffer; fileName: string }> {
+  ): Promise<{ bytes: Buffer; fileName: string; mimeType: CvType }> {
     return this.read(await this.cvs.locate(actor, target, which));
   }
 
@@ -96,7 +99,7 @@ export class CvProcess {
   async fileOfConnection(
     actor: ProfileActor,
     candidateId: string,
-  ): Promise<{ bytes: Buffer; fileName: string }> {
+  ): Promise<{ bytes: Buffer; fileName: string; mimeType: CvType }> {
     return this.read(await this.cvs.locateForConnection(actor, candidateId));
   }
 
@@ -104,10 +107,10 @@ export class CvProcess {
     return this.cvs.infoForConnection(actor, candidateId);
   }
 
-  private async read(found: { storageKey: string; fileName: string }) {
+  private async read(found: { storageKey: string; fileName: string; mimeType: CvType }) {
     const bytes = await this.storage.get(found.storageKey);
     if (!bytes) throw new AppError(404, 'CV_NOT_FOUND');
-    return { bytes, fileName: found.fileName };
+    return { bytes, fileName: found.fileName, mimeType: found.mimeType };
   }
 
   private async deleteQuietly(keys: string[]) {

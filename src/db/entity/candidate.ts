@@ -28,4 +28,9 @@ export const candidateRow = z.object({
   // The proposal between the two, when there is one (see the list query).
   connection_status: z.enum(['in_review', 'pending', 'accepted', 'declined']).nullable().optional(),
   connection_direction: z.enum(['sent', 'received']).nullable().optional(),
+  // The client's "no, thank you", when there was one.
+  pass_reason: z.string().nullable().optional(),
+  passed_at: z.date().nullable().optional(),
+  passed_by_client: z.boolean().nullable().optional(),
+  passed_by_name: z.string().nullable().optional(),
 });

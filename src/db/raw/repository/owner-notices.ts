@@ -8,7 +8,7 @@ import type { WorkflowEvent } from '../../../bo/event.js';
  *
  * The line is one kind (`client.update`); `what` says which: status_paused, status_active, status_closed,
  * matched, unmatched, verification_revoked, payment_recorded, payment_voided, payment_amount_changed,
- * agreement_set, photo_added, photo_removed, cv_removed, review_cancelled, agent_assigned. `count` carries an amount in
+ * agreement_set, photo_added, photo_removed, cv_removed, review_cancelled, biodata_filled, agent_assigned. `count` carries an amount in
  * taka and `name` the agent's name.
  */
 export type OwnerUpdate =
@@ -27,6 +27,7 @@ export type OwnerUpdate =
   | 'cv_removed'
   | 'service_terms_recorded'
   | 'review_cancelled'
+  | 'biodata_filled'
   | 'agent_assigned';
 
 type Row = Record<string, unknown>;
@@ -86,6 +87,9 @@ async function toldBy(tx: Transaction, event: WorkflowEvent): Promise<Told[]> {
       return [{ profileId: subjectId, what: 'verification_revoked' }];
     case 'profile.review_cancelled':
       return [{ profileId: subjectId, what: 'review_cancelled' }];
+    // The adviser filled in a member's draft from the biodata file they sent: please check it and send it.
+    case 'profile.filled_by_staff':
+      return [{ profileId: subjectId, what: 'biodata_filled' }];
     case 'payment.recorded':
     case 'payment.voided':
     case 'payment.amount_changed': {

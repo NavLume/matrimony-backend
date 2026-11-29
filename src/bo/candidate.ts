@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DECLINE_REASONS } from './decline.js';
 import type { CriterionResult } from './matching.js';
 
 /**
@@ -16,7 +17,7 @@ export const MAX_PROPOSALS = 100;
 export const POOL_LIMIT = 5000;
 export const MAX_LIST = 200;
 
-export const CANDIDATE_STATES = ['proposed', 'lapsed', 'released', 'removed'] as const;
+export const CANDIDATE_STATES = ['proposed', 'lapsed', 'released', 'removed', 'passed'] as const;
 export type CandidateState = (typeof CANDIDATE_STATES)[number];
 
 export const candidateListQuerySchema = z
@@ -52,12 +53,26 @@ export interface CandidateItem {
   forward: CriterionResult[];
   reverse: CriterionResult[];
   proposedAt: string;
+  /** The client said no to this profile (state passed, or removed after a pass): when, why and who pressed it. */
+  pass: {
+    at: string;
+    reason: string | null;
+    byClient: boolean;
+    /** Staff who recorded it for the client; null when the client did it. */
+    by: string | null;
+  } | null;
   /** The proposal (connection request) between the client and this candidate, if there is one. */
   connection: {
     status: 'in_review' | 'pending' | 'accepted' | 'declined';
     direction: 'sent' | 'received';
   } | null;
 }
+
+/** Saying "no, thank you" to a released profile: the reason is optional (see bo/decline.ts). */
+export const passInputSchema = z
+  .object({ reason: z.enum(DECLINE_REASONS, fail('invalidOption')).optional() })
+  .strict();
+export type PassInput = z.output<typeof passInputSchema>;
 
 export interface CandidateList {
   items: CandidateItem[];

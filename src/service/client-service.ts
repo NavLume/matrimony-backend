@@ -104,8 +104,12 @@ export class ClientService {
     };
   }
 
-  async save(actor: ProfileActor, profileId: string, input: ClientInput) {
-    return this.after(actor, profileId, await this.profiles.saveClient(actor, profileId, input));
+  async save(actor: ProfileActor, profileId: string, input: ClientInput, correlationId = '') {
+    return this.after(
+      actor,
+      profileId,
+      await this.profiles.saveClient(actor, profileId, input, correlationId),
+    );
   }
 
   async submit(actor: ProfileActor, profileId: string, version: number, correlationId: string) {

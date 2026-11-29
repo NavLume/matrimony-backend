@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { canManage, isStaff } from '../bo/access.js';
-import type { CvInfo, CvRecord, CvState } from '../bo/cv.js';
+import type { CvInfo, CvRecord, CvState, CvType } from '../bo/cv.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import type { CvProfile } from '../db/raw/repository/cv-repository.js';
 import type { CvDbService, CvUnit } from '../db/service/cv-db-service.js';
@@ -22,6 +22,8 @@ export interface CvReservation {
   storageKey: string;
   /** A member's own upload waits for a reviewer; staff uploading for an assisted client publish at once. */
   status: 'pending' | 'published';
+  /** The file's checked type; a PDF unless the process says otherwise. */
+  mimeType?: CvType;
 }
 
 /** The new state of a profile's CVs, and the files that no longer belong to anything. */
@@ -34,6 +36,7 @@ const info = (cv: CvRecord): CvInfo => ({
   id: cv.id,
   fileName: cv.fileName,
   byteSize: cv.byteSize,
+  mimeType: cv.mimeType,
   uploadedAt: cv.uploadedAt,
   uploadedByStaff: cv.uploadedByStaff,
 });
@@ -122,6 +125,7 @@ export class CvService {
         storageKey: reservation.storageKey,
         fileName,
         byteSize,
+        mimeType: reservation.mimeType ?? 'application/pdf',
         status: reservation.status,
         uploadedBy: actor.accountId,
       });
@@ -186,7 +190,7 @@ export class CvService {
     actor: ProfileActor,
     target: CvTarget,
     which: 'current' | 'replacement',
-  ): Promise<{ storageKey: string; fileName: string }> {
+  ): Promise<{ storageKey: string; fileName: string; mimeType: CvType }> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, target, false);
       const live = await unit.live(actor.agencyId, profile.id);
@@ -195,7 +199,7 @@ export class CvService {
           ? live.find((c) => c.status === 'published')
           : live.find((c) => c.status === 'pending' || c.status === 'rejected');
       if (!cv) throw new AppError(404, 'CV_NOT_FOUND');
-      return { storageKey: cv.storageKey, fileName: cv.fileName };
+      return { storageKey: cv.storageKey, fileName: cv.fileName, mimeType: cv.mimeType };
     });
   }
 
@@ -206,7 +210,7 @@ export class CvService {
   async locateForConnection(
     actor: ProfileActor,
     candidateId: string,
-  ): Promise<{ storageKey: string; fileName: string }> {
+  ): Promise<{ storageKey: string; fileName: string; mimeType: CvType }> {
     if (actor.role !== 'member' && actor.role !== 'guardian')
       throw new AppError(403, 'ROLE_FORBIDDEN');
     return this.db.inTransaction(actor.agencyId, async (unit) => {
@@ -222,7 +226,7 @@ export class CvService {
       }
       const cv = await unit.published(actor.agencyId, other.id);
       if (!cv) throw new AppError(404, 'CV_NOT_FOUND');
-      return { storageKey: cv.storageKey, fileName: cv.fileName };
+      return { storageKey: cv.storageKey, fileName: cv.fileName, mimeType: cv.mimeType };
     });
   }
 

@@ -29,6 +29,7 @@ import { ConnectionService } from '../../src/service/connection-service.js';
 import { MatchService } from '../../src/service/match-service.js';
 import { ProfileService, type ProfileActor } from '../../src/service/profile-service.js';
 import { ReviewService } from '../../src/service/review-service.js';
+import { readyForMatching } from './matching-ready.js';
 
 // Needs only PostgreSQL. The database must be the isolated test one.
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -140,7 +141,11 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
         },
       }),
     );
-    const sent = await profiles.submit(me.actor, saved.profile!.version, 'c');
+    const sent = await profiles.submit(
+      me.actor,
+      await readyForMatching(admin, saved.profile!.id),
+      'c',
+    );
     await reviews.approve(
       inAgency === agencyId ? boss.actor : foreignBoss.actor,
       sent.pendingReview!.id,
@@ -167,7 +172,7 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
     const sent = await clients.submit(
       boss.actor,
       created.id,
-      created.detail.state.profile!.version,
+      await readyForMatching(admin, created.id),
       'c',
     );
     await reviews.approve(boss.actor, sent.state.pendingReview!.id, {}, 'c');
@@ -902,4 +907,119 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       refused(404, 'PROFILE_NOT_FOUND'),
     );
   });
+
+  // 29 November 2026: a member can say "no, thank you" (G3) and marks a profile seen when first opened (G5).
+  const windowOf = async (who: { actor: ProfileActor }) =>
+    (await matches.page(who.actor, matchQuerySchema.parse({ limit: 50 }))).items;
+
+  await t.test(
+    'a profile is "new" until the member first opens it, and only the first opening counts',
+    async () => {
+      const me = await member('Seen Sami', 'male');
+      const her = await member('Seen Sara', 'female');
+      await release(me.profileId, her.profileId);
+      const before = (await windowOf(me)).find((i) => i.candidateId === her.profileId);
+      assert.equal(before?.seenAt, null);
+
+      await candidates.seenOwn(me.actor, her.profileId);
+      const first = (await windowOf(me)).find((i) => i.candidateId === her.profileId)?.seenAt;
+      assert.ok(first);
+      await candidates.seenOwn(me.actor, her.profileId);
+      assert.equal(
+        (await windowOf(me)).find((i) => i.candidateId === her.profileId)?.seenAt,
+        first,
+      );
+
+      // Opening someone outside the window marks nothing and fails nobody; staff cannot mark it.
+      const stranger = await member('Seen Stranger', 'female');
+      await candidates.seenOwn(me.actor, stranger.profileId);
+      await assert.rejects(
+        candidates.seenOwn(boss.actor, her.profileId),
+        refused(403, 'FORBIDDEN'),
+      );
+    },
+  );
+
+  await t.test(
+    'a member says no, thank you: the profile leaves the window and is never proposed again',
+    async () => {
+      const me = await member('Pass Parvez', 'male');
+      const her = await member('Pass Puja', 'female');
+      await release(me.profileId, her.profileId);
+      await candidates.passOwn(me.actor, her.profileId, { reason: 'other' }, 'c');
+      assert.equal(
+        (await windowOf(me)).some((i) => i.candidateId === her.profileId),
+        false,
+      );
+      const [row] = (
+        await admin.query(
+          `SELECT state, pass_reason, passed_by_client FROM matrimony.client_candidates
+          WHERE client_profile_id = $1 AND candidate_profile_id = $2`,
+          [me.profileId, her.profileId],
+        )
+      ).rows;
+      assert.deepEqual(
+        [row.state, row.pass_reason, row.passed_by_client],
+        ['passed', 'other', true],
+      );
+
+      // A second "no", or one for a profile not in the window, is refused.
+      await assert.rejects(candidates.passOwn(me.actor, her.profileId, {}, 'c'));
+      // Matching again never brings it back.
+      await candidates.generate(boss.actor, me.profileId);
+      assert.equal(
+        (await windowOf(me)).some((i) => i.candidateId === her.profileId),
+        false,
+      );
+
+      // Staff put it back when the member changes their mind; the answer is cleared.
+      await candidates.unpass(boss.actor, me.profileId, her.profileId, 'c');
+      assert.equal(
+        (await windowOf(me)).some((i) => i.candidateId === her.profileId),
+        true,
+      );
+      const [back] = (
+        await admin.query(
+          `SELECT state, pass_reason, passed_at FROM matrimony.client_candidates
+          WHERE client_profile_id = $1 AND candidate_profile_id = $2`,
+          [me.profileId, her.profileId],
+        )
+      ).rows;
+      assert.deepEqual([back.state, back.pass_reason, back.passed_at], ['released', null, null]);
+
+      // Staff can record the "no" for the client, marked as not pressed by the client.
+      await candidates.pass(boss.actor, me.profileId, her.profileId, {}, 'c');
+      const [byStaff] = (
+        await admin.query(
+          `SELECT state, passed_by_client FROM matrimony.client_candidates
+          WHERE client_profile_id = $1 AND candidate_profile_id = $2`,
+          [me.profileId, her.profileId],
+        )
+      ).rows;
+      assert.deepEqual([byStaff.state, byStaff.passed_by_client], ['passed', false]);
+    },
+  );
+
+  await t.test(
+    'a member who said no can still accept when that person asks them, and the pair connects',
+    async () => {
+      const me = await member('Change Chayan', 'male');
+      const her = await member('Change Champa', 'female');
+      await release(me.profileId, her.profileId);
+      await release(her.profileId, me.profileId);
+      await candidates.passOwn(me.actor, her.profileId, {}, 'c');
+
+      const asked = await ask(her.actor, me.profileId);
+      await connections.respond(me.actor, asked.connectionId, true, 'c');
+      assert.equal((await connectionRows(me.profileId, her.profileId))[0].status, 'accepted');
+      const [row] = (
+        await admin.query(
+          `SELECT state, pass_reason, passed_at FROM matrimony.client_candidates
+          WHERE client_profile_id = $1 AND candidate_profile_id = $2`,
+          [me.profileId, her.profileId],
+        )
+      ).rows;
+      assert.deepEqual([row.state, row.pass_reason, row.passed_at], ['released', null, null]);
+    },
+  );
 });

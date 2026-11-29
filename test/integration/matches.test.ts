@@ -31,6 +31,7 @@ import { MatchService } from '../../src/service/match-service.js';
 import { ProfileService, type ProfileActor } from '../../src/service/profile-service.js';
 import { ReviewService } from '../../src/service/review-service.js';
 import { LocalFileStorage } from '../../src/storage/repository/local-file-storage.js';
+import { readyForMatching } from './matching-ready.js';
 
 // Needs only PostgreSQL. The database must be the isolated test one.
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -131,7 +132,7 @@ await test("a member's matches on real PostgreSQL", async (t) => {
     const sent = await clients.submit(
       boss.actor,
       created.id,
-      created.detail.state.profile!.version,
+      await readyForMatching(admin, created.id),
       'c',
     );
     await reviews.approve(boss.actor, sent.state.pendingReview!.id, {}, 'c');
@@ -147,7 +148,11 @@ await test("a member's matches on real PostgreSQL", async (t) => {
         contact: { phone: '+8801711111111' },
       }),
     );
-    const sent = await profiles.submit(me.actor, saved.profile!.version, 'c');
+    const sent = await profiles.submit(
+      me.actor,
+      await readyForMatching(admin, saved.profile!.id),
+      'c',
+    );
     await reviews.approve(
       inAgency === agencyId ? boss.actor : foreignBoss.actor,
       sent.pendingReview!.id,

@@ -4,6 +4,7 @@ const infoOf = (cv: CvInfo) => ({
   id: cv.id,
   fileName: cv.fileName,
   byteSize: cv.byteSize,
+  mimeType: cv.mimeType,
   uploadedAt: cv.uploadedAt,
   uploadedByStaff: cv.uploadedByStaff,
 });

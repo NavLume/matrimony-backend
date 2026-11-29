@@ -7,6 +7,7 @@ import {
   type CandidateList,
   type CandidateListQuery,
   type GenerationResult,
+  type PassInput,
 } from '../bo/candidate.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import { compareFit, pairFit } from '../bo/matching.js';
@@ -227,6 +228,96 @@ export class CandidateService {
     });
   }
 
+  /**
+   * The client says "no, thank you" to a profile in their window (spec gap G3). The profile leaves the window (its
+   * place under the cap is free again) and is never proposed again; the other family is never told, because no
+   * request was sent to them. A profile with a live proposal (asked, waiting or accepted) is answered through that
+   * proposal instead. A paused or closed client cannot answer (no new actions while the search is not live).
+   */
+  async passOwn(
+    actor: ProfileActor,
+    candidateId: string,
+    input: PassInput,
+    correlationId: string,
+  ): Promise<void> {
+    if (actor.role !== 'member') throw new AppError(403, 'FORBIDDEN');
+    await this.db.inTransaction(actor.agencyId, async (unit) => {
+      const own = await unit.ownProfile(actor.agencyId, actor.accountId);
+      if (!own) throw new AppError(404, 'PROFILE_NOT_FOUND');
+      if (own.status !== 'active') throw new AppError(409, 'PROFILE_NOT_ACTIVE');
+      await this.passFor(unit, actor, own.id, candidateId, input, true, correlationId);
+    });
+  }
+
+  /**
+   * The member opened a profile in their window (spec gap G5): it stops being "New". Only the first opening is kept;
+   * no event is recorded (it is a reading mark, not a decision). Opening one that is not in the window does nothing.
+   */
+  async seenOwn(actor: ProfileActor, candidateId: string): Promise<void> {
+    if (actor.role !== 'member') throw new AppError(403, 'FORBIDDEN');
+    await this.db.inTransaction(actor.agencyId, async (unit) => {
+      const own = await unit.ownProfile(actor.agencyId, actor.accountId);
+      if (!own) throw new AppError(404, 'PROFILE_NOT_FOUND');
+      await unit.markSeen(actor.agencyId, own.id, candidateId);
+    });
+  }
+
+  /** Staff record the client's "no, thank you" for them, when the client asked by phone or in the office. */
+  async pass(
+    actor: ProfileActor,
+    profileId: string,
+    candidateId: string,
+    input: PassInput,
+    correlationId: string,
+  ): Promise<void> {
+    this.requireStaff(actor);
+    await this.db.inTransaction(actor.agencyId, async (unit) => {
+      const client = await this.lockManaged(unit, actor, profileId);
+      await this.passFor(unit, actor, client.id, candidateId, input, false, correlationId);
+    });
+  }
+
+  /** Staff put a passed profile back into the client's window (the client changed their mind). The cap still holds. */
+  async unpass(
+    actor: ProfileActor,
+    profileId: string,
+    candidateId: string,
+    correlationId: string,
+  ): Promise<void> {
+    this.requireStaff(actor);
+    await this.db.inTransaction(actor.agencyId, async (unit) => {
+      const client = await this.lockManaged(unit, actor, profileId);
+      const settings = await this.settingsOf(unit, actor.agencyId, client.id);
+      if (settings.releasedCount >= settings.cap) throw new AppError(409, 'CAP_REACHED');
+      const back = await unit.markUnpassed(actor.agencyId, client.id, candidateId, actor.accountId);
+      if (!back) throw new AppError(404, 'CANDIDATE_NOT_FOUND');
+      await unit.appendEvent(this.event('candidates.unpassed', actor, client.id, correlationId));
+    });
+  }
+
+  private async passFor(
+    unit: CandidateUnit,
+    actor: ProfileActor,
+    clientId: string,
+    candidateId: string,
+    input: PassInput,
+    byClient: boolean,
+    correlationId: string,
+  ) {
+    const target = await unit.passTarget(actor.agencyId, clientId, candidateId);
+    if (!target || target.state !== 'released') throw new AppError(404, 'CANDIDATE_NOT_FOUND');
+    if (target.live) throw new AppError(409, 'CONNECTION_EXISTS');
+    await unit.markPassed(
+      actor.agencyId,
+      clientId,
+      candidateId,
+      input.reason ?? null,
+      actor.accountId,
+      byClient,
+    );
+    await unit.appendEvent(this.event('candidates.passed', actor, clientId, correlationId));
+  }
+
   // ------------------------------------------------------------------------------------------
 
   /** The client, locked, if this staff member may manage them. Otherwise not found. */
@@ -265,6 +356,8 @@ export class CandidateService {
       WorkflowEvent['type'],
       | 'candidates.released'
       | 'candidates.removed'
+      | 'candidates.passed'
+      | 'candidates.unpassed'
       | 'candidates.settings_changed'
       | 'candidates.ready_override'
     >,

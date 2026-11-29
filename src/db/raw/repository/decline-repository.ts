@@ -17,7 +17,7 @@ export class DeclineRepository {
 
   /**
    * The no's of one client, or of the whole agency when no client is given. A proposal counts when the person
-   * asked declined it themselves (a request the agent rejected during review was never put to them). A meeting
+   * asked declined it themselves, and so does a released profile they passed on ("no, thank you") (a request the agent rejected during review was never put to them). A meeting
    * counts when the verdict recorded for the client was "not interested".
    */
   async patterns(
@@ -31,6 +31,12 @@ export class DeclineRepository {
            FROM matrimony.interests i
           WHERE i.agency_id = $1 AND i.status = 'declined' AND i.responded_by_account_id IS NOT NULL
             AND ($2::uuid IS NULL OR i.recipient_profile_id = $2::uuid)
+         UNION ALL
+         -- A profile the client said "no, thank you" to before any request (state passed, or removed after it).
+         SELECT coalesce(c.pass_reason, 'not_given'), 'proposal'
+           FROM matrimony.client_candidates c
+          WHERE c.agency_id = $1 AND c.passed_at IS NOT NULL
+            AND ($2::uuid IS NULL OR c.client_profile_id = $2::uuid)
          UNION ALL
          SELECT coalesce(f.reason, 'not_given'), 'meeting'
            FROM matrimony.meeting_feedback f

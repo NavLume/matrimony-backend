@@ -295,6 +295,8 @@ export class MatchRepository {
       managedBy: operatorOf(row.service_mode as string | null, row.managed_for as string | null),
       connection: link && { id: link.id, status: link.status, direction: link.direction },
     };
+    // When the member first opened it (gap G5); only rows of the member's own window carry it.
+    if ('seen_at' in row) item.seenAt = (row.seen_at as string | null) ?? null;
     const has = (field: VisibleField) => visible.includes(field);
     if (has('fullName')) item.fullName = row.full_name as string;
     if (has('age')) {

@@ -40,7 +40,7 @@ export const candidateQueries = {
    AND NOT EXISTS (
      SELECT 1 FROM matrimony.client_candidates c
       WHERE c.agency_id = m.agency_id AND c.client_profile_id = $2
-        AND c.candidate_profile_id = m.id AND c.state IN ('released', 'removed'))
+        AND c.candidate_profile_id = m.id AND c.state IN ('released', 'removed', 'passed'))
  ORDER BY m.created_at DESC, m.id
  LIMIT $4`,
 
@@ -67,9 +67,11 @@ export const candidateQueries = {
         m.profession_code, m.occupation_code, m.current_district_code, m.religion_code,
         m.marital_status, m.status AS profile_status,
         x.status AS connection_status,
+        c.pass_reason, c.passed_at, c.passed_by_client, pb.display_name AS passed_by_name,
         CASE WHEN x.sender_profile_id = c.client_profile_id THEN 'sent' ELSE 'received' END AS connection_direction
    FROM matrimony.client_candidates c
    JOIN matrimony.member_profiles m ON m.agency_id = c.agency_id AND m.id = c.candidate_profile_id
+   LEFT JOIN matrimony.accounts pb ON pb.agency_id = c.agency_id AND pb.id = c.passed_by
    LEFT JOIN matrimony.interests x ON x.agency_id = c.agency_id AND x.status <> 'withdrawn'
         AND ((x.sender_profile_id = c.client_profile_id AND x.recipient_profile_id = c.candidate_profile_id)
           OR (x.recipient_profile_id = c.client_profile_id AND x.sender_profile_id = c.candidate_profile_id))
@@ -131,9 +133,45 @@ export const candidateQueries = {
  WHERE agency_id = $1 AND client_profile_id = $2 AND state = 'proposed'
    AND candidate_profile_id = ANY($3::uuid[]) RETURNING candidate_profile_id AS id`,
 
-  // The same arguments. Anything proposed, lapsed or released can be removed; removed stays removed.
+  // The same arguments. Anything proposed, lapsed, released or passed can be removed; removed stays removed.
   markRemoved: `UPDATE matrimony.client_candidates
    SET state = 'removed', decided_by = $4, decided_at = now(), updated_at = now()
- WHERE agency_id = $1 AND client_profile_id = $2 AND state IN ('proposed', 'lapsed', 'released')
+ WHERE agency_id = $1 AND client_profile_id = $2 AND state IN ('proposed', 'lapsed', 'released', 'passed')
    AND candidate_profile_id = ANY($3::uuid[]) RETURNING candidate_profile_id AS id`,
+
+  // $1 agency, $2 owner account. The member's own profile (one per owner in practice; the oldest wins).
+  ownProfile: `SELECT id, status FROM matrimony.member_profiles
+ WHERE agency_id = $1 AND owner_account_id = $2 ORDER BY created_at, id LIMIT 1`,
+
+  // $1 agency, $2 client, $3 candidate. Where the row stands, locked, and whether a request between the two is alive
+  // (asked, waiting or accepted): a profile with a live proposal is answered through that proposal, never passed.
+  passTarget: `SELECT c.state,
+        EXISTS (SELECT 1 FROM matrimony.interests x
+                 WHERE x.agency_id = c.agency_id AND x.status IN ('in_review', 'pending', 'accepted')
+                   AND ((x.sender_profile_id = c.client_profile_id AND x.recipient_profile_id = c.candidate_profile_id)
+                     OR (x.sender_profile_id = c.candidate_profile_id AND x.recipient_profile_id = c.client_profile_id)))
+          AS live
+   FROM matrimony.client_candidates c
+  WHERE c.agency_id = $1 AND c.client_profile_id = $2 AND c.candidate_profile_id = $3
+  FOR UPDATE OF c`,
+
+  // $1 agency, $2 client, $3 candidate, $4 reason or null, $5 who, $6 whether the client did it themselves.
+  markPassed: `UPDATE matrimony.client_candidates
+   SET state = 'passed', pass_reason = $4::text, passed_by = $5, passed_at = now(), passed_by_client = $6::boolean,
+       updated_at = now()
+ WHERE agency_id = $1 AND client_profile_id = $2 AND candidate_profile_id = $3 AND state = 'released'`,
+
+  // $1 agency, $2 client, $3 candidate. The member opened a profile in their window: kept once, the first time.
+  markSeen: `UPDATE matrimony.client_candidates SET seen_at = now()
+ WHERE agency_id = $1 AND client_profile_id = $2 AND candidate_profile_id = $3 AND state = 'released'
+   AND seen_at IS NULL`,
+
+  // $1 agency, $2 client, $3 candidate, $4 who. Back into the window; only while the profile is still published.
+  markUnpassed: `UPDATE matrimony.client_candidates c
+   SET state = 'released', pass_reason = NULL, passed_by = NULL, passed_at = NULL, passed_by_client = NULL,
+       decided_by = $4, decided_at = now(), updated_at = now()
+  FROM matrimony.member_profiles m
+ WHERE c.agency_id = $1 AND c.client_profile_id = $2 AND c.candidate_profile_id = $3 AND c.state = 'passed'
+   AND m.agency_id = c.agency_id AND m.id = c.candidate_profile_id AND m.status = 'active'
+ RETURNING c.candidate_profile_id AS id`,
 };

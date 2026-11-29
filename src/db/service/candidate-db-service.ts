@@ -51,6 +51,27 @@ export interface CandidateUnit {
     ids: readonly string[],
     accountId: string,
   ): Promise<string[]>;
+  ownProfile(agencyId: string, accountId: string): Promise<{ id: string; status: string } | null>;
+  passTarget(
+    agencyId: string,
+    clientId: string,
+    candidateId: string,
+  ): Promise<{ state: CandidateState; live: boolean } | null>;
+  markPassed(
+    agencyId: string,
+    clientId: string,
+    candidateId: string,
+    reason: string | null,
+    accountId: string,
+    byClient: boolean,
+  ): Promise<void>;
+  markUnpassed(
+    agencyId: string,
+    clientId: string,
+    candidateId: string,
+    accountId: string,
+  ): Promise<boolean>;
+  markSeen(agencyId: string, clientId: string, candidateId: string): Promise<void>;
   readiness(agencyId: string, clientId: string): Promise<MatchingReadiness>;
   setOverride(agencyId: string, clientId: string, accountId: string, reason: string): Promise<void>;
   appendEvent(event: WorkflowEvent): Promise<void>;
@@ -89,6 +110,15 @@ export class CandidateDbService {
         repo.markReleased(tx, agencyId, clientId, ids, accountId),
       markRemoved: (agencyId, clientId, ids, accountId) =>
         repo.markRemoved(tx, agencyId, clientId, ids, accountId),
+      ownProfile: (agencyId, accountId) => repo.ownProfile(tx, agencyId, accountId),
+      passTarget: (agencyId, clientId, candidateId) =>
+        repo.passTarget(tx, agencyId, clientId, candidateId),
+      markPassed: (agencyId, clientId, candidateId, reason, accountId, byClient) =>
+        repo.markPassed(tx, agencyId, clientId, candidateId, reason, accountId, byClient),
+      markUnpassed: (agencyId, clientId, candidateId, accountId) =>
+        repo.markUnpassed(tx, agencyId, clientId, candidateId, accountId),
+      markSeen: (agencyId, clientId, candidateId) =>
+        repo.markSeen(tx, agencyId, clientId, candidateId),
       readiness: (agencyId, clientId) => repo.readiness(tx, agencyId, clientId),
       setOverride: (agencyId, clientId, accountId, reason) =>
         repo.setOverride(tx, agencyId, clientId, accountId, reason),

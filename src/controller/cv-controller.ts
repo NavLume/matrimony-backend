@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { CV_TYPE, MAX_CV_BYTES, reviewCvSchema } from '../bo/cv.js';
+import { CV_TYPES, MAX_CV_BYTES, isWordType, reviewCvSchema, type CvType } from '../bo/cv.js';
 import { AppError } from '../exception/app-error.js';
 import { cvInfoResponse, cvStateResponse } from '../factory/cv-response.js';
 import type { CvProcess } from '../process/cv-process.js';
@@ -15,24 +15,32 @@ const candidateParams = z.object({ candidateId: z.uuid() });
 const whichQuery = z.object({ which: z.enum(['current', 'replacement']).default('current') });
 
 /**
- * The body must be a PDF by its declared type as well as its bytes. Other upload types are parsed
- * by other routes' parsers (photos), so the type is checked here too.
+ * The body is the file itself: a PDF, a JPEG or PNG photo, or a Word document, by its declared type (the bytes are
+ * checked again in the process). JPEG and PNG bodies come through the photo routes' parser, which reads them the same
+ * way, so the type is checked here too.
  */
-const pdfBody = (req: { body: unknown; headers: Record<string, unknown> }): Buffer => {
+const fileBody = (req: {
+  body: unknown;
+  headers: Record<string, unknown>;
+}): { bytes: Buffer; type: string } => {
   const declared = String(req.headers['content-type'] ?? '').toLowerCase();
-  if (!Buffer.isBuffer(req.body) || !declared.startsWith(CV_TYPE)) {
+  if (!Buffer.isBuffer(req.body) || !CV_TYPES.some((type) => declared.startsWith(type))) {
     throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE');
   }
-  return req.body;
+  return { bytes: req.body, type: declared };
 };
 
-/** A CV file goes out with headers that keep a browser from running or guessing at anything in it. */
-function sendPdf(reply: FastifyReply, file: { bytes: Buffer; fileName: string }) {
+/**
+ * A CV file goes out with headers that keep a browser from running or guessing at anything in it. PDFs and photos
+ * may be shown in the page; Word files are always a download.
+ */
+function sendFile(reply: FastifyReply, file: { bytes: Buffer; fileName: string; mimeType: CvType }) {
+  const disposition = isWordType(file.mimeType) ? 'attachment' : 'inline';
   return reply
-    .header('content-type', CV_TYPE)
+    .header('content-type', file.mimeType)
     .header(
       'content-disposition',
-      `inline; filename="cv.pdf"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`,
+      `${disposition}; filename="biodata"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`,
     )
     .header('x-content-type-options', 'nosniff')
     .header('content-security-policy', "default-src 'none'; sandbox")
@@ -63,8 +71,9 @@ export function registerCvController(
     typeof headers['x-file-name'] === 'string' ? headers['x-file-name'] : undefined;
   const upload = { rateLimit: { max: 10, timeWindow: 60000 } };
 
+  // PDF and Word here; JPEG and PNG are read by the photo routes' parser (registered first, same 5 MB limit).
   app.addContentTypeParser(
-    CV_TYPE,
+    CV_TYPES.filter((type) => !type.startsWith('image/')),
     { parseAs: 'buffer', bodyLimit: MAX_CV_BYTES },
     (_req, body, done) => done(null, body),
   );
@@ -79,7 +88,17 @@ export function registerCvController(
     { config: { ...memberOnly, ...upload }, bodyLimit: MAX_CV_BYTES },
     async (req) => {
       return cvStateResponse(
-        await cvs.upload(actor(req), { kind: 'own' }, pdfBody(req), fileName(req.headers), req.id),
+        await (() => {
+          const body = fileBody(req);
+          return cvs.upload(
+            actor(req),
+            { kind: 'own' },
+            body.bytes,
+            fileName(req.headers),
+            req.id,
+            body.type,
+          );
+        })(),
       );
     },
   );
@@ -89,7 +108,7 @@ export function registerCvController(
   );
 
   app.get('/api/v1/me/profile/cv/file', { config: memberOnly }, async (req, reply) =>
-    sendPdf(reply, await cvs.file(actor(req), { kind: 'own' }, whichQuery.parse(req.query).which)),
+    sendFile(reply, await cvs.file(actor(req), { kind: 'own' }, whichQuery.parse(req.query).which)),
   );
 
   // ---- a connected person's CV --------------------------------------------------------------
@@ -103,7 +122,7 @@ export function registerCvController(
     '/api/v1/me/matches/:candidateId/cv/file',
     { config: memberOrGuardian },
     async (req, reply) =>
-      sendPdf(
+      sendFile(
         reply,
         await cvs.fileOfConnection(actor(req), candidateParams.parse(req.params).candidateId),
       ),
@@ -124,13 +143,15 @@ export function registerCvController(
     { config: { ...staffOnly, ...upload }, bodyLimit: MAX_CV_BYTES },
     async (req) => {
       const { profileId } = profileParams.parse(req.params);
+      const body = fileBody(req);
       return cvStateResponse(
         await cvs.upload(
           actor(req),
           { kind: 'client', profileId },
-          pdfBody(req),
+          body.bytes,
           fileName(req.headers),
           req.id,
+          body.type,
         ),
       );
     },
@@ -147,7 +168,7 @@ export function registerCvController(
   );
 
   app.get('/api/v1/staff/clients/:profileId/cv/file', { config: staffOnly }, async (req, reply) =>
-    sendPdf(
+    sendFile(
       reply,
       await cvs.file(
         actor(req),

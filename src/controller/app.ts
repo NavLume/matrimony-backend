@@ -123,6 +123,10 @@ export interface AppDependencies {
     | 'remove'
     | 'readiness'
     | 'overrideReadiness'
+    | 'pass'
+    | 'passOwn'
+    | 'seenOwn'
+    | 'unpass'
   >;
   config: AppConfig;
   logger: Logger;

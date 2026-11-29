@@ -22,6 +22,7 @@ import { ClientService } from '../../src/service/client-service.js';
 import { ProfileService, type ProfileActor } from '../../src/service/profile-service.js';
 import { ReviewService } from '../../src/service/review-service.js';
 import { LocalFileStorage } from '../../src/storage/repository/local-file-storage.js';
+import { readyForMatching } from './matching-ready.js';
 
 // Needs only PostgreSQL. The database must be the isolated test one.
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -125,7 +126,7 @@ await test('candidate lists on real PostgreSQL', async (t) => {
     const sent = await clients.submit(
       staff.actor,
       created.id,
-      created.detail.state.profile!.version,
+      await readyForMatching(admin, created.id),
       'c',
     );
     if (options.approve !== false)
@@ -278,6 +279,7 @@ await test('candidate lists on real PostgreSQL', async (t) => {
         'memberCode',
         'met',
         'occupationCode',
+        'pass',
         'professionCode',
         'profileStatus',
         'proposedAt',
@@ -502,7 +504,7 @@ await test('candidate lists on real PostgreSQL', async (t) => {
       const sent = await clients.submit(
         boss.actor,
         created.id,
-        created.detail.state.profile!.version,
+        await readyForMatching(admin, created.id),
         'c',
       );
       assert.equal(Object.keys(await states(created.id)).length, 0);
@@ -533,7 +535,7 @@ await test('candidate lists on real PostgreSQL', async (t) => {
       const secondSent = await clients.submit(
         boss.actor,
         second.id,
-        second.detail.state.profile!.version,
+        await readyForMatching(admin, second.id),
         'c',
       );
       const done = await failing.approve(boss.actor, secondSent.state.pendingReview!.id, {}, 'c');

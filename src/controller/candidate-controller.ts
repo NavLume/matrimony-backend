@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { candidateListQuerySchema } from '../bo/candidate.js';
+import { candidateListQuerySchema, passInputSchema } from '../bo/candidate.js';
 import { readinessOverrideSchema } from '../bo/readiness.js';
 import { candidateIdsSchema, settingsInputSchema } from '../bo/release.js';
 import {
@@ -32,6 +32,10 @@ export function registerCandidateController(
     | 'remove'
     | 'readiness'
     | 'overrideReadiness'
+    | 'pass'
+    | 'passOwn'
+    | 'seenOwn'
+    | 'unpass'
   >,
 ) {
   const actor = (req: {
@@ -86,6 +90,61 @@ export function registerCandidateController(
       outcomeResponse(
         await candidates.remove(actor(req), id(req), candidateIdsSchema.parse(req.body), req.id),
       ),
+  );
+
+  const pair = z.object({ profileId: z.uuid(), candidateId: z.uuid() });
+  const candidate = z.object({ candidateId: z.uuid() });
+
+  // The client's own "no, thank you" to a profile in their window.
+  app.post(
+    '/api/v1/me/matches/:candidateId/pass',
+    { config: { roles: ['member' as const] } },
+    async (req, reply) => {
+      await candidates.passOwn(
+        actor(req),
+        candidate.parse(req.params).candidateId,
+        passInputSchema.parse(req.body ?? {}),
+        req.id,
+      );
+      return reply.code(204).send();
+    },
+  );
+
+  // The member opened a profile in their window: it is no longer "New".
+  app.post(
+    '/api/v1/me/matches/:candidateId/seen',
+    { config: { roles: ['member' as const] } },
+    async (req, reply) => {
+      await candidates.seenOwn(actor(req), candidate.parse(req.params).candidateId);
+      return reply.code(204).send();
+    },
+  );
+
+  // Staff record it for the client (who asked by phone or in the office), and undo it.
+  app.post(
+    '/api/v1/staff/clients/:profileId/candidates/:candidateId/pass',
+    { config: staffOnly },
+    async (req, reply) => {
+      const { profileId, candidateId } = pair.parse(req.params);
+      await candidates.pass(
+        actor(req),
+        profileId,
+        candidateId,
+        passInputSchema.parse(req.body ?? {}),
+        req.id,
+      );
+      return reply.code(204).send();
+    },
+  );
+
+  app.post(
+    '/api/v1/staff/clients/:profileId/candidates/:candidateId/unpass',
+    { config: staffOnly },
+    async (req, reply) => {
+      const { profileId, candidateId } = pair.parse(req.params);
+      await candidates.unpass(actor(req), profileId, candidateId, req.id);
+      return reply.code(204).send();
+    },
   );
 
   app.get('/api/v1/staff/clients/:profileId/readiness', { config: staffOnly }, async (req) =>

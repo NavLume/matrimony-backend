@@ -5581,7 +5581,7 @@ paths:
     put:
       tags: [Clients]
       summary: Save an assisted client's draft
-      description: Same rules as a member's own draft. Not for a member who runs their own profile.
+      description: Same rules as a member's own draft. For a member who runs their own profile only while it is a draft or was sent back (the adviser fills it in from the biodata file the member sent; the member is told with a client_update line, what biodata_filled, and sends it themselves).
       security:
         - bearerAuth: []
       parameters:
@@ -5601,7 +5601,7 @@ paths:
         '401': { $ref: '#/components/responses/Error401' }
         '403':
           {
-            description: "PROFILE_SELF_SERVICE: staff do not edit a member's own profile.",
+            description: "PROFILE_SELF_SERVICE: a member's own profile that was already sent (waiting, live, paused, matched or closed).",
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
         '404':
@@ -5922,6 +5922,59 @@ paths:
           }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/me/matches/{candidateId}/seen:
+    post:
+      tags: [Matches]
+      summary: I opened this profile
+      description: Members only. Keeps the first time the member opened a profile in their window, so it stops being New. Opening it again, or one that is not in the window, changes nothing.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: candidateId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Kept. }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: 'PROFILE_NOT_FOUND (no own profile).',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+  /api/v1/me/matches/{candidateId}/pass:
+    post:
+      tags: [Matches]
+      summary: Say no, thank you to a suggested profile
+      description: |
+        Members only. The profile leaves the window and is never suggested again. The other family is not told (no
+        request was sent to them). A profile with a live proposal is answered through the proposal instead.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, enum: [religion, age, location, education_work, family, no_chemistry, not_ready, other, prefer_not_to_say], description: Optional and private to the agency. }
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: candidateId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Passed. }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: 'PROFILE_NOT_FOUND (no own profile), CANDIDATE_NOT_FOUND (not in the window).',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+        '409':
+          {
+            description: 'PROFILE_NOT_ACTIVE (the search is paused or closed), CONNECTION_EXISTS (a live proposal).',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
   /api/v1/me/matches/{candidateId}:
     get:
       tags: [Matches]
@@ -6261,10 +6314,14 @@ paths:
       tags: [CV]
       summary: Upload or replace my CV
       description: |
-        The request body is the PDF itself (`Content-Type: application/pdf`, at most 5 MB). The name
-        comes from `X-File-Name`, percent-encoded. It waits for review; the old CV stays published until
-        the new one is approved. Only PDF: other types, files that are not a PDF and PDFs with scripts,
-        launch actions, embedded files or submit forms are refused.
+        The request body is the file itself, at most 5 MB: a PDF, a photo of the printed biodata (JPEG or
+        PNG) or a Word document (.doc or .docx), with its `Content-Type`. The name comes from `X-File-Name`,
+        percent-encoded. It waits for review; the old file stays published until the new one is approved.
+        The bytes must match the declared type. Refused: other types (415 CV_TYPE_UNSUPPORTED or
+        UNSUPPORTED_MEDIA_TYPE), PDFs with scripts, launch actions, embedded files or submit forms and Word
+        files with macros (422 CV_ACTIVE_CONTENT), and photos that do not decode (422 CV_IMAGE_INVALID).
+        A photo is stored again upright and without its metadata (no location). While the profile is a
+        draft, the member's adviser can fill in the biodata from this file.
       security:
         - bearerAuth: []
       parameters:
@@ -6273,6 +6330,14 @@ paths:
         required: true
         content:
           application/pdf:
+            schema: { type: string, format: binary }
+          image/jpeg:
+            schema: { type: string, format: binary }
+          image/png:
+            schema: { type: string, format: binary }
+          application/msword:
+            schema: { type: string, format: binary }
+          application/vnd.openxmlformats-officedocument.wordprocessingml.document:
             schema: { type: string, format: binary }
       responses:
         '200':
@@ -6341,9 +6406,17 @@ paths:
           }
       responses:
         '200':
-          description: The PDF.
+          description: The file, with its own type (CvInfo.mimeType). PDFs and photos inline, Word files as a download.
           content:
             application/pdf:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+            application/msword:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
               schema: { type: string, format: binary }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
@@ -6383,16 +6456,24 @@ paths:
     get:
       tags: [CV]
       summary: A connected person's CV file
-      description: The PDF, only through an accepted connection. Not cached.
+      description: The file, only through an accepted connection. Not cached.
       security:
         - bearerAuth: []
       parameters:
         - { name: candidateId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         '200':
-          description: The PDF.
+          description: The file, with its own type (CvInfo.mimeType). PDFs and photos inline, Word files as a download.
           content:
             application/pdf:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+            application/msword:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
               schema: { type: string, format: binary }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
@@ -6438,6 +6519,14 @@ paths:
         required: true
         content:
           application/pdf:
+            schema: { type: string, format: binary }
+          image/jpeg:
+            schema: { type: string, format: binary }
+          image/png:
+            schema: { type: string, format: binary }
+          application/msword:
+            schema: { type: string, format: binary }
+          application/vnd.openxmlformats-officedocument.wordprocessingml.document:
             schema: { type: string, format: binary }
       responses:
         '200':
@@ -6502,9 +6591,17 @@ paths:
           }
       responses:
         '200':
-          description: The PDF.
+          description: The file, with its own type (CvInfo.mimeType). PDFs and photos inline, Word files as a download.
           content:
             application/pdf:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+            application/msword:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
               schema: { type: string, format: binary }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
@@ -6970,6 +7067,66 @@ paths:
         '404':
           {
             description: 'PROFILE_NOT_FOUND, also when an agent may not manage the client.',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+  /api/v1/staff/clients/{profileId}/candidates/{candidateId}/pass:
+    post:
+      tags: [Clients]
+      summary: Say no, thank you for the client
+      description: |
+        Staff who look after the client record that the client does not want a released profile (they said so by
+        phone or in the office). It leaves the window and is never proposed again; the other family is not told.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, enum: [religion, age, location, education_work, family, no_chemistry, not_ready, other, prefer_not_to_say], description: Optional and private to the agency. }
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: candidateId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Passed. }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: 'PROFILE_NOT_FOUND (or not a client this staff member manages), CANDIDATE_NOT_FOUND (not in the window).',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+        '409':
+          {
+            description: 'CONNECTION_EXISTS: a proposal between the two is alive; answer it instead.',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+  /api/v1/staff/clients/{profileId}/candidates/{candidateId}/unpass:
+    post:
+      tags: [Clients]
+      summary: Put a passed profile back
+      description: Staff put a profile the client passed on back into the window (the client changed their mind). The cap holds.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: candidateId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Back in the window. }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: 'PROFILE_NOT_FOUND, CANDIDATE_NOT_FOUND (not passed, or no longer published).',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+        '409':
+          {
+            description: 'CAP_REACHED: the window is full.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
   /api/v1/admin/staff:
@@ -8307,13 +8464,15 @@ components:
         profile:
           type: object
           additionalProperties: false
-          required: [id, memberCode, fullName, status, hasAgent]
+          required: [id, memberCode, fullName, status, hasAgent, adviserName, officePhone]
           properties:
             id: { type: string, format: uuid }
             memberCode: { type: string }
             fullName: { type: string }
             status: { type: string }
             hasAgent: { type: boolean, description: 'Whether an agent looks after the client. False while an agency that assigns clients by hand has not chosen one yet.' }
+            adviserName: { type: [string, 'null'], description: 'The adviser''s name. Null while nobody is assigned.' }
+            officePhone: { type: [string, 'null'], description: 'A number a signed-in member can call: the agency contact phone, else the first office phone.' }
         summary:
           type: object
           additionalProperties: false
@@ -10266,8 +10425,8 @@ components:
       type: string
       description: |
         proposed: the system suggests it. lapsed: it no longer ranks among the best (it can return).
-        released and removed are staff decisions.
-      enum: [proposed, lapsed, released, removed]
+        released and removed are staff decisions. passed: the client said no, thank you (or staff recorded it for them).
+      enum: [proposed, lapsed, released, removed, passed]
     CriterionKey:
       type: string
       enum:
@@ -10319,6 +10478,7 @@ components:
           forward,
           reverse,
           proposedAt,
+          pass,
           connection,
         ]
       properties:
@@ -10350,6 +10510,18 @@ components:
           description: The client measured against the candidate's own preferences.
           items: { $ref: '#/components/schemas/CriterionResult' }
         proposedAt: { type: string, format: date-time }
+        pass:
+          description: The client said no, thank you to this profile (state passed, or removed after it). by is the staff member who recorded it for the client, null when the client pressed it.
+          oneOf:
+            - type: 'null'
+            - type: object
+              additionalProperties: false
+              required: [at, reason, byClient, by]
+              properties:
+                at: { type: string, format: date-time }
+                reason: { type: [string, 'null'] }
+                byClient: { type: boolean }
+                by: { type: [string, 'null'] }
         connection:
           description: The proposal between the client and this candidate, if there is one (a withdrawn one does not count). direction says who asked.
           oneOf:
@@ -10486,6 +10658,10 @@ components:
         familyStatusCode:
           { anyOf: [{ $ref: '#/components/schemas/FamilyStatus' }, { type: 'null' }] }
         hobbies: { type: [string, 'null'] }
+        seenAt:
+          type: [string, 'null']
+          format: date-time
+          description: When the client first opened this profile in their window; null means not yet (shown as New). Absent for a profile reached only through a request.
         connection:
           anyOf: [{ $ref: '#/components/schemas/ConnectionSummary' }, { type: 'null' }]
           description: Where a connection with this person stands, from the viewer's side.
@@ -10662,21 +10838,23 @@ components:
     CvInfo:
       type: object
       additionalProperties: false
-      required: [id, fileName, byteSize, uploadedAt, uploadedByStaff]
+      required: [id, fileName, byteSize, mimeType, uploadedAt, uploadedByStaff]
       properties:
         id: { type: string, format: uuid }
         fileName: { type: string }
         byteSize: { type: integer, minimum: 1 }
+        mimeType: { type: string, enum: [application/pdf, image/jpeg, image/png, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document] }
         uploadedAt: { type: string, format: date-time }
         uploadedByStaff: { type: boolean }
     CvReplacement:
       type: object
       additionalProperties: false
-      required: [id, fileName, byteSize, uploadedAt, uploadedByStaff, state, reviewerNotes]
+      required: [id, fileName, byteSize, mimeType, uploadedAt, uploadedByStaff, state, reviewerNotes]
       properties:
         id: { type: string, format: uuid }
         fileName: { type: string }
         byteSize: { type: integer, minimum: 1 }
+        mimeType: { type: string, enum: [application/pdf, image/jpeg, image/png, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document] }
         uploadedAt: { type: string, format: date-time }
         uploadedByStaff: { type: boolean }
         state: { type: string, enum: [waiting, rejected] }

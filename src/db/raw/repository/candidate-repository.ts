@@ -211,6 +211,73 @@ export class CandidateRepository {
     return result.rows.map((row) => (row as { id: string }).id);
   }
 
+  /** The member's own profile, if they have one. */
+  async ownProfile(
+    tx: Transaction,
+    agencyId: string,
+    accountId: string,
+  ): Promise<{ id: string; status: string } | null> {
+    const result = await tx.query(candidateQueries.ownProfile, [agencyId, accountId]);
+    return (result.rows[0] as { id: string; status: string } | undefined) ?? null;
+  }
+
+  /** Where one released row stands (locked), and whether a proposal between the two is alive. */
+  async passTarget(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    candidateId: string,
+  ): Promise<{ state: CandidateState; live: boolean } | null> {
+    const result = await tx.query(candidateQueries.passTarget, [agencyId, clientId, candidateId]);
+    return (result.rows[0] as { state: CandidateState; live: boolean } | undefined) ?? null;
+  }
+
+  async markPassed(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    candidateId: string,
+    reason: string | null,
+    accountId: string,
+    byClient: boolean,
+  ): Promise<void> {
+    await tx.query(candidateQueries.markPassed, [
+      agencyId,
+      clientId,
+      candidateId,
+      reason,
+      accountId,
+      byClient,
+    ]);
+  }
+
+  /** The member opened this profile for the first time. Nothing happens when it was seen before or is not released. */
+  async markSeen(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    candidateId: string,
+  ): Promise<void> {
+    await tx.query(candidateQueries.markSeen, [agencyId, clientId, candidateId]);
+  }
+
+  /** Back into the window. False when it was not passed or the profile is no longer published. */
+  async markUnpassed(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    candidateId: string,
+    accountId: string,
+  ): Promise<boolean> {
+    const result = await tx.query(candidateQueries.markUnpassed, [
+      agencyId,
+      clientId,
+      candidateId,
+      accountId,
+    ]);
+    return (result.rowCount ?? 0) > 0;
+  }
+
   async list(
     tx: Transaction,
     agencyId: string,

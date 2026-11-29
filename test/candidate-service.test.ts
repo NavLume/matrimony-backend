@@ -84,6 +84,11 @@ function fake(client: ProfileRecord | null, pool: ProfileRecord[]) {
       override: null,
     }),
     setOverride: async () => {},
+    ownProfile: async () => null,
+    passTarget: async () => null,
+    markPassed: async () => {},
+    markUnpassed: async () => false,
+    markSeen: async () => undefined,
     appendEvent: async () => {},
   };
   const service = new CandidateService(

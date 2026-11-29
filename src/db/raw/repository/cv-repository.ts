@@ -1,4 +1,4 @@
-import type { CvRecord, CvStatus } from '../../../bo/cv.js';
+import type { CvRecord, CvStatus, CvType } from '../../../bo/cv.js';
 import type { Transaction } from '../../config/database.js';
 import { cvQueries } from '../query/cv.js';
 import { notifyDecided, notifyReviewers } from './notice.js';
@@ -25,6 +25,7 @@ const record = (row: Row): CvRecord => ({
   storageKey: row.storage_key as string,
   fileName: row.file_name as string,
   byteSize: row.byte_size as number,
+  mimeType: ((row.mime_type as string | undefined) ?? 'application/pdf') as CvType,
   status: row.status as CvStatus,
   uploadedAt: (row.created_at as Date).toISOString(),
   uploadedByStaff: row.by_staff === true,
@@ -88,6 +89,7 @@ export class CvRepository {
       storageKey: string;
       fileName: string;
       byteSize: number;
+      mimeType: CvType;
       status: 'pending' | 'published';
       uploadedBy: string;
     },
@@ -101,6 +103,7 @@ export class CvRepository {
       input.byteSize,
       input.status,
       input.uploadedBy,
+      input.mimeType,
     ]);
     // A member's CV waits for review: whoever reviews it is told.
     if (input.status === 'pending') {

@@ -30,6 +30,7 @@ import { ClientService } from '../../src/service/client-service.js';
 import { ConnectionService } from '../../src/service/connection-service.js';
 import { ProfileService, type ProfileActor } from '../../src/service/profile-service.js';
 import { ReviewService } from '../../src/service/review-service.js';
+import { readyForMatching } from './matching-ready.js';
 
 // Needs only PostgreSQL. The database must be the isolated test one.
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -135,7 +136,11 @@ await test('a profile CV on real PostgreSQL', async (t) => {
         },
       }),
     );
-    const sent = await profiles.submit(me.actor, saved.profile!.version, 'c');
+    const sent = await profiles.submit(
+      me.actor,
+      await readyForMatching(admin, saved.profile!.id),
+      'c',
+    );
     await reviews.approve(
       inAgency === agencyId ? boss.actor : foreignBoss.actor,
       sent.pendingReview!.id,
@@ -162,7 +167,7 @@ await test('a profile CV on real PostgreSQL', async (t) => {
     const sent = await clients.submit(
       boss.actor,
       created.id,
-      created.detail.state.profile!.version,
+      await readyForMatching(admin, created.id),
       'c',
     );
     await reviews.approve(boss.actor, sent.state.pendingReview!.id, {}, 'c');

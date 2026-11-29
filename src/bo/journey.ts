@@ -77,6 +77,10 @@ export interface Journey {
     status: string;
     /** Whether an agent looks after the client. False while an agency that assigns by hand has not chosen one. */
     hasAgent: boolean;
+    /** The adviser's name, for the member's own page. Null while nobody is assigned. */
+    adviserName: string | null;
+    /** The agency's phone (its contact number, else the first office with one), for a signed-in member to call. */
+    officePhone: string | null;
   };
   summary: {
     released: number;

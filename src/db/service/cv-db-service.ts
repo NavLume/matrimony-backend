@@ -1,4 +1,4 @@
-import type { CvRecord } from '../../bo/cv.js';
+import type { CvRecord, CvType } from '../../bo/cv.js';
 import type { WorkflowEvent } from '../../bo/event.js';
 import type { Database, Transaction } from '../config/database.js';
 import type { CvProfile, CvRepository } from '../raw/repository/cv-repository.js';
@@ -22,6 +22,7 @@ export interface CvUnit {
       storageKey: string;
       fileName: string;
       byteSize: number;
+      mimeType: CvType;
       status: 'pending' | 'published';
       uploadedBy: string;
     },

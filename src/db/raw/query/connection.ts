@@ -21,13 +21,16 @@ const BETWEEN = `agency_id = $1
 export const connectionQueries = {
   // $1 agency, $2 and $3 the two profiles of an accepted connection, $4 who accepted. Each becomes a
   // released candidate of the other. A fit already measured is kept; one never measured has none.
+  // A pair that connects anyway overrides an earlier "no, thank you" (or a removal that kept it), so the pass is
+  // cleared with the move: a released row may not carry pass fields (migration 075).
   releaseBoth: `INSERT INTO matrimony.client_candidates
    (agency_id, client_profile_id, candidate_profile_id, state, met_count, unmet_count, unknown_count,
     criteria, decided_by, decided_at)
  SELECT $1::uuid, t.client, t.candidate, 'released', 0, 0, 0, '{"forward": [], "reverse": []}'::jsonb, $4::uuid, now()
    FROM (VALUES ($2::uuid, $3::uuid), ($3::uuid, $2::uuid)) AS t(client, candidate)
  ON CONFLICT (agency_id, client_profile_id, candidate_profile_id) DO UPDATE
-   SET state = 'released', decided_by = EXCLUDED.decided_by, decided_at = now(), updated_at = now()
+   SET state = 'released', decided_by = EXCLUDED.decided_by, decided_at = now(), updated_at = now(),
+       pass_reason = NULL, passed_by = NULL, passed_at = NULL, passed_by_client = NULL
  WHERE matrimony.client_candidates.state <> 'released'`,
 
   // $1 agency, $2 the profiles. Locks them in a fixed order, so two people asking each other cannot deadlock.

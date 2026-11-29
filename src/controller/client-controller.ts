@@ -73,7 +73,7 @@ export function registerClientController(
   );
 
   app.put('/api/v1/staff/clients/:profileId', { config: staffOnly }, async (req) =>
-    clientDetailResponse(await clients.save(actor(req), id(req), input(req.body))),
+    clientDetailResponse(await clients.save(actor(req), id(req), input(req.body), req.id)),
   );
 
   // Whether the client's mobile number has been reached (registering never sends a code for it).

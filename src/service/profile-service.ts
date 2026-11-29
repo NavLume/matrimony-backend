@@ -26,6 +26,7 @@ type EventType = Extract<
   | 'profile.edit_requested'
   | 'profile.review_cancelled'
   | 'profile.status_changed'
+  | 'profile.filled_by_staff'
   | 'client.created'
 >;
 
@@ -184,15 +185,31 @@ export class ProfileService {
     });
   }
 
+  /**
+   * Staff save a client's profile. For an assisted client, any time it may be edited. For a member who runs their own
+   * profile, only while it is a draft or was sent back (29 November 2026, member UX spec G4 version 1): the member
+   * sent their biodata as a file and the adviser fills in the form from it. The member is told and sends it
+   * themselves; staff never submit a member's own profile, and never change it once it was sent.
+   */
   async saveClient(
     actor: ProfileActor,
     profileId: string,
     input: ProfileInput,
+    correlationId = '',
   ): Promise<OwnProfileState> {
     this.requireStaff(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
-      const current = await this.mustFindAssisted(unit, actor, profileId);
+      const current = await this.mustFindManaged(unit, actor, profileId, true);
+      const memberOwn = current.serviceMode !== 'assisted';
+      if (memberOwn && current.status !== 'draft' && current.status !== 'rejected') {
+        throw new AppError(403, 'PROFILE_SELF_SERVICE');
+      }
       await this.applySave(unit, actor, current, input);
+      if (memberOwn) {
+        await unit.appendEvent(
+          this.event('profile.filled_by_staff', actor, profileId, correlationId),
+        );
+      }
       return this.stateOf(unit, actor.agencyId, profileId);
     });
   }

@@ -332,7 +332,7 @@ await test("a published client's change goes through review, like a member's", a
   assert.equal(requested.state.profile?.data.profile?.heightCm, 160, 'published content unchanged');
 });
 
-await test('staff cannot change the content of a member who runs their own profile', async () => {
+await test('staff may only fill in the draft of a member who runs their own profile, never send or change a live one', async () => {
   const t = setup();
   const member = randomUUID();
   const own = t.store.addAndGet(member, t.ids.abir);
@@ -340,12 +340,16 @@ await test('staff cannot change the content of a member who runs their own profi
   // They can look at it, because it is assigned to them.
   const detail = await t.service.detail(t.asAbir, own);
   assert.equal(detail.meta.serviceMode, 'self_service');
-  // But not change what it says.
-  await rejects(t.service.save(t.asAbir, own, input(1)), 403, 'PROFILE_SELF_SERVICE');
-  await rejects(t.service.submit(t.asAbir, own, 1, 'c'), 403, 'PROFILE_SELF_SERVICE');
+  // While it is a draft they may fill it in for the member (spec G4 v1: the member sent a file), which the member
+  // is told about; sending it stays the member's own step.
+  await t.service.save(t.asAbir, own, input(1), 'c');
+  assert.equal(t.store.events.at(-1)?.type, 'profile.filled_by_staff');
+  await rejects(t.service.submit(t.asAbir, own, 2, 'c'), 403, 'PROFILE_SELF_SERVICE');
   await rejects(t.service.requestEdit(t.asAbir, own, input(1), 'c'), 403, 'PROFILE_SELF_SERVICE');
   await rejects(t.service.cancelPending(t.asAbir, own, 'c'), 403, 'PROFILE_SELF_SERVICE');
-  await rejects(t.service.save(t.asAdmin, own, input(1)), 403, 'PROFILE_SELF_SERVICE');
+  // Once it is live, what it says is the member's alone.
+  t.store.profiles.get(own)!.status = 'active';
+  await rejects(t.service.save(t.asAdmin, own, input(2)), 403, 'PROFILE_SELF_SERVICE');
 });
 
 await test('a profile can be moved between its live states, but not while a review waits, and closed is final', async () => {

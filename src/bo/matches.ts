@@ -243,6 +243,8 @@ export interface MatchItem {
   /** Who runs the profile, shown as a label to the other family. Always present, whatever fields staff released. */
   managedBy: Operator;
   connection: ConnectionSummary | null;
+  /** When the client first opened this profile (null: not yet, so it shows as New). Absent where it does not apply. */
+  seenAt?: string | null;
   fullName?: string;
   age?: number | null;
   hasPhoto?: boolean;

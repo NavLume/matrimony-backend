@@ -37,6 +37,8 @@ const empty = (staff: boolean): Journey => ({
     fullName: staff ? 'Rahim' : 'Rahim',
     status: 'active',
     hasAgent: true,
+    adviserName: null,
+    officePhone: null,
   },
   summary: { released: 0, proposalsSent: 0, proposalsReceived: 0, accepted: 0, meetings: 0 },
   waiting: { onAgency: [], onYou: [], onOthers: [] },

@@ -35,6 +35,7 @@ import { ConnectionService } from '../../src/service/connection-service.js';
 import { MatchService } from '../../src/service/match-service.js';
 import { ProfileService, type ProfileActor } from '../../src/service/profile-service.js';
 import { ReviewService } from '../../src/service/review-service.js';
+import { readyForMatching } from './matching-ready.js';
 
 // Needs only PostgreSQL. The database must be the isolated test one.
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -143,7 +144,11 @@ await test('staff management, the nightly refresh and code search on real Postgr
         },
       }),
     );
-    const sent = await profiles.submit(me.actor, saved.profile!.version, 'c');
+    const sent = await profiles.submit(
+      me.actor,
+      await readyForMatching(admin, saved.profile!.id),
+      'c',
+    );
     await reviews.approve(
       inAgency === agencyId ? boss.actor : foreignBoss.actor,
       sent.pendingReview!.id,
@@ -424,7 +429,11 @@ await test('staff management, the nightly refresh and code search on real Postgr
       // Registering gave the profile an agent already.
       const agent = await agentOf(saved.profile!.id);
       assert.ok(agent === abir.id || agent === rival.id);
-      const sent = await profiles.submit(fresh.actor, saved.profile!.version, 'c');
+      const sent = await profiles.submit(
+        fresh.actor,
+        await readyForMatching(admin, saved.profile!.id),
+        'c',
+      );
       const asked = async (who: { actor: ProfileActor }) =>
         (await inbox(who.actor)).items.filter(
           (n) => n.kind === 'review_requested' && n.forProfileId === saved.profile!.id,

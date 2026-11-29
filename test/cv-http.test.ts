@@ -42,7 +42,7 @@ async function setup(role: 'member' | 'agent' | 'admin' = 'member') {
       calls.push({ name, actor, args });
       return result;
     };
-  const file = { bytes: PDF, fileName: 'zara cv.pdf' };
+  const file = { bytes: PDF, fileName: 'zara cv.pdf', mimeType: 'application/pdf' as const };
   const app = await buildApp({
     config,
     logger: pino({ level: 'silent' }),
@@ -133,7 +133,7 @@ await test('members use their own CV routes, staff the client routes, and neithe
   assert.equal(anonymous.statusCode, 401);
 });
 
-await test('a PDF is the request body, the name comes from a header, and only PDF is accepted', async (t) => {
+await test('a biodata file is the request body, the name comes from a header, and only the five file types are accepted', async (t) => {
   const { app, call, calls } = await setup();
   t.after(() => app.close());
   const res = await call('PUT', '/api/v1/me/profile/cv', {
@@ -148,7 +148,16 @@ await test('a PDF is the request body, the name comes from a header, and only PD
   assert.deepEqual(upload.args[0], { kind: 'own' });
   assert.deepEqual(upload.args[1], PDF);
   assert.equal(upload.args[2], 'My%20CV.pdf');
-  for (const type of ['image/png', 'application/json', 'text/plain']) {
+  // A Word file goes to the same upload, with its type, so the process checks the bytes against it.
+  const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const word = await call('PUT', '/api/v1/me/profile/cv', {
+    payload: Buffer.from('PK'),
+    type: docx,
+    headers: { 'x-file-name': 'biodata.docx' },
+  });
+  assert.equal(word.statusCode, 200);
+  assert.equal(calls.filter((c) => c.name === 'upload').at(-1)!.args[4], docx);
+  for (const type of ['application/json', 'text/plain', 'image/gif']) {
     const bad = await call('PUT', '/api/v1/me/profile/cv', { payload: Buffer.from('x'), type });
     assert.ok(bad.statusCode === 415 || bad.statusCode === 400, `${type}: ${bad.statusCode}`);
   }

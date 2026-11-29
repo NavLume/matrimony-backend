@@ -1,5 +1,5 @@
 // A CV with whether staff uploaded it, which is what the owner is told.
-const COLUMNS = `c.id, c.storage_key, c.file_name, c.byte_size, c.status, c.created_at, c.reviewer_notes,
+const COLUMNS = `c.id, c.storage_key, c.file_name, c.byte_size, c.mime_type, c.status, c.created_at, c.reviewer_notes,
  (u.role <> 'member') AS by_staff`;
 const FROM = `FROM matrimony.profile_cvs c
  JOIN matrimony.accounts u ON u.agency_id = c.agency_id AND u.id = c.uploaded_by_account_id`;
@@ -28,10 +28,10 @@ export const cvQueries = {
   published: `SELECT ${COLUMNS} ${FROM}
  WHERE c.agency_id = $1 AND c.profile_id = $2 AND c.status = 'published'`,
 
-  // $1 agency, $2 id, $3 profile, $4 storage key, $5 file name, $6 size, $7 status, $8 uploader.
+  // $1 agency, $2 id, $3 profile, $4 storage key, $5 file name, $6 size, $7 status, $8 uploader, $9 file type.
   insert: `INSERT INTO matrimony.profile_cvs
- (agency_id, id, profile_id, storage_key, file_name, byte_size, status, uploaded_by_account_id)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+ (agency_id, id, profile_id, storage_key, file_name, byte_size, status, uploaded_by_account_id, mime_type)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 
   // $1 agency, $2 id. A removed CV keeps its row; its file is deleted from storage.
   markRemoved: `UPDATE matrimony.profile_cvs SET status = 'removed' WHERE agency_id = $1 AND id = $2`,

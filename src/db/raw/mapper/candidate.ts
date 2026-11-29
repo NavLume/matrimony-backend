@@ -22,6 +22,14 @@ export function mapCandidate(value: unknown, today: Date): CandidateItem {
     forward: row.criteria.forward,
     reverse: row.criteria.reverse,
     proposedAt: row.proposed_at.toISOString(),
+    pass: row.passed_at
+      ? {
+          at: row.passed_at.toISOString(),
+          reason: row.pass_reason ?? null,
+          byClient: row.passed_by_client === true,
+          by: row.passed_by_client === true ? null : (row.passed_by_name ?? null),
+        }
+      : null,
     connection: row.connection_status
       ? { status: row.connection_status, direction: row.connection_direction ?? 'sent' }
       : null,

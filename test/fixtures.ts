@@ -82,6 +82,10 @@ export const unusedCandidates = {
   remove: unused,
   readiness: unused,
   overrideReadiness: unused,
+  pass: unused,
+  passOwn: unused,
+  seenOwn: unused,
+  unpass: unused,
 };
 
 /** A matches process that must not be reached, for tests about other routes. */

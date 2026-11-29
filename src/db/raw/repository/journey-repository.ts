@@ -179,6 +179,16 @@ SELECT
   (SELECT count(*) FROM matrimony.meetings t JOIN my m ON m.id = t.interest_id
     WHERE t.agency_id = $1 AND t.status <> 'cancelled')::int AS meetings`;
 
+// The adviser's name and a number the member can call: the agency's contact phone, else the first office's.
+const CONTACT = `
+  SELECT (SELECT display_name FROM matrimony.accounts WHERE agency_id = $1 AND id = $2) AS adviser,
+         NULLIF(btrim(a.public_config->'contact'->>'phone'), '') AS contact_phone,
+         (SELECT NULLIF(btrim(b->>'phone'), '')
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a.public_config->'branches') = 'array'
+                                           THEN a.public_config->'branches' ELSE '[]'::jsonb END) b
+           WHERE NULLIF(btrim(b->>'phone'), '') IS NOT NULL LIMIT 1) AS branch_phone
+    FROM matrimony.agencies a WHERE a.id = $1`;
+
 const person = (row: Row) =>
   row.member_code
     ? { memberCode: row.member_code as string, fullName: (row.full_name as string | null) ?? null }
@@ -210,11 +220,13 @@ export class JourneyRepository {
     profile: JourneyProfile,
     staff: boolean,
   ): Promise<Journey> {
-    const [events, waiting, counts] = await Promise.all([
+    const [events, waiting, counts, contact] = await Promise.all([
       tx.query(EVENTS, [agencyId, profile.id, staff, JOURNEY_LIMIT]),
       tx.query(WAITING, [agencyId, profile.id, staff]),
       tx.query(COUNTS, [agencyId, profile.id]),
+      tx.query(CONTACT, [agencyId, profile.assignedAgentId]),
     ]);
+    const reach = (contact.rows[0] as Row | undefined) ?? {};
     const wait = (side: string): JourneyWait[] =>
       (waiting.rows as Row[])
         .filter((row) => row.side === side)
@@ -231,6 +243,11 @@ export class JourneyRepository {
         fullName: profile.fullName,
         status: profile.status,
         hasAgent: profile.assignedAgentId !== null,
+        adviserName: (reach.adviser as string | null | undefined) ?? null,
+        officePhone:
+          ((reach.contact_phone as string | null | undefined) ||
+            (reach.branch_phone as string | null | undefined)) ??
+          null,
       },
       summary: {
         released: Number(c.released),
