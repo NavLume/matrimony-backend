@@ -23,6 +23,14 @@ export class JourneyService {
     });
   }
 
+  /** The member went through the welcome screens (shown once per account, on any device). */
+  async markWelcomeSeen(actor: ProfileActor): Promise<void> {
+    if (actor.role !== 'member') throw new AppError(403, 'ROLE_FORBIDDEN');
+    await this.db.inTransaction(actor.agencyId, (unit) =>
+      unit.markWelcomeSeen(actor.agencyId, actor.accountId),
+    );
+  }
+
   private async profileOf(
     unit: JourneyUnit,
     actor: ProfileActor,

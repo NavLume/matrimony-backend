@@ -30,6 +30,9 @@ export function mapCandidate(value: unknown, today: Date): CandidateItem {
           by: row.passed_by_client === true ? null : (row.passed_by_name ?? null),
         }
       : null,
+    passRequest: row.pass_requested_at
+      ? { at: row.pass_requested_at.toISOString(), reason: row.pass_request_reason ?? null }
+      : null,
     connection: row.connection_status
       ? { status: row.connection_status, direction: row.connection_direction ?? 'sent' }
       : null,

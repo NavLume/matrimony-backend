@@ -68,6 +68,7 @@ export const candidateQueries = {
         m.marital_status, m.status AS profile_status,
         x.status AS connection_status,
         c.pass_reason, c.passed_at, c.passed_by_client, pb.display_name AS passed_by_name,
+        c.pass_requested_at, c.pass_request_reason,
         CASE WHEN x.sender_profile_id = c.client_profile_id THEN 'sent' ELSE 'received' END AS connection_direction
    FROM matrimony.client_candidates c
    JOIN matrimony.member_profiles m ON m.agency_id = c.agency_id AND m.id = c.candidate_profile_id
@@ -135,7 +136,8 @@ export const candidateQueries = {
 
   // The same arguments. Anything proposed, lapsed, released or passed can be removed; removed stays removed.
   markRemoved: `UPDATE matrimony.client_candidates
-   SET state = 'removed', decided_by = $4, decided_at = now(), updated_at = now()
+   SET state = 'removed', decided_by = $4, decided_at = now(), updated_at = now(),
+       pass_requested_at = NULL, pass_request_reason = NULL
  WHERE agency_id = $1 AND client_profile_id = $2 AND state IN ('proposed', 'lapsed', 'released', 'passed')
    AND candidate_profile_id = ANY($3::uuid[]) RETURNING candidate_profile_id AS id`,
 
@@ -145,7 +147,7 @@ export const candidateQueries = {
 
   // $1 agency, $2 client, $3 candidate. Where the row stands, locked, and whether a request between the two is alive
   // (asked, waiting or accepted): a profile with a live proposal is answered through that proposal, never passed.
-  passTarget: `SELECT c.state,
+  passTarget: `SELECT c.state, c.pass_requested_at, c.pass_request_reason,
         EXISTS (SELECT 1 FROM matrimony.interests x
                  WHERE x.agency_id = c.agency_id AND x.status IN ('in_review', 'pending', 'accepted')
                    AND ((x.sender_profile_id = c.client_profile_id AND x.recipient_profile_id = c.candidate_profile_id)
@@ -158,8 +160,41 @@ export const candidateQueries = {
   // $1 agency, $2 client, $3 candidate, $4 reason or null, $5 who, $6 whether the client did it themselves.
   markPassed: `UPDATE matrimony.client_candidates
    SET state = 'passed', pass_reason = $4::text, passed_by = $5, passed_at = now(), passed_by_client = $6::boolean,
-       updated_at = now()
+       pass_requested_at = NULL, pass_request_reason = NULL, updated_at = now()
  WHERE agency_id = $1 AND client_profile_id = $2 AND candidate_profile_id = $3 AND state = 'released'`,
+
+  // $1 agency, $2 client, $3 candidate, $4 reason or null. The member's "no, thank you", waiting for their agent.
+  markPassRequested: `UPDATE matrimony.client_candidates
+   SET pass_requested_at = now(), pass_request_reason = $4::text, updated_at = now()
+ WHERE agency_id = $1 AND client_profile_id = $2 AND candidate_profile_id = $3 AND state = 'released'
+   AND pass_requested_at IS NULL
+ RETURNING candidate_profile_id AS id`,
+
+  // $1 agency, $2 client, $3 candidate. The agent turned the member's answer down: the profile stays in the window.
+  clearPassRequest: `UPDATE matrimony.client_candidates
+   SET pass_requested_at = NULL, pass_request_reason = NULL, updated_at = now()
+ WHERE agency_id = $1 AND client_profile_id = $2 AND candidate_profile_id = $3 AND pass_requested_at IS NOT NULL
+ RETURNING candidate_profile_id AS id`,
+
+  // $1 agency, $2 agent (null: every client). Members' answers waiting for staff, oldest first.
+  passRequests: `SELECT c.client_profile_id, cl.member_code AS client_code, cl.full_name AS client_name,
+        c.candidate_profile_id, ca.member_code AS candidate_code, c.pass_requested_at, c.pass_request_reason
+   FROM matrimony.client_candidates c
+   JOIN matrimony.member_profiles cl ON cl.agency_id = c.agency_id AND cl.id = c.client_profile_id
+   JOIN matrimony.member_profiles ca ON ca.agency_id = c.agency_id AND ca.id = c.candidate_profile_id
+  WHERE c.agency_id = $1 AND c.pass_requested_at IS NOT NULL
+    AND ($2::uuid IS NULL OR cl.assigned_agent_id = $2::uuid)
+  ORDER BY c.pass_requested_at, c.client_profile_id
+  LIMIT 200`,
+
+  // $1 agency, $2 client. The profiles the client said no to (theirs, or recorded by staff), newest first.
+  passedOwn: `SELECT c.candidate_profile_id, m.profession_code, m.current_district_code,
+        date_part('year', age(m.date_of_birth))::int AS age, c.passed_at, c.passed_by_client
+   FROM matrimony.client_candidates c
+   JOIN matrimony.member_profiles m ON m.agency_id = c.agency_id AND m.id = c.candidate_profile_id
+  WHERE c.agency_id = $1 AND c.client_profile_id = $2 AND c.state = 'passed'
+  ORDER BY c.passed_at DESC
+  LIMIT 100`,
 
   // $1 agency, $2 client, $3 candidate. The member opened a profile in their window: kept once, the first time.
   markSeen: `UPDATE matrimony.client_candidates SET seen_at = now()

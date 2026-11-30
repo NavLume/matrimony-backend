@@ -227,6 +227,41 @@ export class ClientService {
   }
 
   /**
+   * Sets the office (branch) a staff member works at, or none. A client's office is the office of the agent who looks
+   * after them: the member's Call sheet names it and uses its number and hours. 400 BRANCH_NOT_FOUND when the slug is
+   * not one of the agency's offices.
+   */
+  async setStaffBranch(
+    actor: ProfileActor,
+    accountId: string,
+    branch: string | null,
+    correlationId: string,
+  ): Promise<StaffMember> {
+    if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const member = await unit.staffMember(actor.agencyId, accountId);
+      if (!member) throw new AppError(404, 'STAFF_NOT_FOUND');
+      if (branch !== null && !(await unit.branchSlugs(actor.agencyId)).includes(branch)) {
+        throw new AppError(400, 'BRANCH_NOT_FOUND');
+      }
+      if (member.branch !== branch) {
+        await unit.setBranch(actor.agencyId, accountId, branch);
+        await unit.appendEvent({
+          id: randomUUID(),
+          agencyId: actor.agencyId,
+          actorId: actor.accountId,
+          type: 'staff.branch_changed',
+          version: 1,
+          occurredAt: this.now().toISOString(),
+          correlationId,
+          subjectId: accountId,
+        });
+      }
+      return (await unit.staffMember(actor.agencyId, accountId))!;
+    });
+  }
+
+  /**
    * Hands every client of one agent to another, or to nobody. For an agent who is leaving: their
    * clients, their waiting requests and their reminders all move with them, because all of those
    * follow who looks after the client. Each move is kept in the client's history.

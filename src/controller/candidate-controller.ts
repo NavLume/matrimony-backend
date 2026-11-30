@@ -1,6 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { candidateListQuerySchema, passInputSchema } from '../bo/candidate.js';
+import {
+  candidateListQuerySchema,
+  passInputSchema,
+  passRequestAnswerSchema,
+} from '../bo/candidate.js';
 import { readinessOverrideSchema } from '../bo/readiness.js';
 import { candidateIdsSchema, settingsInputSchema } from '../bo/release.js';
 import {
@@ -34,6 +38,9 @@ export function registerCandidateController(
     | 'overrideReadiness'
     | 'pass'
     | 'passOwn'
+    | 'passedOwn'
+    | 'passRequests'
+    | 'answerPassRequest'
     | 'seenOwn'
     | 'unpass'
   >,
@@ -104,6 +111,33 @@ export function registerCandidateController(
         actor(req),
         candidate.parse(req.params).candidateId,
         passInputSchema.parse(req.body ?? {}),
+        req.id,
+      );
+      return reply.code(204).send();
+    },
+  );
+
+  // The profiles the member said no to, for their "You said no" list (static path, matched before :candidateId).
+  app.get('/api/v1/me/matches/passed', { config: { roles: ['member' as const] } }, async (req) => ({
+    items: await candidates.passedOwn(actor(req)),
+  }));
+
+  // Members' "no, thank you" answers waiting for staff (an agent's own clients, an admin's every client).
+  app.get('/api/v1/staff/pass-requests', { config: staffOnly }, async (req) => ({
+    items: await candidates.passRequests(actor(req)),
+  }));
+
+  // Staff approve or turn down a member's "no, thank you".
+  app.post(
+    '/api/v1/staff/clients/:profileId/candidates/:candidateId/pass-request',
+    { config: staffOnly },
+    async (req, reply) => {
+      const { profileId, candidateId } = pair.parse(req.params);
+      await candidates.answerPassRequest(
+        actor(req),
+        profileId,
+        candidateId,
+        passRequestAnswerSchema.parse(req.body ?? {}),
         req.id,
       );
       return reply.code(204).send();

@@ -11,7 +11,7 @@ const clientParams = z.object({ profileId: z.uuid() });
 /** A client's journey: a member reads their own, staff read the clients they look after. */
 export function registerJourneyController(
   app: FastifyInstance,
-  journey: Pick<JourneyService, 'get'>,
+  journey: Pick<JourneyService, 'get' | 'markWelcomeSeen'>,
 ) {
   const actor = (req: {
     principal: { agencyId: string; id: string; role: ProfileActor['role'] } | null;
@@ -24,6 +24,11 @@ export function registerJourneyController(
   app.get('/api/v1/me/journey', { config: memberOnly }, async (req) =>
     journey.get(actor(req), { kind: 'own' }),
   );
+  // The member went through the welcome screens: not shown again on any device.
+  app.post('/api/v1/me/welcome-seen', { config: memberOnly }, async (req, reply) => {
+    await journey.markWelcomeSeen(actor(req));
+    return reply.code(204).send();
+  });
   app.get('/api/v1/staff/clients/:profileId/journey', { config: staffOnly }, async (req) =>
     journey.get(actor(req), {
       kind: 'client',

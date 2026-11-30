@@ -39,6 +39,9 @@ const empty = (staff: boolean): Journey => ({
     hasAgent: true,
     adviserName: null,
     officePhone: null,
+    officeHours: null,
+    office: null,
+    welcomeSeen: false,
   },
   summary: { released: 0, proposalsSent: 0, proposalsReceived: 0, accepted: 0, meetings: 0 },
   waiting: { onAgency: [], onYou: [], onOthers: [] },
@@ -48,6 +51,7 @@ const empty = (staff: boolean): Journey => ({
 function setup() {
   const asked: { staff: boolean }[] = [];
   const unit: JourneyUnit = {
+    markWelcomeSeen: async () => undefined,
     profileById: async (_a, id) => (id === CLIENT ? profile : null),
     ownProfile: async (_a, account) => (account === MEMBER ? profile : null),
     journey: async (_a, _p, staff) => {

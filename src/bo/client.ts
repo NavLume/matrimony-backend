@@ -90,6 +90,8 @@ export interface StaffMember extends StaffRef {
   status: 'invited' | 'active' | 'disabled';
   /** How many clients are assigned to this person now. */
   clientCount: number;
+  /** The office (branch slug) this person works at; null when not set. A client's office is their agent's. */
+  branch: string | null;
 }
 
 /** One change of who looks after a client. */
@@ -105,6 +107,18 @@ export interface AssignmentRecord {
 
 export const staffStatusSchema = z
   .object({ status: z.enum(['active', 'disabled'], fail('invalidOption')) })
+  .strict();
+
+/** The office a staff member works at: a branch slug, or null for none. */
+export const staffBranchSchema = z
+  .object({
+    branch: z
+      .string(fail('invalid'))
+      .trim()
+      .min(1, fail('invalid'))
+      .max(60, fail('tooLong'))
+      .nullable(),
+  })
   .strict();
 
 export const handOverSchema = z.object({ toAgentId: z.uuid(fail('invalid')).nullable() }).strict();

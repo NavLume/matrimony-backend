@@ -26,6 +26,8 @@ export interface ClientUnit {
     input: { profileId: string; from: string | null; to: string | null; by: string },
   ): Promise<void>;
   setStatus(agencyId: string, accountId: string, status: 'active' | 'disabled'): Promise<boolean>;
+  setBranch(agencyId: string, accountId: string, branch: string | null): Promise<boolean>;
+  branchSlugs(agencyId: string): Promise<string[]>;
   activeAdmins(agencyId: string): Promise<number>;
   handOver(
     agencyId: string,
@@ -59,6 +61,8 @@ export class ClientDbService {
       assign: (agencyId, profileId, agentId) => repo.assign(tx, agencyId, profileId, agentId),
       recordAssignment: (agencyId, input) => repo.recordAssignment(tx, agencyId, input),
       setStatus: (agencyId, accountId, status) => repo.setStatus(tx, agencyId, accountId, status),
+      setBranch: (agencyId, accountId, branch) => repo.setBranch(tx, agencyId, accountId, branch),
+      branchSlugs: (agencyId) => repo.branchSlugs(tx, agencyId),
       activeAdmins: (agencyId) => repo.activeAdmins(tx, agencyId),
       handOver: (agencyId, from, to, by) => repo.handOver(tx, agencyId, from, to, by),
       assignments: (agencyId, profileId) => repo.assignments(tx, agencyId, profileId),

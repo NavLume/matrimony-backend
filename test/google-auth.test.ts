@@ -705,3 +705,46 @@ await test('a person whose email already has an account is sent to the password 
   const outcome = await f.run(f.login);
   assert.equal(outcome.kind, 'link');
 });
+
+await test('a signed-in Google account goes back to the safe page it came from, sealed with the attempt', async () => {
+  const f = setup();
+  const member = f.addMember();
+  f.links.push({ accountId: member.account.id, provider: 'google', subject: 'google-sub-1' });
+  const started = await f.process.start(agency, origin, {
+    ...f.login,
+    returnTo: '/proposals?tab=sent',
+  });
+  // The page travels sealed: it cannot be read or changed in the store.
+  assert.equal(f.challenges.get(digest(started.challengeId))!.includes('/proposals'), false);
+  const outcome = await f.process.complete(agency, started.challengeId, callback, 'req-1');
+  assert.deepEqual(outcome, {
+    kind: 'session',
+    locale: 'bn',
+    sessionId: `session-for-${member.account.id}`,
+    returnTo: '/proposals?tab=sent',
+  });
+});
+
+await test('an unsafe page to come back to is dropped, even when the input schema was skipped', async () => {
+  for (const returnTo of [
+    '//evil.example',
+    '/' + String.fromCharCode(92) + 'evil.example',
+    'https://evil.example',
+    '/%2F%2Fevil',
+    '/login',
+  ]) {
+    const f = setup();
+    const member = f.addMember();
+    f.links.push({ accountId: member.account.id, provider: 'google', subject: 'google-sub-1' });
+    const outcome = await f.run({ ...f.login, returnTo });
+    assert.equal(outcome.kind, 'session');
+    assert.equal('returnTo' in outcome, false, returnTo);
+  }
+});
+
+await test('a new account made by Google does not carry the page to come back to', async () => {
+  const f = setup();
+  const outcome = await f.run({ ...f.registerInput, returnTo: '/proposals' });
+  assert.equal(outcome.kind, 'session');
+  assert.equal('returnTo' in outcome, false);
+});

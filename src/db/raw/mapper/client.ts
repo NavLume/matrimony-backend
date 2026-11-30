@@ -52,6 +52,7 @@ export function mapStaff(value: unknown): StaffMember {
     role: row.role,
     status: row.status,
     clientCount: row.client_count,
+    branch: row.branch_slug ?? null,
   };
 }
 

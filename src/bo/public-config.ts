@@ -144,6 +144,8 @@ const publicConfigSchema = z
       .object({
         phone: phone.optional().catch(undefined),
         email: z.string().max(200).optional().catch(undefined),
+        /** When the agency answers the phone, as the admin writes it; shown in a member's Call sheet. */
+        hours: localizedText.optional(),
       })
       .optional()
       .catch(undefined),

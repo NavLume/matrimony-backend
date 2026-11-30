@@ -5,6 +5,7 @@ import { GoogleSignInError, type GoogleAuthProcess } from '../process/google-aut
 import type { PhoneAuthProcess } from '../process/phone-auth-process.js';
 import type { StaffInvitationProcess } from '../process/staff-invitation-process.js';
 import { acceptInvitationInputSchema, invitationLinkInputSchema } from '../bo/staff.js';
+import { safeReturnPath } from '../bo/return-path.js';
 import type { RegistrationService } from '../service/registration-service.js';
 import {
   maskPhone,
@@ -351,7 +352,13 @@ export function registerAuthController(
             ...cookieOptions,
             maxAge: config.SESSION_TTL_SECONDS,
           });
-          return reply.redirect(frontendPath(req, 'dashboard', outcome.locale));
+          // Back to the page that asked for the sign-in, checked once more before it is followed.
+          const back = safeReturnPath(outcome.returnTo);
+          return reply.redirect(
+            back
+              ? frontendPath(req, back.slice(1), outcome.locale)
+              : frontendPath(req, 'dashboard', outcome.locale),
+          );
         }
         if (outcome.kind === 'signup') {
           reply.setCookie(signupCookie, outcome.pendingId, { ...cookieOptions, maxAge: 600 });

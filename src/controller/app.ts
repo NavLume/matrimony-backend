@@ -91,6 +91,7 @@ export interface AppDependencies {
     | 'changeStatus'
     | 'assign'
     | 'setStaffStatus'
+    | 'setStaffBranch'
     | 'handOver'
     | 'assignments'
     | 'listStaff'
@@ -125,6 +126,9 @@ export interface AppDependencies {
     | 'overrideReadiness'
     | 'pass'
     | 'passOwn'
+    | 'passedOwn'
+    | 'passRequests'
+    | 'answerPassRequest'
     | 'seenOwn'
     | 'unpass'
   >;

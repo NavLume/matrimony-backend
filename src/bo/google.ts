@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { REGISTRATION_LOCALES } from './registration.js';
 import { registrationDetailsSchema } from './registration-details.js';
+import { RETURN_PATH_MAX_LENGTH, safeReturnPath } from './return-path.js';
 
 /**
  * Starting a sign-in with Google. Registering needs the same agreements as registering with an
@@ -8,6 +9,17 @@ import { registrationDetailsSchema } from './registration-details.js';
  * attempt. Validation messages are stable keys, as elsewhere, so the frontend can translate them.
  */
 const fail = (key: string) => ({ error: key });
+
+/**
+ * The page to come back to after a Google sign-in. Anything that is not a safe path inside the site
+ * is dropped rather than refused, so a strange address never stops a sign-in: it goes to the
+ * dashboard instead. Only a path is ever kept, never a token.
+ */
+const returnToSchema = z
+  .string(fail('invalid'))
+  .max(RETURN_PATH_MAX_LENGTH * 2, fail('tooLong'))
+  .transform((value) => safeReturnPath(value) ?? undefined)
+  .optional();
 
 export const googleStartInputSchema = z
   .object({
@@ -20,6 +32,8 @@ export const googleStartInputSchema = z
     confirmAuthority: z.boolean(fail('invalid')).default(false),
     /** The answers of the first registration steps, kept sealed until the account is made. */
     details: registrationDetailsSchema.optional(),
+    /** Where to go after signing in: a path inside the site, without the language. */
+    returnTo: returnToSchema,
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -52,6 +66,8 @@ export const googleChallengeSchema = z.object({
   intent: z.enum(['login', 'register']),
   locale: z.enum(REGISTRATION_LOCALES),
   agreements: googleAgreementsSchema.optional(),
+  /** Checked when the attempt started, sealed with it, and checked again before the redirect. */
+  returnTo: z.string().max(RETURN_PATH_MAX_LENGTH).optional(),
 });
 export type GoogleChallenge = z.output<typeof googleChallengeSchema>;
 

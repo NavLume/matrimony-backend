@@ -81,6 +81,12 @@ export interface Journey {
     adviserName: string | null;
     /** The agency's phone (its contact number, else the first office with one), for a signed-in member to call. */
     officePhone: string | null;
+    /** When the office answers, as the admin wrote it in the agency settings (both languages); null when not set. */
+    officeHours: { bn: string | null; en: string | null } | null;
+    /** The office of the agent who looks after the client; null when the agent has none (or there is no agent). */
+    office: { slug: string; name: { bn: string | null; en: string | null } } | null;
+    /** The member already went through the welcome screens (on any device). */
+    welcomeSeen: boolean;
   };
   summary: {
     released: number;

@@ -5,6 +5,7 @@ import {
   clientInputSchema,
   clientListQuerySchema,
   handOverSchema,
+  staffBranchSchema,
   staffStatusSchema,
   statusChangeSchema,
 } from '../bo/client.js';
@@ -42,6 +43,7 @@ export function registerClientController(
     | 'changeStatus'
     | 'assign'
     | 'setStaffStatus'
+    | 'setStaffBranch'
     | 'handOver'
     | 'assignments'
     | 'listStaff'
@@ -128,6 +130,18 @@ export function registerClientController(
         actor(req),
         staffParams.parse(req.params).accountId,
         staffStatusSchema.parse(req.body).status,
+        req.id,
+      ),
+    ),
+  );
+
+  // The office a staff member works at (a client's office is their agent's), or none.
+  app.put('/api/v1/admin/staff/:accountId/branch', { config: adminOnly }, async (req) =>
+    staffMemberResponse(
+      await clients.setStaffBranch(
+        actor(req),
+        staffParams.parse(req.params).accountId,
+        staffBranchSchema.parse(req.body).branch,
         req.id,
       ),
     ),

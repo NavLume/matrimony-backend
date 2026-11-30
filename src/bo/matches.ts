@@ -245,6 +245,8 @@ export interface MatchItem {
   connection: ConnectionSummary | null;
   /** When the client first opened this profile (null: not yet, so it shows as New). Absent where it does not apply. */
   seenAt?: string | null;
+  /** The client said "no, thank you" to this profile and it waits for their agent. Absent where it does not apply. */
+  passRequested?: boolean;
   fullName?: string;
   age?: number | null;
   hasPhoto?: boolean;

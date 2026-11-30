@@ -1,4 +1,11 @@
-import type { CandidateItem, CandidateState, ProposalRow } from '../../bo/candidate.js';
+import type {
+  CandidateItem,
+  CandidateState,
+  PassedItem,
+  PassRequestRow,
+  PassTarget,
+  ProposalRow,
+} from '../../bo/candidate.js';
 import type { MatchingReadiness } from '../../bo/readiness.js';
 import type { WorkflowEvent } from '../../bo/event.js';
 import type { ProfileRecord } from '../../bo/profile-state.js';
@@ -52,11 +59,16 @@ export interface CandidateUnit {
     accountId: string,
   ): Promise<string[]>;
   ownProfile(agencyId: string, accountId: string): Promise<{ id: string; status: string } | null>;
-  passTarget(
+  passTarget(agencyId: string, clientId: string, candidateId: string): Promise<PassTarget | null>;
+  markPassRequested(
     agencyId: string,
     clientId: string,
     candidateId: string,
-  ): Promise<{ state: CandidateState; live: boolean } | null>;
+    reason: string | null,
+  ): Promise<boolean>;
+  clearPassRequest(agencyId: string, clientId: string, candidateId: string): Promise<boolean>;
+  passRequests(agencyId: string, agentId: string | null): Promise<PassRequestRow[]>;
+  passedOwn(agencyId: string, clientId: string): Promise<PassedItem[]>;
   markPassed(
     agencyId: string,
     clientId: string,
@@ -113,6 +125,12 @@ export class CandidateDbService {
       ownProfile: (agencyId, accountId) => repo.ownProfile(tx, agencyId, accountId),
       passTarget: (agencyId, clientId, candidateId) =>
         repo.passTarget(tx, agencyId, clientId, candidateId),
+      markPassRequested: (agencyId, clientId, candidateId, reason) =>
+        repo.markPassRequested(tx, agencyId, clientId, candidateId, reason),
+      clearPassRequest: (agencyId, clientId, candidateId) =>
+        repo.clearPassRequest(tx, agencyId, clientId, candidateId),
+      passRequests: (agencyId, agentId) => repo.passRequests(tx, agencyId, agentId),
+      passedOwn: (agencyId, clientId) => repo.passedOwn(tx, agencyId, clientId),
       markPassed: (agencyId, clientId, candidateId, reason, accountId, byClient) =>
         repo.markPassed(tx, agencyId, clientId, candidateId, reason, accountId, byClient),
       markUnpassed: (agencyId, clientId, candidateId, accountId) =>

@@ -67,6 +67,7 @@ export const unusedClients = {
   changeStatus: unused,
   assign: unused,
   setStaffStatus: unused,
+  setStaffBranch: unused,
   handOver: unused,
   assignments: unused,
   listStaff: unused,
@@ -85,6 +86,9 @@ export const unusedCandidates = {
   pass: unused,
   passOwn: unused,
   seenOwn: unused,
+  passedOwn: unused,
+  passRequests: unused,
+  answerPassRequest: unused,
   unpass: unused,
 };
 

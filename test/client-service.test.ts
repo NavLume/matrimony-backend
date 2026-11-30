@@ -49,7 +49,7 @@ function setup() {
   ) => {
     const id = randomUUID();
     names.set(id, name);
-    staff.push({ id, displayName: name, email: null, role, status, clientCount: 0 });
+    staff.push({ id, displayName: name, email: null, role, status, clientCount: 0, branch: null });
     return id;
   };
   const admin = person('Admin', 'admin');
@@ -63,6 +63,13 @@ function setup() {
   const history: { profileId: string; from: string | null; to: string | null; by: string }[] = [];
 
   const unit: ClientUnit = {
+    setBranch: async (_agencyId, accountId, branch) => {
+      const member = staff.find((s) => s.id === accountId);
+      if (!member) return false;
+      member.branch = branch;
+      return true;
+    },
+    branchSlugs: async () => ['gulshan', 'mirpur'],
     list: async (_agencyId, filter, viewer, page) => {
       calls.push({ viewer, filter, page });
       return rows.slice(0, page.limit + 1);
@@ -465,6 +472,7 @@ await test('an admin turns staff off and on, but not themselves and not the last
     role: 'admin',
     status: 'active',
     clientCount: 0,
+    branch: null,
   });
   await rejects(
     t.service.setStaffStatus(t.asAbir, t.ids.other, 'disabled', 'c'),
@@ -559,4 +567,28 @@ await test('an assignment is recorded once, and only the agent who looks after t
   assert.equal((await t.service.assignments(asOther, own)).length, 1);
   await rejects(t.service.assignments(t.asAbir, own), 404, 'PROFILE_NOT_FOUND');
   await rejects(t.service.assignments(t.asMember, own), 403, 'ROLE_FORBIDDEN');
+});
+
+await test('an admin sets the office a staff member works at, only to an office the agency has', async () => {
+  const t = setup();
+  await rejects(
+    t.service.setStaffBranch(t.asAbir, t.ids.abir, 'gulshan', 'c'),
+    403,
+    'ROLE_FORBIDDEN',
+  );
+  const set = await t.service.setStaffBranch(t.asAdmin, t.ids.abir, 'gulshan', 'c');
+  assert.equal(set.branch, 'gulshan');
+  assert.equal(t.events.at(-1), 'staff.branch_changed');
+  await rejects(
+    t.service.setStaffBranch(t.asAdmin, t.ids.abir, 'nowhere', 'c'),
+    400,
+    'BRANCH_NOT_FOUND',
+  );
+  const cleared = await t.service.setStaffBranch(t.asAdmin, t.ids.abir, null, 'c');
+  assert.equal(cleared.branch, null);
+  await rejects(
+    t.service.setStaffBranch(t.asAdmin, randomUUID(), null, 'c'),
+    404,
+    'STAFF_NOT_FOUND',
+  );
 });

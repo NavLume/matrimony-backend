@@ -6,6 +6,7 @@ export interface JourneyUnit {
   profileById: JourneyRepositoryBound['profileById'];
   ownProfile: JourneyRepositoryBound['ownProfile'];
   journey: JourneyRepositoryBound['journey'];
+  markWelcomeSeen: JourneyRepositoryBound['markWelcomeSeen'];
 }
 
 type Bound<F> = F extends (tx: Transaction, ...args: infer A) => infer R
@@ -29,6 +30,7 @@ export class JourneyDbService {
       profileById: (...a) => repo.profileById(tx, ...a),
       ownProfile: (...a) => repo.ownProfile(tx, ...a),
       journey: (...a) => repo.journey(tx, ...a),
+      markWelcomeSeen: (...a) => repo.markWelcomeSeen(tx, ...a),
     };
   }
 }

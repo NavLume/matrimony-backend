@@ -839,6 +839,34 @@ await test('coming back from Google signs in with a cookie and redirects, never 
   );
 });
 
+await test('coming back from Google returns to the page the sign-in started from, checked again', async (t) => {
+  const { app } = await build({
+    outcome: { kind: 'session', locale: 'en', sessionId, returnTo: '/matches/abc?step=2' },
+  });
+  t.after(() => app.close());
+  const response = await comeBack(app);
+  assert.equal(response.statusCode, 302);
+  assert.equal(response.headers.location, '/en/matches/abc?step=2');
+});
+
+await test('coming back from Google never follows an unsafe page, whatever the process returned', async (t) => {
+  for (const returnTo of [
+    '//evil.example',
+    '/' + String.fromCharCode(92) + 'evil.example',
+    'https://evil.example',
+    '/%2F%2Fevil',
+    '/login',
+  ]) {
+    const { app } = await build({
+      outcome: { kind: 'session', locale: 'bn', sessionId, returnTo },
+    });
+    t.after(() => app.close());
+    const response = await comeBack(app);
+    assert.equal(response.statusCode, 302);
+    assert.equal(response.headers.location, '/bn/dashboard', returnTo);
+  }
+});
+
 await test('an email that already has an account goes to the password step, with a strict cookie', async (t) => {
   const { app } = await build({ outcome: { kind: 'link', locale: 'bn', pendingId } });
   t.after(() => app.close());

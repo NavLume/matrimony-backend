@@ -6,6 +6,7 @@ import type {
   StaffMember,
 } from '../../../bo/client.js';
 import type { Transaction } from '../../config/database.js';
+import { parsePublicConfig } from '../../../bo/public-config.js';
 import { mapAssignment, mapClientItem, mapClientMeta, mapStaff } from '../mapper/client.js';
 import { clientListQuery, clientQueries } from '../query/client.js';
 
@@ -99,6 +100,26 @@ export class ClientRepository {
   }
 
   /** False when the account is not staff, or is not in the other of active and disabled. */
+  /** Sets the office a staff member works at. False when there is no such staff account. */
+  async setBranch(
+    tx: Transaction,
+    agencyId: string,
+    accountId: string,
+    branch: string | null,
+  ): Promise<boolean> {
+    const result = await tx.query(clientQueries.setBranch, [agencyId, accountId, branch]);
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  /** The slugs of the agency's offices, as the public site reads them. */
+  async branchSlugs(tx: Transaction, agencyId: string): Promise<string[]> {
+    const result = await tx.query(clientQueries.publicConfig, [agencyId]);
+    const config = parsePublicConfig(
+      (result.rows[0] as { public_config?: unknown } | undefined)?.public_config ?? {},
+    );
+    return (config.branches ?? []).map((b) => b.slug).filter((s): s is string => Boolean(s));
+  }
+
   async setStatus(
     tx: Transaction,
     agencyId: string,

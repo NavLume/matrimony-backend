@@ -5922,6 +5922,81 @@ paths:
           }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/me/matches/passed:
+    get:
+      tags: [Matches]
+      summary: The profiles I said no to
+      description: Members only. The profiles the member said no to (approved by staff, or recorded by staff for them), newest first, at most 100. Only what identifies the card; the profile cannot be opened.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/PassedItem' } }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/staff/pass-requests:
+    get:
+      tags: [Clients]
+      summary: Clients' no, thank you answers waiting for staff
+      description: An agent sees their own clients' answers, an admin every client's; oldest first, at most 200.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/PassRequestRow' } }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/staff/clients/{profileId}/candidates/{candidateId}/pass-request:
+    post:
+      tags: [Clients]
+      summary: Approve or turn down a client's no, thank you
+      description: Approved, the profile leaves the client's window as the client's own pass, with the reason they gave. Turned down, it stays in the window.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [approve]
+              properties:
+                approve: { type: boolean }
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: candidateId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Answered. }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: 'PROFILE_NOT_FOUND (not a client this staff member manages), CANDIDATE_NOT_FOUND (nothing waits).',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+        '409':
+          {
+            description: 'CONNECTION_EXISTS (a proposal between the two came alive; it can only be turned down).',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
   /api/v1/me/matches/{candidateId}/seen:
     post:
       tags: [Matches]
@@ -5945,8 +6020,10 @@ paths:
       tags: [Matches]
       summary: Say no, thank you to a suggested profile
       description: |
-        Members only. The profile leaves the window and is never suggested again. The other family is not told (no
-        request was sent to them). A profile with a live proposal is answered through the proposal instead.
+        Members only. The answer waits for the client's agent (an admin while there is none), who is told in the inbox
+        (pass_requested); the profile stays in the window, with passRequested true, until staff approve it. Once
+        approved it leaves the window and is never suggested again. The other family is never told. A profile with a
+        live proposal is answered through the proposal instead.
       requestBody:
         required: false
         content:
@@ -5972,7 +6049,7 @@ paths:
           }
         '409':
           {
-            description: 'PROFILE_NOT_ACTIVE (the search is paused or closed), CONNECTION_EXISTS (a live proposal).',
+            description: 'PROFILE_NOT_ACTIVE (the search is paused or closed), CONNECTION_EXISTS (a live proposal), PASS_ALREADY_REQUESTED (already waiting for the agent).',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
   /api/v1/me/matches/{candidateId}:
@@ -7182,6 +7259,52 @@ paths:
             description: 'EMAIL_IN_USE.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
+  /api/v1/admin/staff/{accountId}/branch:
+    put:
+      tags: [Staff]
+      summary: Set the office a staff member works at
+      description: Admin only. A branch slug from the agency's offices, or null for none. A client's office is the office of the agent who looks after them; the member's Call sheet names it and uses its number and hours.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [branch]
+              properties:
+                branch: { type: [string, 'null'], maxLength: 60 }
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: accountId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The staff member after the change.
+          content: { application/json: { schema: { $ref: '#/components/schemas/StaffMember' } } }
+        '400':
+          {
+            description: 'BRANCH_NOT_FOUND (not one of the agency offices), or a validation error.',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: STAFF_NOT_FOUND.,
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+  /api/v1/me/welcome-seen:
+    post:
+      tags: [Matches]
+      summary: I went through the welcome screens
+      description: Members only. Kept once; the welcome screens are not shown again on any device (Journey.profile.welcomeSeen).
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { description: Kept. }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
   /api/v1/admin/staff/{accountId}/status:
     put:
       tags: [Clients]
@@ -8464,7 +8587,7 @@ components:
         profile:
           type: object
           additionalProperties: false
-          required: [id, memberCode, fullName, status, hasAgent, adviserName, officePhone]
+          required: [id, memberCode, fullName, status, hasAgent, adviserName, officePhone, officeHours, office, welcomeSeen]
           properties:
             id: { type: string, format: uuid }
             memberCode: { type: string }
@@ -8473,6 +8596,33 @@ components:
             hasAgent: { type: boolean, description: 'Whether an agent looks after the client. False while an agency that assigns clients by hand has not chosen one yet.' }
             adviserName: { type: [string, 'null'], description: 'The adviser''s name. Null while nobody is assigned.' }
             officePhone: { type: [string, 'null'], description: 'A number a signed-in member can call: the agency contact phone, else the first office phone.' }
+            office:
+              description: The office of the agent who looks after the client (set on the Staff page); null when none. Its number and hours come first in officePhone and officeHours.
+              oneOf:
+                - type: 'null'
+                - type: object
+                  additionalProperties: false
+                  required: [slug, name]
+                  properties:
+                    slug: { type: string }
+                    name:
+                      type: object
+                      additionalProperties: false
+                      required: [bn, en]
+                      properties:
+                        bn: { type: [string, 'null'] }
+                        en: { type: [string, 'null'] }
+            welcomeSeen: { type: boolean, description: 'The member already went through the welcome screens, on any device.' }
+            officeHours:
+              description: When the office answers the phone (the agent's office hours, else the agency's, as the admin wrote them). Null when not set.
+              oneOf:
+                - type: 'null'
+                - type: object
+                  additionalProperties: false
+                  required: [bn, en]
+                  properties:
+                    bn: { type: [string, 'null'] }
+                    en: { type: [string, 'null'] }
         summary:
           type: object
           additionalProperties: false
@@ -8945,6 +9095,7 @@ components:
           properties:
             phone: { type: string, maxLength: 40 }
             email: { type: string, maxLength: 200 }
+            hours: { $ref: '#/components/schemas/LocalizedText' }
         home:
           type: object
           description: Optional homepage copy that replaces the platform's default wording, and the order and visibility of the parts below the first screen.
@@ -9085,6 +9236,7 @@ components:
           properties:
             phone: { type: string, maxLength: 40 }
             email: { type: string, maxLength: 200 }
+            hours: { $ref: '#/components/schemas/LocalizedText' }
         home:
           type: object
           additionalProperties: false
@@ -9146,6 +9298,7 @@ components:
           properties:
             phone: { type: string }
             email: { type: string }
+            hours: { $ref: '#/components/schemas/LocalizedText' }
         home:
           type: object
           properties:
@@ -10173,6 +10326,13 @@ components:
         onBehalfOfOther: { type: boolean, default: false }
         confirmAuthority: { type: boolean, default: false }
         details: { $ref: '#/components/schemas/RegistrationDetails' }
+        returnTo:
+          type: string
+          maxLength: 1024
+          description: |
+            The page to open after signing in, a path inside the site without the language (for example
+            /proposals). Used only when an existing account signs in. A value that is not a safe path is
+            ignored, and the browser goes to the dashboard.
     LinkToken:
       type: object
       additionalProperties: false
@@ -10456,6 +10616,29 @@ components:
       properties:
         key: { $ref: '#/components/schemas/CriterionKey' }
         outcome: { type: string, enum: [met, unmet, unknown] }
+    PassedItem:
+      type: object
+      additionalProperties: false
+      required: [candidateId, professionCode, districtCode, age, passedAt, byClient]
+      properties:
+        candidateId: { type: string, format: uuid }
+        professionCode: { type: [string, 'null'] }
+        districtCode: { type: [string, 'null'] }
+        age: { type: [integer, 'null'] }
+        passedAt: { type: string, format: date-time }
+        byClient: { type: boolean, description: 'True when the client said it (approved by staff); false when staff recorded it for them.' }
+    PassRequestRow:
+      type: object
+      additionalProperties: false
+      required: [clientId, clientCode, clientName, candidateId, candidateCode, requestedAt, reason]
+      properties:
+        clientId: { type: string, format: uuid }
+        clientCode: { type: string }
+        clientName: { type: [string, 'null'] }
+        candidateId: { type: string, format: uuid }
+        candidateCode: { type: string }
+        requestedAt: { type: string, format: date-time }
+        reason: { type: [string, 'null'] }
     CandidateItem:
       type: object
       additionalProperties: false
@@ -10479,6 +10662,7 @@ components:
           reverse,
           proposedAt,
           pass,
+          passRequest,
           connection,
         ]
       properties:
@@ -10522,6 +10706,16 @@ components:
                 reason: { type: [string, 'null'] }
                 byClient: { type: boolean }
                 by: { type: [string, 'null'] }
+        passRequest:
+          description: The client said no, thank you and it waits for staff to approve (the profile is still released).
+          oneOf:
+            - type: 'null'
+            - type: object
+              additionalProperties: false
+              required: [at, reason]
+              properties:
+                at: { type: string, format: date-time }
+                reason: { type: [string, 'null'] }
         connection:
           description: The proposal between the client and this candidate, if there is one (a withdrawn one does not count). direction says who asked.
           oneOf:
@@ -10662,6 +10856,9 @@ components:
           type: [string, 'null']
           format: date-time
           description: When the client first opened this profile in their window; null means not yet (shown as New). Absent for a profile reached only through a request.
+        passRequested:
+          type: boolean
+          description: The client said no, thank you to this profile and it waits for their agent. Absent where it does not apply.
         connection:
           anyOf: [{ $ref: '#/components/schemas/ConnectionSummary' }, { type: 'null' }]
           description: Where a connection with this person stands, from the viewer's side.
@@ -10934,6 +11131,7 @@ components:
                 lead_new,
                 lead_callback,
                 lead_overdue,
+                pass_requested,
                 concern_reported,
                 concern_resolved,
                 chat_requested,
@@ -11166,13 +11364,16 @@ components:
           }
     StaffMember:
       type: object
-      required: [id, displayName, email, role, status, clientCount]
+      required: [id, displayName, email, role, status, clientCount, branch]
       properties:
         id: { type: string, format: uuid }
         displayName: { type: string }
         email: { type: [string, 'null'] }
         role: { type: string, enum: [admin, agent] }
         status: { type: string, enum: [invited, active, disabled] }
+        branch:
+          type: [string, 'null']
+          description: The office (branch slug) this person works at; null when not set. A client's office is their agent's.
         clientCount:
           {
             type: integer,

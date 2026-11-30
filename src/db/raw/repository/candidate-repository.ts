@@ -1,11 +1,18 @@
 import type { MatchingReadiness } from '../../../bo/readiness.js';
-import type { CandidateItem, CandidateState, ProposalRow } from '../../../bo/candidate.js';
+import type {
+  CandidateItem,
+  CandidateState,
+  PassedItem,
+  PassRequestRow,
+  PassTarget,
+  ProposalRow,
+} from '../../../bo/candidate.js';
 import type { ProfileRecord } from '../../../bo/profile-state.js';
 import type { VisibleField } from '../../../bo/release.js';
 import type { Transaction } from '../../config/database.js';
 import { mapCandidate } from '../mapper/candidate.js';
 import { mapProfile } from '../mapper/profile.js';
-import { notifyReleased } from './notice.js';
+import { notifyPassRequested, notifyReleased } from './notice.js';
 import { candidateQueries } from '../query/candidate.js';
 
 /** Every candidate-list read and write. Each method runs inside the transaction it is given. */
@@ -227,9 +234,94 @@ export class CandidateRepository {
     agencyId: string,
     clientId: string,
     candidateId: string,
-  ): Promise<{ state: CandidateState; live: boolean } | null> {
+  ): Promise<PassTarget | null> {
     const result = await tx.query(candidateQueries.passTarget, [agencyId, clientId, candidateId]);
-    return (result.rows[0] as { state: CandidateState; live: boolean } | undefined) ?? null;
+    const row = result.rows[0] as
+      | {
+          state: CandidateState;
+          live: boolean;
+          pass_requested_at: Date | null;
+          pass_request_reason: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      state: row.state,
+      live: row.live,
+      requested: row.pass_requested_at !== null,
+      requestReason: row.pass_request_reason ?? null,
+    };
+  }
+
+  /** The member's "no, thank you", waiting for staff. False when it is not released or already waiting. */
+  async markPassRequested(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    candidateId: string,
+    reason: string | null,
+  ): Promise<boolean> {
+    const result = await tx.query(candidateQueries.markPassRequested, [
+      agencyId,
+      clientId,
+      candidateId,
+      reason,
+    ]);
+    if ((result.rowCount ?? 0) === 0) return false;
+    await notifyPassRequested(tx, agencyId, clientId, candidateId);
+    return true;
+  }
+
+  /** Staff turned the member's answer down. False when nothing was waiting. */
+  async clearPassRequest(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    candidateId: string,
+  ): Promise<boolean> {
+    const result = await tx.query(candidateQueries.clearPassRequest, [
+      agencyId,
+      clientId,
+      candidateId,
+    ]);
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  /** Members' answers waiting for staff; an agent sees only their own clients' (agentId), an admin every one (null). */
+  async passRequests(
+    tx: Transaction,
+    agencyId: string,
+    agentId: string | null,
+  ): Promise<PassRequestRow[]> {
+    const result = await tx.query(candidateQueries.passRequests, [agencyId, agentId]);
+    return result.rows.map((raw) => {
+      const row = raw as Record<string, unknown>;
+      return {
+        clientId: row.client_profile_id as string,
+        clientCode: row.client_code as string,
+        clientName: (row.client_name as string | null) ?? null,
+        candidateId: row.candidate_profile_id as string,
+        candidateCode: row.candidate_code as string,
+        requestedAt: (row.pass_requested_at as Date).toISOString(),
+        reason: (row.pass_request_reason as string | null) ?? null,
+      };
+    });
+  }
+
+  /** The profiles the client said no to, newest first. */
+  async passedOwn(tx: Transaction, agencyId: string, clientId: string): Promise<PassedItem[]> {
+    const result = await tx.query(candidateQueries.passedOwn, [agencyId, clientId]);
+    return result.rows.map((raw) => {
+      const row = raw as Record<string, unknown>;
+      return {
+        candidateId: row.candidate_profile_id as string,
+        professionCode: (row.profession_code as string | null) ?? null,
+        districtCode: (row.current_district_code as string | null) ?? null,
+        age: (row.age as number | null) ?? null,
+        passedAt: (row.passed_at as Date).toISOString(),
+        byClient: row.passed_by_client === true,
+      };
+    });
   }
 
   async markPassed(

@@ -120,3 +120,43 @@ await test('nothing about who the person is can be sent: no name, email, role or
   ])
     assert.notDeepEqual(signupProblems({ ...base, ...extra }), []);
 });
+
+await test('the page to come back to after Google is kept only when it is a safe path inside the site', () => {
+  const parsed = (returnTo: unknown) =>
+    googleStartInputSchema.parse({ intent: 'login', locale: 'bn', returnTo }).returnTo;
+  assert.equal(parsed('/proposals'), '/proposals');
+  assert.equal(parsed('/matches/abc?step=3'), '/matches/abc?step=3');
+  for (const unsafe of [
+    '',
+    'proposals',
+    '//evil.example',
+    '/' + String.fromCharCode(92) + 'evil.example',
+    '/x' + String.fromCharCode(92) + 'y',
+    'https://evil.example',
+    'javascript:alert(1)',
+    '/%2F%2Fevil.example',
+    '/%5Cevil',
+    '/a b',
+    '/a\u0000b',
+    '/login',
+    '/register-phone',
+    '/signup-google',
+    '/',
+    '/en/dashboard',
+  ])
+    assert.equal(parsed(unsafe), undefined, unsafe);
+  assert.equal(parsed(undefined), undefined);
+  // A number or an over-long value is a request problem, not a silent drop.
+  assert.equal(
+    googleStartInputSchema.safeParse({ intent: 'login', locale: 'bn', returnTo: 5 }).success,
+    false,
+  );
+  assert.equal(
+    googleStartInputSchema.safeParse({
+      intent: 'login',
+      locale: 'bn',
+      returnTo: '/' + 'a'.repeat(2000),
+    }).success,
+    false,
+  );
+});

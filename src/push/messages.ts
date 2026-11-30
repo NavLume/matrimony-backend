@@ -52,6 +52,10 @@ const BY_KIND: Record<string, Record<Locale, string>> = {
     bn: 'আপনার প্রোফাইলের একটি পরিবর্তনের সিদ্ধান্ত হয়েছে।',
     en: 'A change to your profile was decided.',
   },
+  'candidates.pass_requested': {
+    bn: 'একজন ক্লায়েন্ট একটি প্রস্তাবে না বলেছেন, আপনার অনুমোদনের অপেক্ষায়।',
+    en: 'A client said no to a profile. It waits for your approval.',
+  },
   'candidates.released': {
     bn: 'আপনার জন্য নতুন পাত্র/পাত্রীর তালিকা এসেছে।',
     en: 'New matches are ready for you.',

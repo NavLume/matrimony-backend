@@ -113,6 +113,7 @@ export const NOTIFICATION_GROUP_KINDS: Record<
     'lead_new',
     'lead_callback',
     'lead_overdue',
+    'pass_requested',
     'concern_reported',
     'concern_resolved',
     'staff_joined',
@@ -259,6 +260,8 @@ export type NotificationKind =
   | 'lead_callback'
   /** Staff: an enquiry nobody has tried to call within the agency's time limit. `what` is the reference. */
   | 'lead_overdue'
+  /** Staff: a client said "no, thank you" to a profile and it waits for their approval. */
+  | 'pass_requested'
   /** A client with a login: something staff did that they must know about (the line says what in `what`). */
   | 'client_update'
   /** A member sent a private concern (an admin is told). */

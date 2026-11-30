@@ -6,6 +6,7 @@ import {
   type JourneyWait,
   type WaitKind,
 } from '../../../bo/journey.js';
+import { parsePublicConfig } from '../../../bo/public-config.js';
 import type { Transaction } from '../../config/database.js';
 
 type Row = Record<string, unknown>;
@@ -182,7 +183,14 @@ SELECT
 // The adviser's name and a number the member can call: the agency's contact phone, else the first office's.
 const CONTACT = `
   SELECT (SELECT display_name FROM matrimony.accounts WHERE agency_id = $1 AND id = $2) AS adviser,
+         (SELECT branch_slug FROM matrimony.accounts WHERE agency_id = $1 AND id = $2) AS agent_branch,
+         (SELECT o.welcome_seen_at IS NOT NULL FROM matrimony.member_profiles p
+            JOIN matrimony.accounts o ON o.agency_id = p.agency_id AND o.id = p.owner_account_id
+           WHERE p.agency_id = $1 AND p.id = $3) AS welcome_seen,
+         a.public_config,
          NULLIF(btrim(a.public_config->'contact'->>'phone'), '') AS contact_phone,
+         NULLIF(btrim(a.public_config->'contact'->'hours'->>'bn'), '') AS hours_bn,
+         NULLIF(btrim(a.public_config->'contact'->'hours'->>'en'), '') AS hours_en,
          (SELECT NULLIF(btrim(b->>'phone'), '')
             FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a.public_config->'branches') = 'array'
                                            THEN a.public_config->'branches' ELSE '[]'::jsonb END) b
@@ -214,6 +222,15 @@ export class JourneyRepository {
     return profileOf(result.rows[0] as Row | undefined);
   }
 
+  /** The member went through the welcome screens; kept once, the first time. */
+  async markWelcomeSeen(tx: Transaction, agencyId: string, accountId: string): Promise<void> {
+    await tx.query(
+      `UPDATE matrimony.accounts SET welcome_seen_at = now()
+        WHERE agency_id = $1 AND id = $2 AND welcome_seen_at IS NULL`,
+      [agencyId, accountId],
+    );
+  }
+
   async journey(
     tx: Transaction,
     agencyId: string,
@@ -224,9 +241,16 @@ export class JourneyRepository {
       tx.query(EVENTS, [agencyId, profile.id, staff, JOURNEY_LIMIT]),
       tx.query(WAITING, [agencyId, profile.id, staff]),
       tx.query(COUNTS, [agencyId, profile.id]),
-      tx.query(CONTACT, [agencyId, profile.assignedAgentId]),
+      tx.query(CONTACT, [agencyId, profile.assignedAgentId, profile.id]),
     ]);
     const reach = (contact.rows[0] as Row | undefined) ?? {};
+    // The client's office is their agent's (set by the admin on the Staff page); its number and hours come first.
+    const office = reach.agent_branch
+      ? (parsePublicConfig(reach.public_config ?? {}).branches ?? []).find(
+          (b) => b.slug === reach.agent_branch,
+        )
+      : undefined;
+    const text = (value: string | undefined) => value?.trim() || null;
     const wait = (side: string): JourneyWait[] =>
       (waiting.rows as Row[])
         .filter((row) => row.side === side)
@@ -245,9 +269,24 @@ export class JourneyRepository {
         hasAgent: profile.assignedAgentId !== null,
         adviserName: (reach.adviser as string | null | undefined) ?? null,
         officePhone:
-          ((reach.contact_phone as string | null | undefined) ||
+          (text(office?.phone) ||
+            (reach.contact_phone as string | null | undefined) ||
             (reach.branch_phone as string | null | undefined)) ??
           null,
+        officeHours:
+          office && (text(office.hours?.bn) || text(office.hours?.en))
+            ? { bn: text(office.hours?.bn), en: text(office.hours?.en) }
+            : reach.hours_bn || reach.hours_en
+              ? {
+                  bn: (reach.hours_bn as string | null | undefined) ?? null,
+                  en: (reach.hours_en as string | null | undefined) ?? null,
+                }
+              : null,
+        office:
+          office?.slug && office.name
+            ? { slug: office.slug, name: { bn: text(office.name.bn), en: text(office.name.en) } }
+            : null,
+        welcomeSeen: reach.welcome_seen === true,
       },
       summary: {
         released: Number(c.released),

@@ -61,6 +61,8 @@ export interface CandidateItem {
     /** Staff who recorded it for the client; null when the client did it. */
     by: string | null;
   } | null;
+  /** The client said "no, thank you" and it waits for their agent to approve (state stays released). */
+  passRequest: { at: string; reason: string | null } | null;
   /** The proposal (connection request) between the client and this candidate, if there is one. */
   connection: {
     status: 'in_review' | 'pending' | 'accepted' | 'declined';
@@ -73,6 +75,41 @@ export const passInputSchema = z
   .object({ reason: z.enum(DECLINE_REASONS, fail('invalidOption')).optional() })
   .strict();
 export type PassInput = z.output<typeof passInputSchema>;
+
+/** Staff answer a member's "no, thank you": approve (the profile leaves the window) or turn it down (it stays). */
+export const passRequestAnswerSchema = z.object({ approve: z.boolean(fail('invalid')) }).strict();
+export type PassRequestAnswer = z.output<typeof passRequestAnswerSchema>;
+
+/** Where one released row stands, for saying no to it. */
+export interface PassTarget {
+  state: CandidateState;
+  /** A proposal between the two is alive (asked, waiting or accepted). */
+  live: boolean;
+  /** The member's "no, thank you" already waits for staff. */
+  requested: boolean;
+  requestReason: string | null;
+}
+
+/** A member's "no, thank you" waiting for staff. */
+export interface PassRequestRow {
+  clientId: string;
+  clientCode: string;
+  clientName: string | null;
+  candidateId: string;
+  candidateCode: string;
+  requestedAt: string;
+  reason: string | null;
+}
+
+/** A profile the member said no to (approved, or recorded by staff for them): only what identifies the card. */
+export interface PassedItem {
+  candidateId: string;
+  professionCode: string | null;
+  districtCode: string | null;
+  age: number | null;
+  passedAt: string;
+  byClient: boolean;
+}
 
 export interface CandidateList {
   items: CandidateItem[];

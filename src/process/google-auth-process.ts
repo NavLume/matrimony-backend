@@ -11,6 +11,7 @@ import {
 } from '../bo/google.js';
 import type { Registration } from '../bo/registration.js';
 import { platformLegalVersions, type LegalVersionSource } from '../bo/legal.js';
+import { safeReturnPath } from '../bo/return-path.js';
 
 import type { OneTimeTokenRepository } from '../cache/repository/one-time-token-repository.js';
 import type { SessionRepository } from '../cache/repository/session-repository.js';
@@ -46,14 +47,15 @@ export interface StartedGoogleSignIn {
 
 /**
  * How a Google sign-in ended. Both carry the language the person was reading.
- *  - `session`: they are signed in (the session cookie must be set).
+ *  - `session`: they are signed in (the session cookie must be set), with the page to go back to
+ *    when the attempt carried a safe one.
  *  - `link`: their email already belongs to an account, so they must prove they own it with its
  *    password before Google is attached to it (the pending-link cookie must be set).
  *  - `signup`: they have no account yet, so they are asked to agree to the terms before one is
  *    created (the pending-signup cookie must be set).
  */
 export type GoogleOutcome =
-  | { kind: 'session'; locale: 'bn' | 'en'; sessionId: string }
+  | { kind: 'session'; locale: 'bn' | 'en'; sessionId: string; returnTo?: string }
   | { kind: 'link'; locale: 'bn' | 'en'; pendingId: string }
   | { kind: 'signup'; locale: 'bn' | 'en'; pendingId: string };
 
@@ -105,6 +107,8 @@ export class GoogleAuthProcess {
       ...attempt,
       intent: input.intent,
       locale: input.locale,
+      // Already checked by the input schema; sealed with the attempt so nobody can change it.
+      ...(safeReturnPath(input.returnTo) ? { returnTo: input.returnTo } : {}),
       ...(input.intent === 'register'
         ? {
             agreements: {
@@ -171,7 +175,10 @@ export class GoogleAuthProcess {
     const linked = await this.registrations.findByIdentity(agencyId, 'google', profile.subject);
     if (linked) {
       if (linked.status !== 'active') throw new AppError(403, 'ACCOUNT_NOT_ACTIVE');
-      return this.signedIn(agencyId, linked.account, locale, correlationId);
+      const outcome = await this.signedIn(agencyId, linked.account, locale, correlationId);
+      // Only an existing account goes back to the page it came from; a new one starts at home.
+      const returnTo = safeReturnPath(challenge.returnTo);
+      return returnTo ? { ...outcome, returnTo } : outcome;
     }
 
     const existing = await this.credentials.findByEmail(agencyId, profile.email);
@@ -319,7 +326,7 @@ export class GoogleAuthProcess {
     account: Parameters<AuthProcess['startSession']>[1],
     locale: 'bn' | 'en',
     correlationId: string,
-  ): Promise<GoogleOutcome> {
+  ): Promise<Extract<GoogleOutcome, { kind: 'session' }>> {
     const session = await this.auth.startSession(agencyId, account, correlationId);
     return { kind: 'session', locale, sessionId: session.sessionId };
   }
