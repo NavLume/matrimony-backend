@@ -79,7 +79,6 @@ export const matchQueries = {
   page: (visible: readonly VisibleField[]) => `SELECT c.candidate_profile_id AS id, m.member_code,
        to_char(c.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS position,
        to_char(c.seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS seen_at,
-       (c.pass_requested_at IS NOT NULL) AS pass_requested,
        x.id AS connection_id, x.status AS connection_status,
        (x.sender_profile_id = c.client_profile_id) AS connection_sent,
        (x.sender_contact_consent_at IS NOT NULL) AS from_shared, (x.recipient_contact_consent_at IS NOT NULL) AS to_shared,
@@ -107,9 +106,6 @@ export const matchQueries = {
        (SELECT to_char(cc.seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
           FROM matrimony.client_candidates cc
          WHERE cc.agency_id = m.agency_id AND cc.client_profile_id = $2 AND cc.candidate_profile_id = m.id) AS seen_at,
-       EXISTS (SELECT 1 FROM matrimony.client_candidates cc
-                WHERE cc.agency_id = m.agency_id AND cc.client_profile_id = $2 AND cc.candidate_profile_id = m.id
-                  AND cc.pass_requested_at IS NOT NULL) AS pass_requested,
        x.id AS connection_id, x.status AS connection_status,
        (x.sender_profile_id = $2) AS connection_sent,
        (x.sender_contact_consent_at IS NOT NULL) AS from_shared, (x.recipient_contact_consent_at IS NOT NULL) AS to_shared,

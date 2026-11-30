@@ -941,43 +941,12 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
   );
 
   await t.test(
-    'a member says no, thank you: it waits for the agent, then the profile leaves the window for good',
+    'a member says no, thank you: the profile leaves the window at once and is never proposed again',
     async () => {
       const me = await member('Pass Parvez', 'male');
       const her = await member('Pass Puja', 'female');
       await release(me.profileId, her.profileId);
       await candidates.passOwn(me.actor, her.profileId, { reason: 'other' }, 'c');
-      // Waiting for staff: still in the window, marked, listed for staff, and not asked twice.
-      const waiting = (await windowOf(me)).find((i) => i.candidateId === her.profileId);
-      assert.equal(waiting?.passRequested, true);
-      const queue = await candidates.passRequests(boss.actor);
-      assert.ok(
-        queue.some(
-          (r) =>
-            r.clientId === me.profileId && r.candidateId === her.profileId && r.reason === 'other',
-        ),
-      );
-      await assert.rejects(
-        candidates.passOwn(me.actor, her.profileId, {}, 'c'),
-        refused(409, 'PASS_ALREADY_REQUESTED'),
-      );
-      await assert.rejects(
-        candidates.answerPassRequest(
-          foreignBoss.actor,
-          me.profileId,
-          her.profileId,
-          { approve: true },
-          'c',
-        ),
-        refused(404, 'PROFILE_NOT_FOUND'),
-      );
-      await candidates.answerPassRequest(
-        boss.actor,
-        me.profileId,
-        her.profileId,
-        { approve: true },
-        'c',
-      );
       assert.equal(
         (await windowOf(me)).some((i) => i.candidateId === her.profileId),
         false,
@@ -1044,13 +1013,6 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       await release(me.profileId, her.profileId);
       await release(her.profileId, me.profileId);
       await candidates.passOwn(me.actor, her.profileId, {}, 'c');
-      await candidates.answerPassRequest(
-        boss.actor,
-        me.profileId,
-        her.profileId,
-        { approve: true },
-        'c',
-      );
 
       const asked = await ask(her.actor, me.profileId);
       await connections.respond(me.actor, asked.connectionId, true, 'c');
@@ -1065,37 +1027,4 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       assert.deepEqual([row.state, row.pass_reason, row.passed_at], ['released', null, null]);
     },
   );
-
-  await t.test("staff turning a member's no down keeps the profile in the window", async () => {
-    const me = await member('Keep Kamal', 'male');
-    const her = await member('Keep Koli', 'female');
-    await release(me.profileId, her.profileId);
-    await candidates.passOwn(me.actor, her.profileId, {}, 'c');
-    await candidates.answerPassRequest(
-      boss.actor,
-      me.profileId,
-      her.profileId,
-      { approve: false },
-      'c',
-    );
-    const item = (await windowOf(me)).find((i) => i.candidateId === her.profileId);
-    assert.equal(item?.passRequested, false);
-    await assert.rejects(
-      candidates.answerPassRequest(boss.actor, me.profileId, her.profileId, { approve: true }, 'c'),
-      refused(404, 'CANDIDATE_NOT_FOUND'),
-    );
-    // A request that waits when the pair connects is cleared with the connection.
-    await release(her.profileId, me.profileId);
-    await candidates.passOwn(me.actor, her.profileId, {}, 'c');
-    const asked = await ask(her.actor, me.profileId);
-    await connections.respond(me.actor, asked.connectionId, true, 'c');
-    const [row] = (
-      await admin.query(
-        `SELECT state, pass_requested_at FROM matrimony.client_candidates
-          WHERE client_profile_id = $1 AND candidate_profile_id = $2`,
-        [me.profileId, her.profileId],
-      )
-    ).rows;
-    assert.deepEqual([row.state, row.pass_requested_at], ['released', null]);
-  });
 });

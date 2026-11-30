@@ -111,6 +111,17 @@ export class ClientRepository {
     return (result.rowCount ?? 0) > 0;
   }
 
+  /** Sets a staff member's work number. False when there is no such staff account. */
+  async setWorkPhone(
+    tx: Transaction,
+    agencyId: string,
+    accountId: string,
+    phone: string | null,
+  ): Promise<boolean> {
+    const result = await tx.query(clientQueries.setWorkPhone, [agencyId, accountId, phone]);
+    return (result.rowCount ?? 0) > 0;
+  }
+
   /** The slugs of the agency's offices, as the public site reads them. */
   async branchSlugs(tx: Transaction, agencyId: string): Promise<string[]> {
     const result = await tx.query(clientQueries.publicConfig, [agencyId]);

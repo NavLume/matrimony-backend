@@ -32,4 +32,5 @@ export const staffRow = z.object({
   status: z.enum(['invited', 'active', 'disabled']),
   client_count: z.number().int().nonnegative(),
   branch_slug: z.string().nullable().optional(),
+  work_phone: z.string().nullable().optional(),
 });

@@ -123,6 +123,31 @@ export interface LeadSettings {
   followUpHours: number;
 }
 
+/** Time promises shown to members (spec gap G2): off until the admin switches them on and gives the days. */
+export const MIN_PROMISE_DAYS = 1;
+export const MAX_REVIEW_DAYS = 30;
+export const MAX_FIRST_MATCHES_DAYS = 90;
+export const DEFAULT_REVIEW_DAYS = 3;
+export const DEFAULT_FIRST_MATCHES_DAYS = 7;
+export const promiseSettingsSchema = z
+  .object({
+    enabled: z.boolean(fail('invalid')),
+    /** Working days to check a biodata after it is sent. */
+    reviewDays: z
+      .number(fail('invalid'))
+      .int(fail('invalid'))
+      .min(MIN_PROMISE_DAYS, fail('outOfRange'))
+      .max(MAX_REVIEW_DAYS, fail('outOfRange')),
+    /** Days from a live biodata to the first profiles released. */
+    firstMatchesDays: z
+      .number(fail('invalid'))
+      .int(fail('invalid'))
+      .min(MIN_PROMISE_DAYS, fail('outOfRange'))
+      .max(MAX_FIRST_MATCHES_DAYS, fail('outOfRange')),
+  })
+  .strict();
+export type PromiseSettings = z.output<typeof promiseSettingsSchema>;
+
 export const settingsInputSchema = z
   .object({
     attention: attentionLimitsSchema,
@@ -130,6 +155,8 @@ export const settingsInputSchema = z
     assignment: assignmentSettingsSchema,
     /** Optional so an older page that does not know it keeps what is stored. */
     leads: leadSettingsSchema.optional(),
+    /** Optional so an older page that does not know it keeps what is stored. */
+    promises: promiseSettingsSchema.optional(),
   })
   .strict();
 export type SettingsInput = z.output<typeof settingsInputSchema>;
@@ -139,6 +166,7 @@ export interface AgencySettings {
   messaging: MessagingSettings;
   assignment: AssignmentSettings;
   leads: LeadSettings;
+  promises: PromiseSettings;
 }
 
 const lenient = (value: unknown, fallback: number) => {
@@ -194,7 +222,19 @@ export function parseSettings(raw: unknown): AgencySettings {
       ? (leadsRaw as Record<string, unknown>).followUpHours
       : undefined,
   );
+  const promisesRaw =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? ((raw as Record<string, unknown>).promises as Record<string, unknown> | undefined)
+      : undefined;
+  const pr = promisesRaw && typeof promisesRaw === 'object' ? promisesRaw : {};
+  const reviewDays = promiseSettingsSchema.shape.reviewDays.safeParse(pr.reviewDays);
+  const firstDays = promiseSettingsSchema.shape.firstMatchesDays.safeParse(pr.firstMatchesDays);
   return {
+    promises: {
+      enabled: pr.enabled === true,
+      reviewDays: reviewDays.success ? reviewDays.data : DEFAULT_REVIEW_DAYS,
+      firstMatchesDays: firstDays.success ? firstDays.data : DEFAULT_FIRST_MATCHES_DAYS,
+    },
     leads: { oldSiteHosts, followUpHours: hours.data ?? DEFAULT_FOLLOW_UP_HOURS },
     assignment: { mode: mode.success ? mode.data : DEFAULT_ASSIGNMENT_MODE },
     messaging: {

@@ -91,35 +91,3 @@ export async function notifyReleased(
     [agencyId, clientId, count],
   );
 }
-
-/**
- * A member said "no, thank you" to a profile in their window; it waits for staff. Told: the client's agent, or every
- * active admin while the client has no agent. `aboutProfileId` is the profile they said no to; no name, no reason.
- */
-export async function notifyPassRequested(
-  tx: Transaction,
-  agencyId: string,
-  clientId: string,
-  candidateId: string,
-): Promise<void> {
-  await tx.query(
-    `INSERT INTO matrimony.notifications (agency_id, recipient_account_id, event_key, template_key, payload)
-     SELECT $1, r.id, 'pass-requested:' || $2::text || ':' || $3::text || ':' || gen_random_uuid()::text,
-            'candidates.pass_requested',
-            jsonb_build_object('forProfileId', $2::uuid, 'aboutProfileId', $3::uuid)
-       FROM (
-         SELECT a.id FROM matrimony.member_profiles p
-           JOIN matrimony.accounts a
-             ON a.agency_id = p.agency_id AND a.id = p.assigned_agent_id AND a.status = 'active'
-          WHERE p.agency_id = $1 AND p.id = $2
-         UNION
-         SELECT a.id FROM matrimony.accounts a
-          WHERE a.agency_id = $1 AND a.role = 'admin' AND a.status = 'active'
-            AND NOT EXISTS (SELECT 1 FROM matrimony.member_profiles p
-                             JOIN matrimony.accounts g
-                               ON g.agency_id = p.agency_id AND g.id = p.assigned_agent_id AND g.status = 'active'
-                            WHERE p.agency_id = $1 AND p.id = $2)
-       ) r(id)`,
-    [agencyId, clientId, candidateId],
-  );
-}

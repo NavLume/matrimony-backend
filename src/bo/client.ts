@@ -92,6 +92,8 @@ export interface StaffMember extends StaffRef {
   clientCount: number;
   /** The office (branch slug) this person works at; null when not set. A client's office is their agent's. */
   branch: string | null;
+  /** The work number a client of theirs sees in the Call sheet (E.164); null when not set. */
+  phone: string | null;
 }
 
 /** One change of who looks after a client. */
@@ -119,6 +121,11 @@ export const staffBranchSchema = z
       .max(60, fail('tooLong'))
       .nullable(),
   })
+  .strict();
+
+/** A staff member's work number, as typed (normalised to E.164 by the service), or null to clear it. */
+export const staffPhoneSchema = z
+  .object({ phone: z.string(fail('invalid')).trim().max(40, fail('tooLong')).nullable() })
   .strict();
 
 export const handOverSchema = z.object({ toAgentId: z.uuid(fail('invalid')).nullable() }).strict();

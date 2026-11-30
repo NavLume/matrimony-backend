@@ -51,6 +51,7 @@ export const staffMemberResponse = (s: StaffMember) => ({
   status: s.status,
   clientCount: s.clientCount,
   branch: s.branch,
+  phone: s.phone,
 });
 
 export const staffListResponse = (staff: StaffMember[]) => ({

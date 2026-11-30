@@ -92,6 +92,7 @@ export interface AppDependencies {
     | 'assign'
     | 'setStaffStatus'
     | 'setStaffBranch'
+    | 'setStaffPhone'
     | 'handOver'
     | 'assignments'
     | 'listStaff'
@@ -127,8 +128,6 @@ export interface AppDependencies {
     | 'pass'
     | 'passOwn'
     | 'passedOwn'
-    | 'passRequests'
-    | 'answerPassRequest'
     | 'seenOwn'
     | 'unpass'
   >;

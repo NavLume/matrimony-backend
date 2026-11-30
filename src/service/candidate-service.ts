@@ -9,8 +9,6 @@ import {
   type GenerationResult,
   type PassInput,
   type PassedItem,
-  type PassRequestAnswer,
-  type PassRequestRow,
 } from '../bo/candidate.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import { compareFit, pairFit } from '../bo/matching.js';
@@ -248,70 +246,18 @@ export class CandidateService {
       const own = await unit.ownProfile(actor.agencyId, actor.accountId);
       if (!own) throw new AppError(404, 'PROFILE_NOT_FOUND');
       if (own.status !== 'active') throw new AppError(409, 'PROFILE_NOT_ACTIVE');
-      // The member's answer waits for their agent (owner decision, 30 November 2026); the profile stays in the
-      // window until staff approve it.
-      const target = await unit.passTarget(actor.agencyId, own.id, candidateId);
-      if (!target || target.state !== 'released') throw new AppError(404, 'CANDIDATE_NOT_FOUND');
-      if (target.live) throw new AppError(409, 'CONNECTION_EXISTS');
-      if (target.requested) throw new AppError(409, 'PASS_ALREADY_REQUESTED');
-      await unit.markPassRequested(actor.agencyId, own.id, candidateId, input.reason ?? null);
-      await unit.appendEvent(this.event('candidates.pass_requested', actor, own.id, correlationId));
+      // It takes effect at once (owner decision, 30 November 2026: no review by the agent).
+      await this.passFor(unit, actor, own.id, candidateId, input, true, correlationId);
     });
   }
 
-  /** The profiles the member said no to (approved, or recorded by staff for them), for their "You said no" list. */
+  /** The profiles the member said no to (themselves, or recorded by staff for them), for their "You said no" list. */
   async passedOwn(actor: ProfileActor): Promise<PassedItem[]> {
     if (actor.role !== 'member') throw new AppError(403, 'FORBIDDEN');
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const own = await unit.ownProfile(actor.agencyId, actor.accountId);
       if (!own) return [];
       return unit.passedOwn(actor.agencyId, own.id);
-    });
-  }
-
-  /** Members' answers waiting for staff: an agent's own clients, or every client for an admin. */
-  async passRequests(actor: ProfileActor): Promise<PassRequestRow[]> {
-    this.requireStaff(actor);
-    return this.db.inTransaction(actor.agencyId, (unit) =>
-      unit.passRequests(actor.agencyId, actor.role === 'admin' ? null : actor.accountId),
-    );
-  }
-
-  /**
-   * Staff answer a member's "no, thank you": approved, the profile leaves the window as the client's own pass (with
-   * the reason they gave); turned down, it stays. 404 CANDIDATE_NOT_FOUND when nothing waits.
-   */
-  async answerPassRequest(
-    actor: ProfileActor,
-    profileId: string,
-    candidateId: string,
-    answer: PassRequestAnswer,
-    correlationId: string,
-  ): Promise<void> {
-    this.requireStaff(actor);
-    await this.db.inTransaction(actor.agencyId, async (unit) => {
-      const client = await this.lockManaged(unit, actor, profileId);
-      const target = await unit.passTarget(actor.agencyId, client.id, candidateId);
-      if (!target || target.state !== 'released' || !target.requested) {
-        throw new AppError(404, 'CANDIDATE_NOT_FOUND');
-      }
-      if (answer.approve && target.live) throw new AppError(409, 'CONNECTION_EXISTS');
-      if (!answer.approve) {
-        await unit.clearPassRequest(actor.agencyId, client.id, candidateId);
-        await unit.appendEvent(
-          this.event('candidates.pass_declined', actor, client.id, correlationId),
-        );
-        return;
-      }
-      await unit.markPassed(
-        actor.agencyId,
-        client.id,
-        candidateId,
-        target.requestReason,
-        actor.accountId,
-        true,
-      );
-      await unit.appendEvent(this.event('candidates.passed', actor, client.id, correlationId));
     });
   }
 
@@ -424,8 +370,6 @@ export class CandidateService {
       | 'candidates.removed'
       | 'candidates.passed'
       | 'candidates.unpassed'
-      | 'candidates.pass_requested'
-      | 'candidates.pass_declined'
       | 'candidates.settings_changed'
       | 'candidates.ready_override'
     >,

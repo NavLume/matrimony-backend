@@ -87,7 +87,11 @@ export interface Journey {
     office: { slug: string; name: { bn: string | null; en: string | null } } | null;
     /** The member already went through the welcome screens (on any device). */
     welcomeSeen: boolean;
+    /** The work number of the agent who looks after the client, as the admin wrote it; null when not set. */
+    adviserPhone: string | null;
   };
+  /** The time promises the agency switched on (spec gap G2); null while they are off, so no time sentence shows. */
+  promises: { reviewDays: number; firstMatchesDays: number } | null;
   summary: {
     released: number;
     proposalsSent: number;

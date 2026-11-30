@@ -49,7 +49,16 @@ function setup() {
   ) => {
     const id = randomUUID();
     names.set(id, name);
-    staff.push({ id, displayName: name, email: null, role, status, clientCount: 0, branch: null });
+    staff.push({
+      id,
+      displayName: name,
+      email: null,
+      role,
+      status,
+      clientCount: 0,
+      branch: null,
+      phone: null,
+    });
     return id;
   };
   const admin = person('Admin', 'admin');
@@ -70,6 +79,12 @@ function setup() {
       return true;
     },
     branchSlugs: async () => ['gulshan', 'mirpur'],
+    setWorkPhone: async (_agencyId, accountId, phone) => {
+      const member = staff.find((s) => s.id === accountId);
+      if (!member) return false;
+      member.phone = phone;
+      return true;
+    },
     list: async (_agencyId, filter, viewer, page) => {
       calls.push({ viewer, filter, page });
       return rows.slice(0, page.limit + 1);
@@ -473,6 +488,7 @@ await test('an admin turns staff off and on, but not themselves and not the last
     status: 'active',
     clientCount: 0,
     branch: null,
+    phone: null,
   });
   await rejects(
     t.service.setStaffStatus(t.asAbir, t.ids.other, 'disabled', 'c'),
@@ -591,4 +607,22 @@ await test('an admin sets the office a staff member works at, only to an office 
     404,
     'STAFF_NOT_FOUND',
   );
+});
+
+await test("an admin sets a staff member's work number, stored as an international number", async () => {
+  const t = setup();
+  await rejects(
+    t.service.setStaffPhone(t.asAbir, t.ids.abir, '01712345678', 'c'),
+    403,
+    'ROLE_FORBIDDEN',
+  );
+  const set = await t.service.setStaffPhone(t.asAdmin, t.ids.abir, '01712-345678', 'c');
+  assert.equal(set.phone, '+8801712345678');
+  assert.equal(t.events.at(-1), 'staff.work_phone_changed');
+  await rejects(
+    t.service.setStaffPhone(t.asAdmin, t.ids.abir, 'call me', 'c'),
+    400,
+    'PHONE_INVALID',
+  );
+  assert.equal((await t.service.setStaffPhone(t.asAdmin, t.ids.abir, null, 'c')).phone, null);
 });

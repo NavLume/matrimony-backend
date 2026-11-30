@@ -39,12 +39,12 @@ export const clientQueries = {
  LEFT JOIN matrimony.accounts o ON o.agency_id = p.agency_id AND o.id = p.owner_account_id
  WHERE p.agency_id = $1 AND p.id = $2`,
 
-  staff: `SELECT id, display_name, email, role, status, branch_slug,
+  staff: `SELECT id, display_name, email, role, status, branch_slug, work_phone,
        (SELECT count(*)::int FROM matrimony.member_profiles p
          WHERE p.agency_id = a.agency_id AND p.assigned_agent_id = a.id) AS client_count
   FROM matrimony.accounts a
  WHERE a.agency_id = $1 AND a.role IN ('admin', 'agent') ORDER BY a.role, a.display_name`,
-  staffMember: `SELECT id, display_name, email, role, status, branch_slug,
+  staffMember: `SELECT id, display_name, email, role, status, branch_slug, work_phone,
        (SELECT count(*)::int FROM matrimony.member_profiles p
          WHERE p.agency_id = a.agency_id AND p.assigned_agent_id = a.id) AS client_count
   FROM matrimony.accounts a
@@ -53,6 +53,10 @@ export const clientQueries = {
   // $1 agency, $2 account, $3 the new status. Only staff, and only between active and disabled.
   // $1 agency, $2 account, $3 branch slug or null.
   setBranch: `UPDATE matrimony.accounts SET branch_slug = $3::text
+ WHERE agency_id = $1 AND id = $2 AND role IN ('admin', 'agent')`,
+
+  // $1 agency, $2 account, $3 phone (E.164) or null.
+  setWorkPhone: `UPDATE matrimony.accounts SET work_phone = $3::text
  WHERE agency_id = $1 AND id = $2 AND role IN ('admin', 'agent')`,
 
   // $1 agency. The stored public site settings, for the office (branch) list.

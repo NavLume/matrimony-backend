@@ -30,9 +30,8 @@ export const connectionQueries = {
    FROM (VALUES ($2::uuid, $3::uuid), ($3::uuid, $2::uuid)) AS t(client, candidate)
  ON CONFLICT (agency_id, client_profile_id, candidate_profile_id) DO UPDATE
    SET state = 'released', decided_by = EXCLUDED.decided_by, decided_at = now(), updated_at = now(),
-       pass_reason = NULL, passed_by = NULL, passed_at = NULL, passed_by_client = NULL,
-       pass_requested_at = NULL, pass_request_reason = NULL
- WHERE matrimony.client_candidates.state <> 'released' OR matrimony.client_candidates.pass_requested_at IS NOT NULL`,
+       pass_reason = NULL, passed_by = NULL, passed_at = NULL, passed_by_client = NULL
+ WHERE matrimony.client_candidates.state <> 'released'`,
 
   // $1 agency, $2 the profiles. Locks them in a fixed order, so two people asking each other cannot deadlock.
   lockProfiles: `SELECT id, status, service_mode, owner_account_id, assigned_agent_id

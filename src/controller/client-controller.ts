@@ -6,6 +6,7 @@ import {
   clientListQuerySchema,
   handOverSchema,
   staffBranchSchema,
+  staffPhoneSchema,
   staffStatusSchema,
   statusChangeSchema,
 } from '../bo/client.js';
@@ -44,6 +45,7 @@ export function registerClientController(
     | 'assign'
     | 'setStaffStatus'
     | 'setStaffBranch'
+    | 'setStaffPhone'
     | 'handOver'
     | 'assignments'
     | 'listStaff'
@@ -142,6 +144,18 @@ export function registerClientController(
         actor(req),
         staffParams.parse(req.params).accountId,
         staffBranchSchema.parse(req.body).branch,
+        req.id,
+      ),
+    ),
+  );
+
+  // The work number a client of this staff member sees in their Call sheet, or none.
+  app.put('/api/v1/admin/staff/:accountId/phone', { config: adminOnly }, async (req) =>
+    staffMemberResponse(
+      await clients.setStaffPhone(
+        actor(req),
+        staffParams.parse(req.params).accountId,
+        staffPhoneSchema.parse(req.body).phone,
         req.id,
       ),
     ),

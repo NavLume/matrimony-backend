@@ -12,6 +12,7 @@ import type { WorkflowEvent } from '../bo/event.js';
 import type { OwnProfileState } from '../bo/profile-state.js';
 import { decodeCursor, encodeCursor } from '../bo/review.js';
 import type { ClientDbService, ClientUnit } from '../db/service/client-db-service.js';
+import { normalizePhone } from '../bo/phone-number.js';
 import { AppError } from '../exception/app-error.js';
 import type { ProfileActor, ProfileService } from './profile-service.js';
 
@@ -251,6 +252,39 @@ export class ClientService {
           agencyId: actor.agencyId,
           actorId: actor.accountId,
           type: 'staff.branch_changed',
+          version: 1,
+          occurredAt: this.now().toISOString(),
+          correlationId,
+          subjectId: accountId,
+        });
+      }
+      return (await unit.staffMember(actor.agencyId, accountId))!;
+    });
+  }
+
+  /**
+   * Sets a staff member's work number, or clears it. A member sees their own adviser's number in the Call sheet (spec
+   * OD4, owner decision 30 November 2026); the public site never shows it. 400 PHONE_INVALID when it is not a number.
+   */
+  async setStaffPhone(
+    actor: ProfileActor,
+    accountId: string,
+    phone: string | null,
+    correlationId: string,
+  ): Promise<StaffMember> {
+    if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
+    const next = phone === null || phone === '' ? null : normalizePhone(phone);
+    if (phone !== null && phone !== '' && next === null) throw new AppError(400, 'PHONE_INVALID');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const member = await unit.staffMember(actor.agencyId, accountId);
+      if (!member) throw new AppError(404, 'STAFF_NOT_FOUND');
+      if (member.phone !== next) {
+        await unit.setWorkPhone(actor.agencyId, accountId, next);
+        await unit.appendEvent({
+          id: randomUUID(),
+          agencyId: actor.agencyId,
+          actorId: actor.accountId,
+          type: 'staff.work_phone_changed',
           version: 1,
           occurredAt: this.now().toISOString(),
           correlationId,

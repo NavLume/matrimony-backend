@@ -42,8 +42,10 @@ const empty = (staff: boolean): Journey => ({
     officeHours: null,
     office: null,
     welcomeSeen: false,
+    adviserPhone: null,
   },
   summary: { released: 0, proposalsSent: 0, proposalsReceived: 0, accepted: 0, meetings: 0 },
+  promises: null,
   waiting: { onAgency: [], onYou: [], onOthers: [] },
   events: [],
 });

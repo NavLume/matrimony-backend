@@ -280,7 +280,6 @@ await test('candidate lists on real PostgreSQL', async (t) => {
         'met',
         'occupationCode',
         'pass',
-        'passRequest',
         'professionCode',
         'profileStatus',
         'proposedAt',

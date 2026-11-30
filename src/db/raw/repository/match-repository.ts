@@ -297,7 +297,6 @@ export class MatchRepository {
     };
     // When the member first opened it (gap G5); only rows of the member's own window carry it.
     if ('seen_at' in row) item.seenAt = (row.seen_at as string | null) ?? null;
-    if ('pass_requested' in row) item.passRequested = row.pass_requested === true;
     const has = (field: VisibleField) => visible.includes(field);
     if (has('fullName')) item.fullName = row.full_name as string;
     if (has('age')) {

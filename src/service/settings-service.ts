@@ -34,6 +34,7 @@ export class SettingsService {
           oldSiteHosts: input.leads?.oldSiteHosts ?? current.leads.oldSiteHosts,
           followUpHours: input.leads?.followUpHours ?? current.leads.followUpHours,
         },
+        promises: input.promises ?? current.promises,
       };
       await unit.save(actor.agencyId, settings);
       await unit.appendEvent({

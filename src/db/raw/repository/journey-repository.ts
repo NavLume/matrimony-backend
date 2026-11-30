@@ -6,6 +6,7 @@ import {
   type JourneyWait,
   type WaitKind,
 } from '../../../bo/journey.js';
+import { parseSettings } from '../../../bo/agency-settings.js';
 import { parsePublicConfig } from '../../../bo/public-config.js';
 import type { Transaction } from '../../config/database.js';
 
@@ -184,6 +185,9 @@ SELECT
 const CONTACT = `
   SELECT (SELECT display_name FROM matrimony.accounts WHERE agency_id = $1 AND id = $2) AS adviser,
          (SELECT branch_slug FROM matrimony.accounts WHERE agency_id = $1 AND id = $2) AS agent_branch,
+         (SELECT work_phone FROM matrimony.accounts WHERE agency_id = $1 AND id = $2 AND status = 'active')
+           AS adviser_phone,
+         a.settings,
          (SELECT o.welcome_seen_at IS NOT NULL FROM matrimony.member_profiles p
             JOIN matrimony.accounts o ON o.agency_id = p.agency_id AND o.id = p.owner_account_id
            WHERE p.agency_id = $1 AND p.id = $3) AS welcome_seen,
@@ -287,7 +291,14 @@ export class JourneyRepository {
             ? { slug: office.slug, name: { bn: text(office.name.bn), en: text(office.name.en) } }
             : null,
         welcomeSeen: reach.welcome_seen === true,
+        adviserPhone: (reach.adviser_phone as string | null | undefined) ?? null,
       },
+      promises: (() => {
+        const promises = parseSettings(reach.settings ?? {}).promises;
+        return promises.enabled
+          ? { reviewDays: promises.reviewDays, firstMatchesDays: promises.firstMatchesDays }
+          : null;
+      })(),
       summary: {
         released: Number(c.released),
         proposalsSent: Number(c.sent),

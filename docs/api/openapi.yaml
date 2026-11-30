@@ -5926,7 +5926,7 @@ paths:
     get:
       tags: [Matches]
       summary: The profiles I said no to
-      description: Members only. The profiles the member said no to (approved by staff, or recorded by staff for them), newest first, at most 100. Only what identifies the card; the profile cannot be opened.
+      description: Members only. The profiles the member said no to (themselves, or recorded by staff for them), newest first, at most 100. Only what identifies the card; the profile cannot be opened.
       security:
         - bearerAuth: []
       responses:
@@ -5942,61 +5942,6 @@ paths:
                   items: { type: array, items: { $ref: '#/components/schemas/PassedItem' } }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
-  /api/v1/staff/pass-requests:
-    get:
-      tags: [Clients]
-      summary: Clients' no, thank you answers waiting for staff
-      description: An agent sees their own clients' answers, an admin every client's; oldest first, at most 200.
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          description: The list.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [items]
-                properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/PassRequestRow' } }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-  /api/v1/staff/clients/{profileId}/candidates/{candidateId}/pass-request:
-    post:
-      tags: [Clients]
-      summary: Approve or turn down a client's no, thank you
-      description: Approved, the profile leaves the client's window as the client's own pass, with the reason they gave. Turned down, it stays in the window.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [approve]
-              properties:
-                approve: { type: boolean }
-      security:
-        - bearerAuth: []
-      parameters:
-        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: candidateId, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        '204': { description: Answered. }
-        '400': { $ref: '#/components/responses/Error400' }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404':
-          {
-            description: 'PROFILE_NOT_FOUND (not a client this staff member manages), CANDIDATE_NOT_FOUND (nothing waits).',
-            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
-          }
-        '409':
-          {
-            description: 'CONNECTION_EXISTS (a proposal between the two came alive; it can only be turned down).',
-            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
-          }
   /api/v1/me/matches/{candidateId}/seen:
     post:
       tags: [Matches]
@@ -6020,10 +5965,9 @@ paths:
       tags: [Matches]
       summary: Say no, thank you to a suggested profile
       description: |
-        Members only. The answer waits for the client's agent (an admin while there is none), who is told in the inbox
-        (pass_requested); the profile stays in the window, with passRequested true, until staff approve it. Once
-        approved it leaves the window and is never suggested again. The other family is never told. A profile with a
-        live proposal is answered through the proposal instead.
+        Members only. It takes effect at once: the profile leaves the window and is never suggested again. The other
+        family is never told (no request was sent to them). A profile with a live proposal is answered through the
+        proposal instead.
       requestBody:
         required: false
         content:
@@ -6049,7 +5993,7 @@ paths:
           }
         '409':
           {
-            description: 'PROFILE_NOT_ACTIVE (the search is paused or closed), CONNECTION_EXISTS (a live proposal), PASS_ALREADY_REQUESTED (already waiting for the agent).',
+            description: 'PROFILE_NOT_ACTIVE (the search is paused or closed), CONNECTION_EXISTS (a live proposal).',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
   /api/v1/me/matches/{candidateId}:
@@ -7285,6 +7229,41 @@ paths:
         '400':
           {
             description: 'BRANCH_NOT_FOUND (not one of the agency offices), or a validation error.',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: STAFF_NOT_FOUND.,
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+  /api/v1/admin/staff/{accountId}/phone:
+    put:
+      tags: [Staff]
+      summary: Set a staff member's work number
+      description: Admin only. A member sees their own adviser's number in the Call sheet; the public site never shows it. Typed in any common form (01712-345678, +880 1712 345678) and stored as E.164. null or an empty string clears it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone]
+              properties:
+                phone: { type: [string, 'null'], maxLength: 40 }
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: accountId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The staff member after the change.
+          content: { application/json: { schema: { $ref: '#/components/schemas/StaffMember' } } }
+        '400':
+          {
+            description: 'PHONE_INVALID (not a phone number), or a validation error.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
         '401': { $ref: '#/components/responses/Error401' }
@@ -8582,12 +8561,12 @@ components:
     Journey:
       type: object
       additionalProperties: false
-      required: [profile, summary, waiting, events]
+      required: [profile, summary, waiting, events, promises]
       properties:
         profile:
           type: object
           additionalProperties: false
-          required: [id, memberCode, fullName, status, hasAgent, adviserName, officePhone, officeHours, office, welcomeSeen]
+          required: [id, memberCode, fullName, status, hasAgent, adviserName, officePhone, officeHours, office, welcomeSeen, adviserPhone]
           properties:
             id: { type: string, format: uuid }
             memberCode: { type: string }
@@ -8613,6 +8592,7 @@ components:
                         bn: { type: [string, 'null'] }
                         en: { type: [string, 'null'] }
             welcomeSeen: { type: boolean, description: 'The member already went through the welcome screens, on any device.' }
+            adviserPhone: { type: [string, 'null'], description: 'The work number of the agent who looks after the client (E.164), as the admin wrote it; null when not set.' }
             officeHours:
               description: When the office answers the phone (the agent's office hours, else the agency's, as the admin wrote them). Null when not set.
               oneOf:
@@ -8623,6 +8603,16 @@ components:
                   properties:
                     bn: { type: [string, 'null'] }
                     en: { type: [string, 'null'] }
+        promises:
+          description: The time promises the agency switched on in its settings (spec gap G2); null while they are off, so no time sentence is shown.
+          oneOf:
+            - type: 'null'
+            - type: object
+              additionalProperties: false
+              required: [reviewDays, firstMatchesDays]
+              properties:
+                reviewDays: { type: integer, minimum: 1, maximum: 30, description: Working days to check a biodata after it is sent. }
+                firstMatchesDays: { type: integer, minimum: 1, maximum: 90, description: Days from a live biodata to the first profiles. }
         summary:
           type: object
           additionalProperties: false
@@ -9022,6 +9012,15 @@ components:
               minimum: 1
               maximum: 48
               description: Office hours (10:00 to 20:00 Bangladesh time) staff have to call a new enquiry. Default 2. Past it the agent is reminded; past twice it the admins are told.
+        promises:
+          type: object
+          additionalProperties: false
+          required: [enabled, reviewDays, firstMatchesDays]
+          description: Time promises shown to members (spec gap G2). Always returned; optional when saving (left out keeps the stored value). Off by default.
+          properties:
+            enabled: { type: boolean, description: 'Whether members see the time sentences at all.' }
+            reviewDays: { type: integer, minimum: 1, maximum: 30, description: 'Working days to check a biodata after it is sent. Default 3.' }
+            firstMatchesDays: { type: integer, minimum: 1, maximum: 90, description: 'Days from a live biodata to the first profiles released. Default 7.' }
     PaymentLedger:
       type: object
       additionalProperties: false
@@ -10626,19 +10625,7 @@ components:
         districtCode: { type: [string, 'null'] }
         age: { type: [integer, 'null'] }
         passedAt: { type: string, format: date-time }
-        byClient: { type: boolean, description: 'True when the client said it (approved by staff); false when staff recorded it for them.' }
-    PassRequestRow:
-      type: object
-      additionalProperties: false
-      required: [clientId, clientCode, clientName, candidateId, candidateCode, requestedAt, reason]
-      properties:
-        clientId: { type: string, format: uuid }
-        clientCode: { type: string }
-        clientName: { type: [string, 'null'] }
-        candidateId: { type: string, format: uuid }
-        candidateCode: { type: string }
-        requestedAt: { type: string, format: date-time }
-        reason: { type: [string, 'null'] }
+        byClient: { type: boolean, description: 'True when the client said it themselves; false when staff recorded it for them.' }
     CandidateItem:
       type: object
       additionalProperties: false
@@ -10662,7 +10649,6 @@ components:
           reverse,
           proposedAt,
           pass,
-          passRequest,
           connection,
         ]
       properties:
@@ -10706,16 +10692,6 @@ components:
                 reason: { type: [string, 'null'] }
                 byClient: { type: boolean }
                 by: { type: [string, 'null'] }
-        passRequest:
-          description: The client said no, thank you and it waits for staff to approve (the profile is still released).
-          oneOf:
-            - type: 'null'
-            - type: object
-              additionalProperties: false
-              required: [at, reason]
-              properties:
-                at: { type: string, format: date-time }
-                reason: { type: [string, 'null'] }
         connection:
           description: The proposal between the client and this candidate, if there is one (a withdrawn one does not count). direction says who asked.
           oneOf:
@@ -10856,9 +10832,6 @@ components:
           type: [string, 'null']
           format: date-time
           description: When the client first opened this profile in their window; null means not yet (shown as New). Absent for a profile reached only through a request.
-        passRequested:
-          type: boolean
-          description: The client said no, thank you to this profile and it waits for their agent. Absent where it does not apply.
         connection:
           anyOf: [{ $ref: '#/components/schemas/ConnectionSummary' }, { type: 'null' }]
           description: Where a connection with this person stands, from the viewer's side.
@@ -11364,7 +11337,7 @@ components:
           }
     StaffMember:
       type: object
-      required: [id, displayName, email, role, status, clientCount, branch]
+      required: [id, displayName, email, role, status, clientCount, branch, phone]
       properties:
         id: { type: string, format: uuid }
         displayName: { type: string }
@@ -11374,6 +11347,9 @@ components:
         branch:
           type: [string, 'null']
           description: The office (branch slug) this person works at; null when not set. A client's office is their agent's.
+        phone:
+          type: [string, 'null']
+          description: The work number (E.164) a client of this person sees in their Call sheet; null when not set. Never shown on the public site.
         clientCount:
           {
             type: integer,
