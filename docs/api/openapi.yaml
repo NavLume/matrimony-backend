@@ -18,6 +18,7 @@ servers:
   - url: /
 tags:
   - name: Health
+  - name: Blog
   - name: Matches
   - name: Activity
   - name: Guardians
@@ -344,6 +345,7 @@ paths:
       responses:
         '202': { description: A link was emailed (or would have been). }
         '400': { $ref: '#/components/responses/Error400' }
+        '409': { description: 'The email already has an account (`EMAIL_ALREADY_REGISTERED`), or a member already registered with the mobile number (`PHONE_ALREADY_REGISTERED`).' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /api/v1/auth/device/password/forgot:
@@ -3924,7 +3926,10 @@ paths:
         and nothing is emailed (a decision of the owner, 14 October 2026; the sign-in and
         forgot-password answers stay the same for every outcome). One address can be sent 3 such
         emails an hour (429 `EMAIL_RATE_LIMITED`, with `details.retryAfter` and a `Retry-After`
-        header). Asking again cancels the earlier link.
+        header). Asking again cancels the earlier link. One mobile number registers only once: a
+        `details.phone` that is already a member account's number, or the contact number of a
+        profile a member account owns, is refused with 409 `PHONE_ALREADY_REGISTERED` (checked
+        again when the link is opened).
       requestBody:
         required: true
         content:
@@ -3938,7 +3943,7 @@ paths:
               schema: { $ref: '#/components/schemas/Status' }
         '400': { $ref: '#/components/responses/Error400' }
         '403': { $ref: '#/components/responses/Error403' }
-        '409': { description: The email already has an account (`EMAIL_ALREADY_REGISTERED`). }
+        '409': { description: 'The email already has an account (`EMAIL_ALREADY_REGISTERED`), or a member already registered with the mobile number (`PHONE_ALREADY_REGISTERED`).' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /api/v1/auth/verify-email/preview:
@@ -3982,7 +3987,8 @@ paths:
         together, and a session starts exactly like a login (the cookie is set and the tokens are
         returned). Only the request that creates the account gets a session: an address that
         already has one (another route, another link) is refused like a used link. A used, expired
-        or unknown link is 400 `LINK_INVALID_OR_EXPIRED`.
+        or unknown link is 400 `LINK_INVALID_OR_EXPIRED`. 409 `PHONE_ALREADY_REGISTERED` when,
+        since the link was sent, another member registered with the mobile number it carries.
       requestBody:
         required: true
         content:
@@ -3999,6 +4005,7 @@ paths:
               schema: { $ref: '#/components/schemas/Tokens' }
         '400': { $ref: '#/components/responses/Error400' }
         '403': { $ref: '#/components/responses/Error403' }
+        '409': { description: 'A member registered with the same mobile number meanwhile (`PHONE_ALREADY_REGISTERED`).' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /api/v1/auth/email/confirm:
@@ -4343,8 +4350,8 @@ paths:
             (10 minutes). Failure:
             `Location: /{locale}/login?error=<code>` with GOOGLE_AUTH_FAILED,
             GOOGLE_EMAIL_UNVERIFIED, ACCOUNT_HAS_NO_PASSWORD, ACCOUNT_NOT_ACTIVE,
-            OAUTH_CHALLENGE_EXPIRED, OAUTH_CONTEXT_MISMATCH, GOOGLE_RETRY, INVALID_REQUEST or
-            GOOGLE_NOT_CONFIGURED. `{locale}` is the language the person was reading.
+            OAUTH_CHALLENGE_EXPIRED, OAUTH_CONTEXT_MISMATCH, GOOGLE_RETRY,
+            PHONE_ALREADY_REGISTERED, INVALID_REQUEST or GOOGLE_NOT_CONFIGURED. `{locale}` is the language the person was reading.
           headers:
             Location:
               schema: { type: string }
@@ -4395,7 +4402,9 @@ paths:
         the request, with the consents and the registration event, and a session starts exactly like
         a login. Missing agreements are 400 with the field code `required` and leave the step open;
         any other outcome ends it. 409 `GOOGLE_RETRY` when an account for the address appeared in
-        the meantime (Google sign-in will then find it).
+        the meantime (Google sign-in will then find it). 409 `PHONE_ALREADY_REGISTERED` when a
+        member already registered with `details.phone`; that answer leaves the step open, so
+        another number can be given.
       requestBody:
         required: true
         content:
@@ -4414,7 +4423,7 @@ paths:
         '403': { $ref: '#/components/responses/Error403' }
         '404': { $ref: '#/components/responses/TenantNotFound' }
         '409':
-          description: An account for the address appeared meanwhile (GOOGLE_RETRY).
+          description: An account for the address appeared meanwhile (GOOGLE_RETRY), or a member already registered with the mobile number (PHONE_ALREADY_REGISTERED).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4497,7 +4506,9 @@ paths:
         has no account, nothing is created: 202 with the strict `matrimony-signup` cookie (10
         minutes) and the person finishes on `/{locale}/signup-phone` (see `/auth/phone/signup`). A
         wrong code is 400 `CODE_INVALID` and can be tried again; five wrong ones, a used or an
-        expired code are 400 `CODE_EXPIRED` and a new code must be asked for.
+        expired code are 400 `CODE_EXPIRED` and a new code must be asked for. A code no longer
+        signs anyone in: a number that already has an account, or that a member gave as their
+        mobile when registering with an email, is 409 `PHONE_ALREADY_REGISTERED`.
       requestBody:
         required: true
         content:
@@ -4523,6 +4534,7 @@ paths:
         '400': { $ref: '#/components/responses/Error400' }
         '403': { $ref: '#/components/responses/Error403' }
         '404': { $ref: '#/components/responses/TenantNotFound' }
+        '409': { description: 'A member already registered with this number (`PHONE_ALREADY_REGISTERED`): log in instead.' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /api/v1/auth/phone/signup:
@@ -7594,6 +7606,229 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  # ----- Blog (1 December 2026, migration 081) -----
+  /api/v1/admin/blog/posts:
+    get:
+      tags: [Blog]
+      summary: The agency's blog posts, newest change first (admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: q, in: query, required: false, description: Part of a title or the page address., schema: { type: string, maxLength: 80 } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [draft, published] } }
+      responses:
+        '200':
+          description: Up to 500 posts.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [posts]
+                properties:
+                  posts: { type: array, items: { $ref: '#/components/schemas/AdminBlogListItem' } }
+        '403': { $ref: '#/components/responses/Error403' }
+    post:
+      tags: [Blog]
+      summary: Save a new draft (admin)
+      description: The page address is made from the English title when left empty (409 `SLUG_TAKEN` when a typed one is in use). A new post has no pictures, so `coverImageId` must be empty (422 `COVER_INVALID`). Event `blog.created`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BlogPostInput' }
+      responses:
+        '201':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminBlogPostResponse' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '409': { description: SLUG_TAKEN. }
+  /api/v1/admin/blog/posts/{id}:
+    get:
+      tags: [Blog]
+      summary: One post for the editor (admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The post.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminBlogPostResponse' }
+        '404': { description: BLOG_POST_NOT_FOUND. }
+    put:
+      tags: [Blog]
+      summary: Save a post (admin)
+      description: |
+        The address is fixed once the post has first been published (409 `SLUG_LOCKED` when a different one is sent;
+        an empty one keeps it). 409 `SLUG_TAKEN`. The cover must be one of the post's pictures (422 `COVER_INVALID`).
+        A published post must stay publishable (422 `BLOG_NOT_READY` with `details.problems`). Pictures the post no
+        longer uses (not the cover, not in either body) are deleted. Event `blog.updated`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BlogPostInput' }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminBlogPostResponse' }
+        '404': { description: BLOG_POST_NOT_FOUND. }
+        '409': { description: SLUG_TAKEN or SLUG_LOCKED. }
+        '422': { description: COVER_INVALID or BLOG_NOT_READY. }
+    delete:
+      tags: [Blog]
+      summary: Delete a post and its pictures (admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Deleted. Event `blog.deleted`. }
+        '404': { description: BLOG_POST_NOT_FOUND. }
+  /api/v1/admin/blog/posts/{id}/publish:
+    post:
+      tags: [Blog]
+      summary: Publish a post (admin)
+      description: |
+        Needs a title and a body in the same language, a cover and its alt text in at least one language; otherwise
+        422 `BLOG_NOT_READY` with `details.problems` (TITLE_AND_BODY_REQUIRED, COVER_REQUIRED, COVER_ALT_REQUIRED).
+        An empty publish date becomes now; a later date keeps the post off the site until that day. Event `blog.published`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Published (or already was).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminBlogPostResponse' }
+        '404': { description: BLOG_POST_NOT_FOUND. }
+        '422': { description: BLOG_NOT_READY. }
+  /api/v1/admin/blog/posts/{id}/unpublish:
+    post:
+      tags: [Blog]
+      summary: Take a post off the public site (admin)
+      description: Its address stays reserved for it. Event `blog.unpublished`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: A draft again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminBlogPostResponse' }
+        '404': { description: BLOG_POST_NOT_FOUND. }
+  /api/v1/admin/blog/posts/{id}/images:
+    post:
+      tags: [Blog]
+      summary: Add a picture to a post (admin)
+      description: The raw PNG, JPEG or WebP (up to 5 MB, at least 200 px on the short side) is decoded and saved again as a WebP of at most 1920 px with no metadata. Up to 30 per post (409 `BLOG_IMAGES_FULL`). Use its id as the cover or in a body line `![alt](id)`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          image/png: { schema: { type: string, format: binary } }
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses:
+        '201':
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [image]
+                properties:
+                  image: { $ref: '#/components/schemas/BlogImage' }
+        '404': { description: BLOG_POST_NOT_FOUND. }
+        '409': { description: BLOG_IMAGES_FULL. }
+        '413': { description: PAYLOAD_TOO_LARGE. }
+        '415': { description: IMAGE_TYPE_UNSUPPORTED or UNSUPPORTED_MEDIA_TYPE. }
+        '422': { description: IMAGE_INVALID or IMAGE_TOO_SMALL. }
+  /api/v1/admin/blog/images/{file}:
+    get:
+      tags: [Blog]
+      summary: A post picture for the editor and preview, whatever the post's state (admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: file, in: path, required: true, schema: { type: string } }
+        - { name: w, in: query, required: false, schema: { type: integer, enum: [160, 320, 640, 960, 1280] } }
+      responses:
+        '200':
+          description: The picture as WebP.
+          content:
+            image/webp: { schema: { type: string, format: binary } }
+        '404': { description: No such picture. }
+  /api/v1/public/blog/posts:
+    get:
+      tags: [Public]
+      summary: The agency's published blog posts, newest first
+      description: Only published posts whose date has come, 12 a page, with the number of posts per category for the chips.
+      parameters:
+        - { name: category, in: query, required: false, schema: { $ref: '#/components/schemas/BlogCategory' } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 1 } }
+      responses:
+        '200':
+          description: One page of cards.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicBlogList' }
+        '400': { $ref: '#/components/responses/Error400' }
+  /api/v1/public/blog/posts/{slug}:
+    get:
+      tags: [Public]
+      summary: One published blog post, with up to three related posts
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The post.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [post]
+                properties:
+                  post: { $ref: '#/components/schemas/PublicBlogPost' }
+        '404': { description: BLOG_POST_NOT_FOUND (also a draft, an unpublished post or one dated later). }
+  /api/v1/public/blog-images/{file}:
+    get:
+      tags: [Public]
+      summary: A picture of a published blog post
+      description: 404 for a picture of a post a visitor may not read. Cached for five minutes so an unpublished post's pictures vanish quickly.
+      parameters:
+        - { name: file, in: path, required: true, schema: { type: string } }
+        - { name: w, in: query, required: false, description: 'A smaller copy of the picture (160, 320, 640, 960 or 1280 px wide).', schema: { type: integer, enum: [160, 320, 640, 960, 1280] } }
+      responses:
+        '200':
+          description: The picture as WebP.
+          content:
+            image/webp: { schema: { type: string, format: binary } }
+        '404': { description: No such picture. }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -9935,6 +10170,12 @@ components:
         fieldOfStudy: { type: [string, 'null'], maxLength: 100 }
         graduationYear: { type: [integer, 'null'], minimum: 1950, maximum: 2100 }
         occupationCode: { anyOf: [{ $ref: '#/components/schemas/Occupation' }, { type: 'null' }] }
+        occupationDetail:
+          {
+            type: [string, 'null'],
+            maxLength: 80,
+            description: 'What exactly the person does, when `occupationCode` is `other` (then needed to submit). Stored as null for any other type of work.',
+          }
         jobTitle: { type: [string, 'null'], maxLength: 100 }
         employerName: { type: [string, 'null'], maxLength: 150 }
         monthlyIncomeBandCode:
@@ -10225,6 +10466,7 @@ components:
         originDistrictCode: { $ref: '#/components/schemas/District', description: 'Optional home district in Bangladesh of someone living abroad; saved as the profile''s originDistrictCode. Ignored when the country is Bangladesh.' }
         highestDegreeCode: { $ref: '#/components/schemas/Degree' }
         occupationCode: { $ref: '#/components/schemas/Occupation' }
+        occupationDetail: { type: string, maxLength: 80, description: 'What exactly the person does. Needed (`required`) when occupationCode is `other`; ignored otherwise.' }
         professionCode: { $ref: '#/components/schemas/Profession' }
         phone: { type: string, maxLength: 40, description: 'The mobile number the agency will call. Checked for its shape and never by a text message; it is shown to staff as not confirmed until they reach it.' }
     RegistrationDetailsBase:
@@ -10245,6 +10487,7 @@ components:
         originDistrictCode: { $ref: '#/components/schemas/District', description: 'Optional home district in Bangladesh of someone living abroad; saved as the profile''s originDistrictCode. Ignored when the country is Bangladesh.' }
         highestDegreeCode: { $ref: '#/components/schemas/Degree' }
         occupationCode: { $ref: '#/components/schemas/Occupation' }
+        occupationDetail: { type: string, maxLength: 80, description: 'What exactly the person does. Needed (`required`) when occupationCode is `other`; ignored otherwise.' }
         professionCode: { $ref: '#/components/schemas/Profession' }
     PhoneSignupInput:
       type: object
@@ -10816,6 +11059,7 @@ components:
         aboutMe: { type: [string, 'null'] }
         professionCode: { anyOf: [{ $ref: '#/components/schemas/Profession' }, { type: 'null' }] }
         occupationCode: { anyOf: [{ $ref: '#/components/schemas/Occupation' }, { type: 'null' }] }
+        occupationDetail: { type: [string, 'null'], description: 'What exactly the person does when occupationCode is `other`. Present whenever occupationCode is.' }
         highestDegreeCode: { anyOf: [{ $ref: '#/components/schemas/Degree' }, { type: 'null' }] }
         heightCm: { type: [integer, 'null'] }
         maritalStatus: { anyOf: [{ $ref: '#/components/schemas/MaritalStatus' }, { type: 'null' }] }
@@ -11501,6 +11745,155 @@ components:
           description: At least 10 characters.
         acceptTerms: { type: boolean, enum: [true] }
         acceptPrivacy: { type: boolean, enum: [true] }
+
+    # ----- Blog (1 December 2026) -----
+    BlogCategory:
+      type: string
+      enum: [tips, family, wedding, success, news]
+      description: Marriage tips, Family, Wedding, Success, Agency news.
+    BlogLocalText:
+      type: object
+      additionalProperties: false
+      required: [bn, en]
+      properties:
+        bn: { type: [string, 'null'] }
+        en: { type: [string, 'null'] }
+    BlogLocalTextInput:
+      type: object
+      additionalProperties: false
+      properties:
+        bn: { type: [string, 'null'] }
+        en: { type: [string, 'null'] }
+    BlogImage:
+      type: object
+      additionalProperties: false
+      required: [id, url, width, height]
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string, description: 'The public address (`/api/v1/public/blog-images/blog-<id>.webp`); it answers only once the post is public. The editor reads `/api/v1/admin/blog/images/blog-<id>.webp`.' }
+        width: { type: integer }
+        height: { type: integer }
+    BlogPostInput:
+      type: object
+      additionalProperties: false
+      required: [category]
+      properties:
+        title: { $ref: '#/components/schemas/BlogLocalTextInput', description: At least one language; up to 160 characters. }
+        slug: { type: [string, 'null'], maxLength: 80, description: 'Lower-case letters, digits and dashes; empty makes one from the English title.' }
+        summary: { $ref: '#/components/schemas/BlogLocalTextInput', description: Up to 200 characters each. }
+        body:
+          $ref: '#/components/schemas/BlogLocalTextInput'
+          description: 'Plain structured text, up to 40000 characters each: paragraphs, `## ` headings, `- ` lists, `> ` quotes and picture lines `![alt](image-id)`. Never markup.'
+        category: { $ref: '#/components/schemas/BlogCategory' }
+        authorName: { type: [string, 'null'], maxLength: 80, description: Empty shows the agency name. }
+        coverImageId: { type: [string, 'null'], format: uuid }
+        coverAlt: { $ref: '#/components/schemas/BlogLocalTextInput' }
+        publishedOn: { type: [string, 'null'], description: '`YYYY-MM-DD` (Bangladesh); empty means the day it is published.' }
+    AdminBlogPost:
+      type: object
+      additionalProperties: false
+      required: [id, slug, slugLocked, title, summary, body, category, authorName, coverImageId, coverAlt, status, publishedOn, publishedAt, createdAt, updatedAt, updatedBy, images]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        slugLocked: { type: boolean, description: True once first published; the address can no longer change. }
+        title: { $ref: '#/components/schemas/BlogLocalText' }
+        summary: { $ref: '#/components/schemas/BlogLocalText' }
+        body: { $ref: '#/components/schemas/BlogLocalText' }
+        category: { $ref: '#/components/schemas/BlogCategory' }
+        authorName: { type: [string, 'null'] }
+        coverImageId: { type: [string, 'null'], format: uuid }
+        coverAlt: { $ref: '#/components/schemas/BlogLocalText' }
+        status: { type: string, enum: [draft, published] }
+        publishedOn: { type: [string, 'null'] }
+        publishedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: string, format: uuid }
+        images: { type: array, items: { $ref: '#/components/schemas/BlogImage' } }
+    AdminBlogPostResponse:
+      type: object
+      additionalProperties: false
+      required: [post]
+      properties:
+        post: { $ref: '#/components/schemas/AdminBlogPost' }
+    AdminBlogListItem:
+      type: object
+      additionalProperties: false
+      required: [id, slug, title, category, status, publishedAt, updatedAt, coverImageId]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { $ref: '#/components/schemas/BlogLocalText' }
+        category: { $ref: '#/components/schemas/BlogCategory' }
+        status: { type: string, enum: [draft, published] }
+        publishedAt: { type: [string, 'null'], format: date-time }
+        updatedAt: { type: string, format: date-time }
+        coverImageId: { type: [string, 'null'], format: uuid }
+    BlogCover:
+      type: object
+      additionalProperties: false
+      required: [url, width, height, alt]
+      properties:
+        url: { type: string }
+        width: { type: integer }
+        height: { type: integer }
+        alt: { $ref: '#/components/schemas/BlogLocalText' }
+    BlogReadingMinutes:
+      type: object
+      additionalProperties: false
+      required: [bn, en]
+      properties:
+        bn: { type: integer, description: 0 when there is no body in that language. }
+        en: { type: integer }
+    PublicBlogCard:
+      type: object
+      additionalProperties: false
+      required: [slug, title, summary, category, authorName, publishedAt, cover, readingMinutes]
+      properties:
+        slug: { type: string }
+        title: { $ref: '#/components/schemas/BlogLocalText' }
+        summary: { $ref: '#/components/schemas/BlogLocalText' }
+        category: { $ref: '#/components/schemas/BlogCategory' }
+        authorName: { type: [string, 'null'], description: Null shows the agency name. }
+        publishedAt: { type: string, format: date-time }
+        cover: { $ref: '#/components/schemas/BlogCover' }
+        readingMinutes: { $ref: '#/components/schemas/BlogReadingMinutes' }
+    PublicBlogPost:
+      type: object
+      additionalProperties: false
+      required: [slug, title, summary, category, authorName, publishedAt, cover, readingMinutes, body, updatedAt, images, related]
+      properties:
+        slug: { type: string }
+        title: { $ref: '#/components/schemas/BlogLocalText' }
+        summary: { $ref: '#/components/schemas/BlogLocalText' }
+        category: { $ref: '#/components/schemas/BlogCategory' }
+        authorName: { type: [string, 'null'] }
+        publishedAt: { type: string, format: date-time }
+        cover: { $ref: '#/components/schemas/BlogCover' }
+        readingMinutes: { $ref: '#/components/schemas/BlogReadingMinutes' }
+        body: { $ref: '#/components/schemas/BlogLocalText' }
+        updatedAt: { type: string, format: date-time }
+        images: { type: array, items: { $ref: '#/components/schemas/BlogImage' } }
+        related: { type: array, items: { $ref: '#/components/schemas/PublicBlogCard' } }
+    PublicBlogList:
+      type: object
+      additionalProperties: false
+      required: [posts, total, page, pageSize, categories]
+      properties:
+        posts: { type: array, items: { $ref: '#/components/schemas/PublicBlogCard' } }
+        total: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+        categories:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [category, count]
+            properties:
+              category: { $ref: '#/components/schemas/BlogCategory' }
+              count: { type: integer }
 
     Error:
       type: object

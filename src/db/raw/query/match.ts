@@ -16,7 +16,8 @@ const SELECTION: Record<VisibleField, string> = {
             OR (ac.sender_profile_id = m.id AND ac.recipient_profile_id = $2)))) AS photo_blurred`,
   aboutMe: 'm.about_me',
   professionCode: 'm.profession_code',
-  occupationCode: 'm.occupation_code',
+  // The detail of an "other" type of work travels with the type itself.
+  occupationCode: 'm.occupation_code, m.occupation_detail',
   highestDegreeCode: 'm.highest_degree_code',
   heightCm: 'm.height_cm',
   maritalStatus: 'm.marital_status',

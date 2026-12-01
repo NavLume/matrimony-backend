@@ -54,6 +54,8 @@ function setup(
     noPhone?: boolean;
     /** False when no account has the number (forgotten password by phone). */
     phoneFound?: boolean;
+    /** Mobile numbers a member already registered with. */
+    takenPhones?: string[];
   } = {},
 ) {
   const methods = options.methods === undefined ? phoneOnly : options.methods;
@@ -112,6 +114,7 @@ function setup(
   const process = new AccountAccessProcess(
     {
       emailRegistered: async (_agency, email) => registered.has(email),
+      phoneRegistered: async (_agency, phone) => (options.takenPhones ?? []).includes(phone),
       createVerified: async (agencyId, verified, correlationId) => {
         created.push({ agencyId, verified, correlationId });
         return registered.has(verified.email) ? { created: false } : { created: true, account };
@@ -351,6 +354,44 @@ await test('an email that already has an account is refused plainly, with no ema
   await f.settle(Promise.resolve());
   assert.equal(f.stored.size, 0);
   assert.equal(f.mails.length, 0);
+});
+
+await test('a mobile number a member already registered with is refused before any email is sent', async () => {
+  const withDetails = registrationInputSchema.parse({
+    email: 'rahim@example.com',
+    password: 'a good long password',
+    displayName: 'Rahim',
+    locale: 'bn',
+    acceptTerms: true,
+    acceptPrivacy: true,
+    details: {
+      managedFor: 'self',
+      fullName: 'Rahim Uddin',
+      dateOfBirth: '1995-01-01',
+      gender: 'male',
+      maritalStatus: 'never_married',
+      religionCode: 'islam',
+      countryCode: 'bangladesh',
+      districtCode: 'dhaka',
+      highestDegreeCode: 'bachelors',
+      occupationCode: 'salaried',
+      // Typed the local way; compared in E.164.
+      phone: '01712-345678',
+    },
+  });
+  const f = setup({ takenPhones: ['+8801712345678'] });
+  await assert.rejects(
+    () => f.process.startRegistration(context, withDetails),
+    code(409, 'PHONE_ALREADY_REGISTERED'),
+  );
+  await f.settle(Promise.resolve());
+  assert.equal(f.stored.size, 0);
+  assert.equal(f.mails.length, 0);
+  // Another number goes ahead as usual.
+  const free = setup({ takenPhones: ['+8801812345678'] });
+  await free.process.startRegistration(context, withDetails);
+  await free.settle(Promise.resolve());
+  assert.equal(free.stored.size, 1);
 });
 
 await test('the password is hashed before the address is looked up, so the work done is the same', async () => {

@@ -48,6 +48,12 @@ export class RegistrationRepository {
     return { account: mapAccount(parsed), status: parsed.status };
   }
 
+  /** True when a member already registered with this number (see `memberPhoneInUse`). */
+  async memberPhoneInUse(tx: Transaction, agencyId: string, phone: string): Promise<boolean> {
+    const result = await tx.query(registrationQueries.memberPhoneInUse, [agencyId, phone]);
+    return result.rows.length > 0;
+  }
+
   /** The new member, or null when the number already has an account. */
   async createPhoneMember(
     tx: Transaction,

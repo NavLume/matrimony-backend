@@ -4,7 +4,10 @@ import { consentsFor, type Registration } from '../bo/registration.js';
 import type { RegistrationDetails } from '../bo/registration-details.js';
 import { AppError } from '../exception/app-error.js';
 import type { FoundAccount, SignInMethods } from '../db/raw/repository/registration-repository.js';
-import type { RegistrationDbService } from '../db/service/registration-db-service.js';
+import type {
+  RegistrationDbService,
+  RegistrationUnit,
+} from '../db/service/registration-db-service.js';
 
 /** What was typed at registration and has since been proven by opening the emailed link. */
 export interface VerifiedRegistration {
@@ -37,7 +40,12 @@ export class RegistrationService {
   constructor(
     private readonly db: Pick<
       RegistrationDbService,
-      'findByEmail' | 'findByIdentity' | 'findByPhone' | 'signInMethods' | 'inTransaction'
+      | 'findByEmail'
+      | 'findByIdentity'
+      | 'findByPhone'
+      | 'memberPhoneInUse'
+      | 'signInMethods'
+      | 'inTransaction'
     >,
     private readonly now: () => Date = () => new Date(),
   ) {}
@@ -58,6 +66,28 @@ export class RegistrationService {
     return this.db.findByPhone(agencyId, phone);
   }
 
+  /**
+   * Whether a member already registered with this mobile number (E.164): it is a member account's own number, or
+   * the contact number of a profile a member account owns. Clients staff created without a login do not count.
+   */
+  phoneRegistered(agencyId: string, phone: string): Promise<boolean> {
+    return this.db.memberPhoneInUse(agencyId, phone);
+  }
+
+  /**
+   * Self-registration only: one mobile number registers once (owner, 1 December 2026). Checked again inside the
+   * transaction that creates the account, so two registrations at the same moment cannot both pass the early check.
+   * 409 PHONE_ALREADY_REGISTERED; the person logs in or resets their password instead.
+   */
+  private async refuseRegisteredPhone(
+    unit: Pick<RegistrationUnit, 'memberPhoneInUse'>,
+    agencyId: string,
+    phone: string | undefined,
+  ) {
+    if (phone && (await unit.memberPhoneInUse(agencyId, phone)))
+      throw new AppError(409, 'PHONE_ALREADY_REGISTERED');
+  }
+
   /** What an account can sign in with, for its settings. */
   signInMethods(agencyId: string, accountId: string): Promise<SignInMethods | null> {
     return this.db.signInMethods(agencyId, accountId);
@@ -76,6 +106,7 @@ export class RegistrationService {
   ): Promise<CreateResult> {
     const result = await this.db.inTransaction(agencyId, async (unit): Promise<CreateResult> => {
       if (await unit.findByPhone(agencyId, member.phone)) return { created: false };
+      await this.refuseRegisteredPhone(unit, agencyId, member.phone);
       const account = await unit.createPhoneMember(agencyId, {
         id: randomUUID(),
         displayName: member.displayName,
@@ -164,6 +195,7 @@ export class RegistrationService {
   ): Promise<CreateResult> {
     const result = await this.db.inTransaction(agencyId, async (unit): Promise<CreateResult> => {
       if (await unit.findByEmail(agencyId, identity.email)) return { created: false };
+      await this.refuseRegisteredPhone(unit, agencyId, registration.details?.phone);
       const account = await unit.createMember(agencyId, {
         id: randomUUID(),
         displayName: identity.displayName,
@@ -233,6 +265,7 @@ export class RegistrationService {
     const result = await this.db.inTransaction(agencyId, async (unit): Promise<CreateResult> => {
       // The same link opened twice, or two links for one address: the second finds the account.
       if (await unit.findByEmail(agencyId, verified.email)) return { created: false };
+      await this.refuseRegisteredPhone(unit, agencyId, verified.registration.details?.phone);
 
       const account = await unit.createMember(agencyId, {
         id: randomUUID(),

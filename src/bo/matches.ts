@@ -253,6 +253,8 @@ export interface MatchItem {
   aboutMe?: string | null;
   professionCode?: string | null;
   occupationCode?: string | null;
+  /** What exactly the person does when the type of work is "other"; shown with the type of work. */
+  occupationDetail?: string | null;
   highestDegreeCode?: string | null;
   heightCm?: number | null;
   maritalStatus?: string | null;

@@ -294,6 +294,35 @@ await test('a profile for someone else also needs the family member who uses the
   assert.deepEqual(missingRequired(own), []);
 });
 
+await test('"other" work also needs what exactly the person does, and the detail is kept for "other" only', () => {
+  const other = schema.parse({
+    ...complete,
+    profile: { ...complete.profile, occupationCode: 'other' },
+  }) as ProfileData;
+  assert.deepEqual(missingRequired(other), ['profile.occupationDetail']);
+
+  const described = schema.parse({
+    ...complete,
+    profile: { ...complete.profile, occupationCode: 'other', occupationDetail: ' Tailor ' },
+  }) as ProfileData;
+  assert.equal(described.profile.occupationDetail, 'Tailor');
+  assert.deepEqual(missingRequired(described), []);
+
+  // A detail left over from "other" goes when the type of work changes.
+  const salaried = schema.parse({
+    ...complete,
+    profile: { ...complete.profile, occupationDetail: 'Tailor' },
+  }) as ProfileData;
+  assert.equal(salaried.profile.occupationDetail, null);
+  assert.deepEqual(
+    problems({
+      ...complete,
+      profile: { ...complete.profile, occupationCode: 'other', occupationDetail: 'x'.repeat(81) },
+    }),
+    ['profile.occupationDetail: tooLong'],
+  );
+});
+
 await test('a change request carries only the fields that differ', () => {
   const current = schema.parse(complete) as ProfileData;
 

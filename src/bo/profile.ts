@@ -121,6 +121,9 @@ export function ageOn(dateOfBirth: string, today: Date): number | null {
 
 const E164 = /^\+[1-9][0-9]{7,14}$/;
 
+/** The longest "what exactly do you do?" answer, for a type of work of "other". The database holds the same limit. */
+export const OCCUPATION_DETAIL_MAX = 80;
+
 /** Built per request because the age limits depend on today's date. */
 export function profileInputSchema(now: Date = new Date()) {
   const dateOfBirth = z.preprocess(
@@ -170,6 +173,8 @@ export function profileInputSchema(now: Date = new Date()) {
       fieldOfStudy: text(100),
       graduationYear: wholeNumber(1950, now.getUTCFullYear() + 8),
       occupationCode: optionalCode(OCCUPATIONS),
+      /** What exactly the person does when the type of work is "other". Dropped for any other type. */
+      occupationDetail: text(OCCUPATION_DETAIL_MAX),
       jobTitle: text(100),
       employerName: text(150),
       monthlyIncomeBandCode: optionalCode(INCOME_BANDS),
@@ -199,7 +204,11 @@ export function profileInputSchema(now: Date = new Date()) {
       if (dateOfBirthProblem(value.dateOfBirth, null, now) !== null) return;
       if (dateOfBirthProblem(value.dateOfBirth, value.gender, now) === 'underAge')
         ctx.addIssue({ code: 'custom', message: 'underAge', path: ['dateOfBirth'] });
-    });
+    })
+    // The work detail belongs to "other" only: a changed type of work never keeps an old detail.
+    .transform((value) =>
+      value.occupationCode === 'other' ? value : { ...value, occupationDetail: null },
+    );
 
   const contact = z.preprocess(
     (value) => value ?? {},
@@ -333,9 +342,12 @@ export const REQUIRED_WHEN_FOR_SOMEONE_ELSE = [
 
 /** The paths this profile needs before it can be submitted. */
 export function requiredPaths(data: ProfileData): readonly string[] {
-  return data.profile.managedFor && data.profile.managedFor !== 'self'
-    ? [...REQUIRED_FOR_SUBMISSION, ...REQUIRED_WHEN_FOR_SOMEONE_ELSE]
-    : REQUIRED_FOR_SUBMISSION;
+  const paths: string[] = [...REQUIRED_FOR_SUBMISSION];
+  if (data.profile.managedFor && data.profile.managedFor !== 'self')
+    paths.push(...REQUIRED_WHEN_FOR_SOMEONE_ELSE);
+  // "Other" alone says nothing about the person's work, so what they do is asked too (owner, 1 Dec 2026).
+  if (data.profile.occupationCode === 'other') paths.push('profile.occupationDetail');
+  return paths;
 }
 
 /** The required paths that are still empty. */

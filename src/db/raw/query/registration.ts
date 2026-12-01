@@ -25,6 +25,21 @@ export const registrationQueries = {
   accountByPhone: `SELECT id, agency_id, role, display_name, status FROM matrimony.accounts
  WHERE agency_id = $1 AND phone_e164 = $2 AND phone_verified_at IS NOT NULL`,
 
+  // Whether a member already registered with this number (one number registers only once, owner 1 Dec 2026).
+  // It counts when the number is a member account's own number, or the contact number of a profile that a member
+  // account owns (someone who registered with an email and gave this mobile). A client staff created without a
+  // login does not count: families share numbers there, and staff may create such clients freely. An erased profile
+  // or account does not count either. $1 agency, $2 number (E.164).
+  memberPhoneInUse: `SELECT 1 FROM matrimony.accounts a
+ WHERE a.agency_id = $1 AND a.phone_e164 = $2 AND a.role = 'member' AND a.erased_at IS NULL
+ UNION ALL
+ SELECT 1 FROM matrimony.profile_contacts pc
+   JOIN matrimony.member_profiles p ON p.agency_id = pc.agency_id AND p.id = pc.profile_id
+   JOIN matrimony.accounts a ON a.agency_id = p.agency_id AND a.id = p.owner_account_id
+  WHERE pc.agency_id = $1 AND pc.phone_e164 = $2 AND p.erased_at IS NULL
+    AND a.role = 'member' AND a.erased_at IS NULL
+ LIMIT 1`,
+
   // $1 agency, $2 number, $3 the account asking. Another account that already uses the number.
   phoneTakenByOther: `SELECT 1 FROM matrimony.accounts
  WHERE agency_id = $1 AND phone_e164 = $2 AND id <> $3::uuid`,

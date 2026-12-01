@@ -102,6 +102,18 @@ export async function processSiteImage(input: Buffer): Promise<Buffer> {
   }
 }
 
+/**
+ * A blog picture (cover or one inside a post): written again like a site picture, and its size read back so the
+ * page can reserve the right space before it loads (no jump while reading).
+ */
+export async function processBlogImage(
+  input: Buffer,
+): Promise<{ bytes: Buffer; width: number; height: number }> {
+  const bytes = await processSiteImage(input);
+  const meta = await sharp(bytes).metadata();
+  return { bytes, width: meta.width ?? 1, height: meta.height ?? 1 };
+}
+
 const LOGO_MAX_SIDE = 512;
 const LOGO_MIN_SIDE = 32;
 

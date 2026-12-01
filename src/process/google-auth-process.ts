@@ -78,7 +78,7 @@ export class GoogleAuthProcess {
     private readonly tokens: Pick<OneTimeTokenRepository, 'put' | 'peek' | 'take'>,
     private readonly registrations: Pick<
       RegistrationService,
-      'findByIdentity' | 'registerExternal' | 'linkIdentity'
+      'findByIdentity' | 'registerExternal' | 'linkIdentity' | 'phoneRegistered'
     >,
     private readonly credentials: Pick<CredentialService, 'findByEmail'>,
     private readonly auth: Pick<AuthProcess, 'checkPassword' | 'startSession'>,
@@ -261,6 +261,14 @@ export class GoogleAuthProcess {
     correlationId: string,
   ) {
     const key = this.pendingKey(agencyId, pendingId);
+    // One mobile number registers only once. Checked before the step is used up, so the person can correct the number
+    // and try again; only someone holding a Google step that is still open can ask this. Checked once more on create.
+    if (
+      input.details?.phone &&
+      (await this.tokens.peek('google-signup', key)) &&
+      (await this.registrations.phoneRegistered(agencyId, input.details.phone))
+    )
+      throw new AppError(409, 'PHONE_ALREADY_REGISTERED');
     const sealed = await this.tokens.take('google-signup', key);
     if (!sealed) throw new AppError(400, 'LINK_INVALID_OR_EXPIRED');
     const pending = pendingGoogleSignupSchema.parse(JSON.parse(this.box.open(sealed, key)));

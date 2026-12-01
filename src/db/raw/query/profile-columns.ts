@@ -49,6 +49,7 @@ export const PROFILE_COLUMNS: readonly ColumnSpec[] = [
   text('fieldOfStudy', 'field_of_study'),
   int('graduationYear', 'graduation_year'),
   text('occupationCode', 'occupation_code'),
+  text('occupationDetail', 'occupation_detail'),
   text('jobTitle', 'job_title'),
   text('employerName', 'employer_name'),
   text('monthlyIncomeBandCode', 'monthly_income_band_code'),

@@ -72,7 +72,12 @@ export class AccountAccessProcess {
   constructor(
     private readonly registrations: Pick<
       RegistrationService,
-      'emailRegistered' | 'createVerified' | 'signInMethods' | 'attachEmail' | 'findByPhone'
+      | 'emailRegistered'
+      | 'phoneRegistered'
+      | 'createVerified'
+      | 'signInMethods'
+      | 'attachEmail'
+      | 'findByPhone'
     >,
     private readonly credentials: Pick<
       CredentialService,
@@ -115,6 +120,12 @@ export class AccountAccessProcess {
     // what keep it from being a tool for scanning.
     if (await this.registrations.emailRegistered(context.agencyId, input.email)) {
       throw new AppError(409, 'EMAIL_ALREADY_REGISTERED');
+    }
+    // One mobile number registers only once (owner, 1 Dec 2026). Said before the email is sent, under the same rate
+    // limit; checked again when the account is created.
+    const phone = input.details?.phone;
+    if (phone && (await this.registrations.phoneRegistered(context.agencyId, phone))) {
+      throw new AppError(409, 'PHONE_ALREADY_REGISTERED');
     }
 
     const token = newToken();

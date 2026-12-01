@@ -85,6 +85,34 @@ await test('someone living abroad may give a home district; it becomes the distr
   ]);
 });
 
+await test('"other" work needs what exactly the person does; it is kept for "other" only', () => {
+  const now = new Date('2026-10-28T00:00:00Z');
+  assert.deepEqual(issues({ ...details, occupationCode: 'other' }), ['occupationDetail:required']);
+  assert.deepEqual(issues({ ...details, occupationCode: 'other', occupationDetail: '  ' }), [
+    'occupationDetail:required',
+  ]);
+  assert.deepEqual(
+    issues({ ...details, occupationCode: 'other', occupationDetail: 'x'.repeat(81) }),
+    ['occupationDetail:tooLong'],
+  );
+  const other = detailsToProfileInput(
+    registrationDetailsSchema.parse({
+      ...details,
+      occupationCode: 'other',
+      occupationDetail: ' Tailor ',
+    }),
+    now,
+  );
+  assert.equal(other.profile.occupationCode, 'other');
+  assert.equal(other.profile.occupationDetail, 'Tailor');
+  // Another type of work drops a detail sent by mistake.
+  const salaried = detailsToProfileInput(
+    registrationDetailsSchema.parse({ ...details, occupationDetail: 'Tailor' }),
+    now,
+  );
+  assert.equal(salaried.profile.occupationDetail, null);
+});
+
 await test('the phone path asks for the same answers without a number', () => {
   const without: Record<string, unknown> = { ...details };
   delete without.phone;
@@ -135,6 +163,7 @@ function setup(created = true) {
   const account: Account = { id: 'a1', agencyId: agency, role: 'member', displayName: 'Rahim' };
   const unit = {
     findByEmail: async () => null,
+    memberPhoneInUse: async () => false,
     createMember: async () => (created ? account : null),
     createCredential: async () => undefined,
     recordConsents: async () => undefined,

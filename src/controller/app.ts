@@ -35,6 +35,7 @@ import { registerSiteContentController } from './site-content-controller.js';
 import { registerShowcaseController } from './showcase-controller.js';
 import { registerConsultationController } from './consultation-controller.js';
 import { registerCampaignLinkController } from './campaign-link-controller.js';
+import { registerBlogController } from './blog-controller.js';
 import { registerLeadReportController } from './lead-report-controller.js';
 import { registerCoupleMatchController } from './couple-match-controller.js';
 import { registerActivityController } from './activity-controller.js';
@@ -191,6 +192,7 @@ export interface AppDependencies {
   consultations?: Parameters<typeof registerConsultationController>[1];
   consultationProcess?: Parameters<typeof registerConsultationController>[2];
   campaignLinks?: Parameters<typeof registerCampaignLinkController>[1];
+  blog?: Parameters<typeof registerBlogController>[1];
   leadReports?: Parameters<typeof registerLeadReportController>[1];
   clientLogins?: Pick<
     ClientLoginProcess,
@@ -423,6 +425,7 @@ export async function buildApp(deps: AppDependencies) {
   if (deps.consultations && deps.consultationProcess)
     registerConsultationController(app, deps.consultations, deps.consultationProcess, human);
   if (deps.campaignLinks) registerCampaignLinkController(app, deps.campaignLinks);
+  if (deps.blog) registerBlogController(app, deps.blog);
   if (deps.leadReports) registerLeadReportController(app, deps.leadReports);
   if (deps.legal) registerLegalController(app, deps.legal);
   if (deps.agreements) registerAgreementController(app, deps.agreements);

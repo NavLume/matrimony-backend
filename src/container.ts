@@ -64,6 +64,9 @@ import { ConsultationRepository } from './db/raw/repository/consultation-reposit
 import { ConsultationProcess } from './process/consultation-process.js';
 import { LeadEmailCodes } from './process/lead-email-codes.js';
 import { CampaignLinkService } from './service/campaign-link-service.js';
+import { BlogService } from './service/blog-service.js';
+import { BlogDbService } from './db/service/blog-db-service.js';
+import { BlogRepository } from './db/raw/repository/blog-repository.js';
 import { LeadReportService } from './service/lead-report-service.js';
 import { LeadReportDbService } from './db/service/lead-report-db-service.js';
 import { LeadReportRepository } from './db/raw/repository/lead-report-repository.js';
@@ -512,6 +515,10 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
       leadReports: new LeadReportService(new LeadReportDbService(db, new LeadReportRepository())),
       campaignLinks: new CampaignLinkService(
         new CampaignLinkDbService(db, new CampaignLinkRepository(), new EventRepository()),
+      ),
+      blog: new BlogService(
+        new BlogDbService(db, new BlogRepository(), new EventRepository()),
+        storage,
       ),
       legal,
       agreements,

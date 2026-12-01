@@ -20,6 +20,7 @@ export interface RegistrationUnit {
     member: { id: string; displayName: string; email: string; locale: string },
   ): Promise<Account | null>;
   findByPhone(agencyId: string, phone: string): Promise<FoundAccount | null>;
+  memberPhoneInUse(agencyId: string, phone: string): Promise<boolean>;
   createPhoneMember(
     agencyId: string,
     member: { id: string; displayName: string; phone: string; locale: string },
@@ -69,6 +70,13 @@ export class RegistrationDbService {
     return this.db.transaction(agencyId, (tx) => this.repository.findByPhone(tx, agencyId, phone));
   }
 
+  /** True when a member already registered with this number. */
+  memberPhoneInUse(agencyId: string, phone: string): Promise<boolean> {
+    return this.db.transaction(agencyId, (tx) =>
+      this.repository.memberPhoneInUse(tx, agencyId, phone),
+    );
+  }
+
   signInMethods(agencyId: string, accountId: string): Promise<SignInMethods | null> {
     return this.db.transaction(agencyId, (tx) =>
       this.repository.signInMethods(tx, agencyId, accountId),
@@ -85,6 +93,7 @@ export class RegistrationDbService {
       findByEmail: (agencyId, email) => repo.findByEmail(tx, agencyId, email),
       createMember: (agencyId, member) => repo.createMember(tx, agencyId, member),
       findByPhone: (agencyId, phone) => repo.findByPhone(tx, agencyId, phone),
+      memberPhoneInUse: (agencyId, phone) => repo.memberPhoneInUse(tx, agencyId, phone),
       createPhoneMember: (agencyId, member) => repo.createPhoneMember(tx, agencyId, member),
       phoneTakenByOther: (agencyId, phone, accountId) =>
         repo.phoneTakenByOther(tx, agencyId, phone, accountId),

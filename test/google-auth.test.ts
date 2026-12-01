@@ -56,6 +56,8 @@ function setup() {
   let linkRefused = false;
   let paused = false;
   let wrongPasswords = 0;
+  /** Mobile numbers a member already registered with. */
+  const takenPhones: string[] = [];
 
   const provider: GoogleIdentityProvider = {
     authorize: async (attempt) => {
@@ -118,6 +120,7 @@ function setup() {
         registered.push({ identity, registration });
         return { created: true, account };
       },
+      phoneRegistered: async (_agencyId, phone) => takenPhones.includes(phone),
       linkIdentity: async (_agencyId, accountId, identity) => {
         if (linkRefused) return false;
         links.push({ accountId, provider: identity.provider, subject: identity.subject });
@@ -194,6 +197,7 @@ function setup() {
   return {
     process,
     members,
+    takenPhones,
     links,
     registered,
     challenges,
@@ -613,6 +617,33 @@ await test('the answers given on the agreements page travel with the registratio
   };
   await f.process.signup(agency, id, { ...agreed, details }, 'req-d');
   assert.deepEqual(f.registered[0]!.registration.details, details);
+});
+
+await test('a mobile number a member already registered with is refused, and the step stays open to fix it', async () => {
+  const f = setup();
+  const id = await waitingToSignUp(f);
+  f.takenPhones.push('+8801712345678');
+  const details: GoogleSignupInput['details'] = {
+    managedFor: 'self',
+    fullName: 'Rahim Uddin',
+    dateOfBirth: '1995-04-02',
+    gender: 'male',
+    maritalStatus: 'never_married',
+    religionCode: 'islam',
+    countryCode: 'bangladesh',
+    districtCode: 'dhaka',
+    highestDegreeCode: 'bachelors',
+    occupationCode: 'salaried',
+    phone: '+8801712345678',
+  };
+  await assert.rejects(
+    () => f.process.signup(agency, id, { ...agreed, details }, 'r'),
+    code(409, 'PHONE_ALREADY_REGISTERED'),
+  );
+  assert.equal(f.members.length, 0);
+  // Another number on the same, still open, step goes through.
+  await f.process.signup(agency, id, { ...agreed, details: { ...details!, phone: '+8801812345678' } }, 'r');
+  assert.equal(f.members.length, 1);
 });
 
 await test('the pending sign-up is unknown to another agency and to a made-up id', async () => {

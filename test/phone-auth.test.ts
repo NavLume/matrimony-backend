@@ -34,6 +34,8 @@ function setup(options: { countries?: string[] } = {}) {
     registration: Registration;
   }[] = [];
   const attached: { accountId: string; phone: string }[] = [];
+  /** Mobile numbers members gave when they registered with an email (on their profile, not their account). */
+  const profilePhones: string[] = [];
   const sessions: string[] = [];
   const stored = new Map<string, string>();
   const pendingStore = new Map<string, string>();
@@ -93,6 +95,9 @@ function setup(options: { countries?: string[] } = {}) {
         const member = members.find((m) => m.phone === number && m.account.agencyId === agencyId);
         return member ? { account: member.account, status: member.status } : null;
       },
+      phoneRegistered: async (agencyId, number) =>
+        profilePhones.includes(number) ||
+        members.some((m) => m.phone === number && m.account.agencyId === agencyId),
       registerPhone: async (agencyId, member, registration): Promise<CreateResult> => {
         if (members.some((m) => m.phone === member.phone && m.account.agencyId === agencyId))
           return { created: false };
@@ -155,6 +160,7 @@ function setup(options: { countries?: string[] } = {}) {
     process,
     context,
     messages,
+    profilePhones,
     logs,
     members,
     registered,
@@ -377,6 +383,18 @@ await test('a disabled account is not signed in either, even with the right code
     code(409, 'PHONE_ALREADY_REGISTERED'),
   );
   assert.equal(f.sessions.length, 0);
+});
+
+await test('a number a member gave when registering with an email cannot register again by phone', async () => {
+  const f = setup();
+  f.profilePhones.push(phone);
+  await f.process.sendCode(f.context, phone, 'en', 'register');
+  await assert.rejects(
+    () => f.process.verifyCode(agency, phone, f.lastCode(), 'en', 'register', 'r'),
+    code(409, 'PHONE_ALREADY_REGISTERED'),
+  );
+  assert.equal(f.pendingStore.size, 0);
+  assert.equal(f.members.length, 0);
 });
 
 await test('a right code for a number with no account creates nothing: the person is asked to agree first', async () => {

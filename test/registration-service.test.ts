@@ -12,6 +12,8 @@ import {
   type ConsentRecord,
   type Registration,
 } from '../src/bo/registration.js';
+import type { RegistrationDetails } from '../src/bo/registration-details.js';
+import { AppError } from '../src/exception/app-error.js';
 import type { FoundAccount } from '../src/db/raw/repository/registration-repository.js';
 import type { RegistrationUnit } from '../src/db/service/registration-db-service.js';
 import {
@@ -62,8 +64,20 @@ class FakeStore {
   failCredential = false;
   transactions = 0;
 
+  /** Contact numbers of profiles that member accounts own (someone who registered with an email and a mobile). */
+  contactPhones: { agencyId: string; phone: string }[] = [];
+
+  /** The rule of `memberPhoneInUse`: a member account's own number, or the contact number of a profile one owns. */
+  private phoneInUse(agencyId: string, phone: string): boolean {
+    return (
+      this.rows.some((r) => r.agencyId === agencyId && r.phone === phone) ||
+      this.contactPhones.some((c) => c.agencyId === agencyId && c.phone === phone)
+    );
+  }
+
   db = {
     findByEmail: async (agencyId: string, email: string) => this.byEmail(agencyId, email),
+    memberPhoneInUse: async (agencyId: string, phone: string) => this.phoneInUse(agencyId, phone),
     findByIdentity: async (agencyId: string, provider: string, subject: string) =>
       this.byIdentity(agencyId, provider, subject),
     findByPhone: async (agencyId: string, phone: string) => this.byPhone(agencyId, phone),
@@ -159,6 +173,7 @@ class FakeStore {
         return true;
       },
       findByPhone: async (agencyId, phone) => this.byPhone(agencyId, phone),
+      memberPhoneInUse: async (agencyId, phone) => this.phoneInUse(agencyId, phone),
       createPhoneMember: async (agencyId, member) => {
         if (this.racePhoneOnInsert) {
           this.racePhoneOnInsert = false;
@@ -642,4 +657,100 @@ await test('two accounts proving one address at the same moment: the database le
   const row = store.add(agency, null);
   store.uniqueViolationOnSetEmail = true;
   assert.equal(await service.attachEmail(agency, row.account.id, 'a@example.com', 'r'), 'taken');
+});
+
+// ---- One mobile number registers only once (owner, 1 December 2026) ----
+
+const NUMBER = '+8801712345678';
+const details: RegistrationDetails = {
+  managedFor: 'self',
+  fullName: 'Rahim Uddin',
+  dateOfBirth: '1995-01-01',
+  gender: 'male',
+  maritalStatus: 'never_married',
+  religionCode: 'islam',
+  countryCode: 'bangladesh',
+  districtCode: 'dhaka',
+  highestDegreeCode: 'bachelors',
+  occupationCode: 'salaried',
+  phone: NUMBER,
+};
+const withPhone: Registration = { ...registration, details };
+const isPhoneTaken = (error: unknown) =>
+  error instanceof AppError && error.status === 409 && error.code === 'PHONE_ALREADY_REGISTERED';
+
+await test('whether a number is registered: a member account number or a member profile contact number', async () => {
+  const { store, service } = setup();
+  assert.equal(await service.phoneRegistered(agency, NUMBER), false);
+  store.contactPhones.push({ agencyId: agency, phone: NUMBER });
+  assert.equal(await service.phoneRegistered(agency, NUMBER), true);
+  assert.equal(await service.phoneRegistered(otherAgency, NUMBER), false);
+  const { store: second, service: other } = setup();
+  second.add(agency, null).phone = NUMBER;
+  assert.equal(await other.phoneRegistered(agency, NUMBER), true);
+});
+
+await test('opening the email link is refused when another member registered the mobile meanwhile', async () => {
+  const { store, service } = setup();
+  store.contactPhones.push({ agencyId: agency, phone: NUMBER });
+  await assert.rejects(
+    () => service.createVerified(agency, { ...verified, registration: withPhone }, 'r'),
+    isPhoneTaken,
+  );
+  assert.equal(store.rows.length, 0);
+  assert.equal(store.consents.length, 0);
+  assert.equal(store.events.length, 0);
+});
+
+await test('an email registration whose mobile is free creates the member', async () => {
+  const { store, service } = setup();
+  store.contactPhones.push({ agencyId: otherAgency, phone: NUMBER });
+  store.contactPhones.push({ agencyId: agency, phone: '+8801812345678' });
+  const result = await service.createVerified(
+    agency,
+    { ...verified, registration: withPhone },
+    'r',
+  );
+  assert.ok(result.created);
+});
+
+await test('registering with Google and a mobile another member has is refused, and nothing is linked', async () => {
+  const { store, service } = setup();
+  store.add(agency, 'phone.owner@example.com').phone = NUMBER;
+  await assert.rejects(
+    () => service.registerExternal(agency, { ...google, displayName: 'R' }, withPhone, 'r'),
+    isPhoneTaken,
+  );
+  assert.equal(store.rows.length, 1);
+  assert.equal(store.identities.length, 0);
+  assert.equal(store.events.length, 0);
+});
+
+await test('registering with Google without answers (no mobile) is not checked for a number', async () => {
+  const { store, service } = setup();
+  store.contactPhones.push({ agencyId: agency, phone: NUMBER });
+  const result = await service.registerExternal(
+    agency,
+    { ...google, displayName: 'R' },
+    registration,
+    'r',
+  );
+  assert.ok(result.created);
+});
+
+await test('registering by phone is refused when the number is the mobile an email member gave', async () => {
+  const { store, service } = setup();
+  store.contactPhones.push({ agencyId: agency, phone: NUMBER });
+  await assert.rejects(
+    () =>
+      service.registerPhone(
+        agency,
+        { phone: NUMBER, displayName: 'A', passwordHash: HASH },
+        withPhone,
+        'r',
+      ),
+    isPhoneTaken,
+  );
+  assert.equal(store.rows.length, 0);
+  assert.equal(store.consents.length, 0);
 });

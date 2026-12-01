@@ -81,7 +81,7 @@ export class PhoneAuthProcess {
     private readonly tokens: Pick<OneTimeTokenRepository, 'put' | 'peek' | 'take'>,
     private readonly registrations: Pick<
       RegistrationService,
-      'findByPhone' | 'registerPhone' | 'attachPhone'
+      'findByPhone' | 'phoneRegistered' | 'registerPhone' | 'attachPhone'
     >,
     private readonly credentials: Pick<CredentialService, 'hash'>,
     private readonly auth: Pick<AuthProcess, 'startSession'>,
@@ -173,8 +173,10 @@ export class PhoneAuthProcess {
     if (purpose === 'login') throw new AppError(403, 'PHONE_CODE_LOGIN_OFF');
     await this.checkCode(this.scope(agencyId, purpose, phone), code);
     const found = await this.registrations.findByPhone(agencyId, phone);
-    // A code never signs anyone in: a number that already has an account logs in with its password.
-    if (found) throw new AppError(409, 'PHONE_ALREADY_REGISTERED');
+    // A code never signs anyone in: a number that already has an account logs in with its password. A number a
+    // member gave when registering with an email counts too: one mobile number registers only once (1 Dec 2026).
+    if (found || (await this.registrations.phoneRegistered(agencyId, phone)))
+      throw new AppError(409, 'PHONE_ALREADY_REGISTERED');
     // No account yet, and the code was right: nothing is created until they agree to the terms.
     const pendingId = secret();
     const key = this.pendingKey(agencyId, pendingId);

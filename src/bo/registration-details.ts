@@ -11,7 +11,12 @@ import {
   RELIGIONS,
 } from './dictionaries.js';
 import { phoneSchema } from './phone-number.js';
-import { dateOfBirthProblem, profileInputSchema, type ProfileInput } from './profile.js';
+import {
+  dateOfBirthProblem,
+  OCCUPATION_DETAIL_MAX,
+  profileInputSchema,
+  type ProfileInput,
+} from './profile.js';
 
 /**
  * The few things asked while registering, so the new member's profile starts as a filled-in draft
@@ -55,15 +60,30 @@ const detailsShape = {
   highestDegreeCode: choice(DEGREES),
   /** The kind of work: salaried, business, student and so on. */
   occupationCode: choice(OCCUPATIONS),
+  /** What exactly the person does: required when the type of work is "other", ignored otherwise. */
+  occupationDetail: z
+    .string(fail('invalid'))
+    .trim()
+    .max(OCCUPATION_DETAIL_MAX, fail('tooLong'))
+    .optional(),
   /** What the person does, when they work. */
   professionCode: choice(PROFESSIONS).optional(),
 };
 
 /** Without the number: the phone path already has it, proved by a code. */
 const checkDetails = (
-  value: { countryCode: string; districtCode?: string; dateOfBirth: string; gender: string },
+  value: {
+    countryCode: string;
+    districtCode?: string;
+    dateOfBirth: string;
+    gender: string;
+    occupationCode: string;
+    occupationDetail?: string;
+  },
   ctx: z.RefinementCtx,
 ) => {
+  if (value.occupationCode === 'other' && !value.occupationDetail)
+    ctx.addIssue({ code: 'custom', message: 'required', path: ['occupationDetail'] });
   // Bangladesh's legal minimum marriage age: 21 for a groom, 18 for a bride.
   const problem = dateOfBirthProblem(value.dateOfBirth, value.gender, new Date());
   if (problem) ctx.addIssue({ code: 'custom', message: problem, path: ['dateOfBirth'] });
@@ -100,6 +120,7 @@ export function detailsToProfileInput(details: RegistrationDetails, now: Date): 
         details.countryCode === 'bangladesh' ? undefined : details.originDistrictCode,
       highestDegreeCode: details.highestDegreeCode,
       occupationCode: details.occupationCode,
+      occupationDetail: details.occupationCode === 'other' ? details.occupationDetail : undefined,
       professionCode: details.professionCode,
     },
     contact: { phone: details.phone, email: details.email },

@@ -18,7 +18,7 @@ export const ACTIVITY_GROUPS = {
   safety: ['concern', 'flag'],
   chats: ['chat'],
   guardians: ['guardian'],
-  site: ['site', 'legal', 'agreements', 'settings'],
+  site: ['site', 'legal', 'agreements', 'settings', 'blog'],
 } as const;
 export type ActivityGroup = keyof typeof ACTIVITY_GROUPS;
 /** Everything except sign-ins, which are many and rarely what an admin looks for. */

@@ -310,7 +310,10 @@ export class MatchRepository {
     }
     if (has('aboutMe')) item.aboutMe = row.about_me as string | null;
     if (has('professionCode')) item.professionCode = row.profession_code as string | null;
-    if (has('occupationCode')) item.occupationCode = row.occupation_code as string | null;
+    if (has('occupationCode')) {
+      item.occupationCode = row.occupation_code as string | null;
+      item.occupationDetail = (row.occupation_detail as string | null | undefined) ?? null;
+    }
     if (has('highestDegreeCode')) item.highestDegreeCode = row.highest_degree_code as string | null;
     if (has('heightCm')) item.heightCm = row.height_cm as number | null;
     if (has('maritalStatus')) item.maritalStatus = row.marital_status as string | null;
