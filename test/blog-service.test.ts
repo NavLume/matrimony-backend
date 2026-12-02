@@ -31,7 +31,18 @@ void test('a slug is made from Latin letters; a Bangla title gives none', () => 
 
 void test('picture lines are found in a body, and reading time ignores them', () => {
   const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const captioned = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const gallery = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   assert.deepEqual(imageRefs(`Hello\n\n![A family at home](${id})\n\n![again](${id})`), [id]);
+  assert.deepEqual(imageRefs(`  ![A family](${captioned} "At home")  `), [captioned]);
+  assert.deepEqual(
+    imageRefs(`![A family](${captioned} "At home")\r\n![A garden](${gallery})\r\n![Again](${captioned})`),
+    [captioned, gallery],
+  );
+  assert.deepEqual(
+    imageRefs(`Before ![A family](${id}) and ![A garden](${captioned} "At home") after.`),
+    [id, captioned],
+  );
   assert.deepEqual(imageRefs('![no id](not-a-uuid)'), []);
   assert.equal(readingMinutes(null), 0);
   assert.equal(readingMinutes('word '.repeat(50)), 1);
@@ -413,7 +424,7 @@ void test("the cover must be one of the post's pictures, and unused pictures are
     input({
       title: { en: 'Pictures' },
       coverImageId: a.id,
-      body: { bn: `লেখা\n\n![ছবি](${b.id})` },
+      body: { bn: `লেখার মাঝে ![ছবি](${b.id} "বাড়িতে") রাখা আছে।` },
     }),
     'c',
   );

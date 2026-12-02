@@ -34,13 +34,16 @@ export const blogImageFile = (id: string) => `blog-${id}.webp`;
 export const blogImageUrl = (id: string) => `${BLOG_IMAGE_PATH}${blogImageFile(id)}`;
 
 /**
- * The picture ids a body refers to, from lines like `![A couple at the office](3f1c...-uuid)`. Used to keep only the
- * pictures a post still uses; the public site resolves the same lines to the picture's address.
+ * Keep picture references even when surrounded by prose. The public renderer only displays standalone picture lines,
+ * but editing around a picture marker should not cause its uploaded file to be deleted.
  */
 export function imageRefs(body: string | null | undefined): string[] {
   if (!body) return [];
   const ids = new Set<string>();
-  for (const match of body.matchAll(/!\[[^\]\n]*\]\(([0-9a-f-]{36})\)/g)) ids.add(match[1]!);
+  const imageRef = /!\[[^\]\n]*\]\(([0-9a-f-]{36})(?:\s+"[^"\n]*")?\)/g;
+  for (const line of body.split(/\r\n?|\n/)) {
+    for (const match of line.matchAll(imageRef)) ids.add(match[1]!);
+  }
   return [...ids];
 }
 
