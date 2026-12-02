@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Redis } from 'ioredis';
+import { pino } from 'pino';
+import { buildApp } from '../src/controller/app.js';
+import type { ProfileActor } from '../src/service/profile-service.js';
+import {
+  account,
+  accountId,
+  agency,
+  authFor,
+  config,
+  unusedAccess,
+  unusedCandidates,
+  unusedClients,
+  unusedConnections,
+  unusedCvs,
+  unusedInvitations,
+  unusedLive,
+  unusedMatches,
+  unusedPhotos,
+  unusedProfiles,
+  unusedReviews,
+} from './fixtures.js';
+
+await test('payment foundation routes validate and authorize writes and keep bank details out of public responses', async (t) => {
+  let role: ProfileActor['role'] = 'admin';
+  let writes = 0;
+  const unused = async () => {
+    throw new Error('Unexpected payment call');
+  };
+  const redis = {
+    defineCommand: () => {},
+    rateLimit: (...args: unknown[]) =>
+      (args.at(-1) as (err: null, value: number[]) => void)(null, [1, 60000]),
+  } as unknown as Redis;
+  const details = {
+    accountName: 'Test agency',
+    bank: 'Test bank',
+    branch: 'Test branch',
+    accountNumber: '0001',
+    routingNumber: '0002',
+  };
+  const app = await buildApp({
+    config,
+    redis,
+    logger: pino({ level: 'silent' }),
+    ready: async () => {},
+    profiles: unusedProfiles,
+    reviews: unusedReviews,
+    clients: unusedClients,
+    candidates: unusedCandidates,
+    matches: unusedMatches,
+    connections: unusedConnections,
+    invitations: unusedInvitations,
+    cvs: unusedCvs,
+    live: unusedLive,
+    photos: unusedPhotos,
+    registrations: { signInMethods: async () => null },
+    identities: {
+      tenant: async () => ({
+        id: agency,
+        hostname: 'localhost',
+        name: 'Test',
+        locale: 'bn',
+        publicConfig: { branches: [], successStories: [] },
+      }),
+    },
+    auth: authFor(async () => ({ ...account, role })),
+    access: unusedAccess,
+    payments: {
+      setFeePlan: async (actor, profileId, plan) => {
+        writes++;
+        assert.equal(actor.role, 'admin');
+        assert.equal(profileId, accountId);
+        assert.deepEqual(plan, { beforeMatch: 50000, afterMatch: 100000 });
+        return { requests: [], receivingAccountConfigured: false } as never;
+      },
+      getReceivingAccount: async () => ({ details, hasQr: true }),
+      saveReceivingAccount: async () => {
+        writes++;
+        return { details, hasQr: true };
+      },
+      saveReceivingQr: async (_actor, bytes) => {
+        writes++;
+        assert.ok(Buffer.isBuffer(bytes));
+      },
+      receivingQrFile: async () => Buffer.from('test image'),
+      ledger: unused,
+      setAgreement: unused,
+      record: unused,
+      attachInvoice: unused,
+      invoiceFile: unused,
+      voidPayment: unused,
+      deletePayment: unused,
+      changeAmount: unused,
+    },
+  });
+  t.after(() => app.close());
+  const planUrl = `/api/v1/staff/clients/${accountId}/fee-plan`;
+  const bankUrl = '/api/v1/admin/settings/receiving-account';
+  const qrUrl = '/api/v1/me/payments/receiving-account/qr';
+  const headers = {
+    host: 'localhost',
+    authorization: 'Bearer test-access',
+    origin: 'http://localhost',
+  };
+  const call = (method: 'GET' | 'PUT', url: string, payload?: Record<string, unknown>) =>
+    app.inject({ method, url, headers, payload });
+  assert.equal((await call('PUT', planUrl, { beforeMatch: 0, afterMatch: 0 })).statusCode, 400);
+  assert.equal(
+    (await call('PUT', planUrl, { beforeMatch: 50000, afterMatch: 100000 })).statusCode,
+    200,
+  );
+  assert.deepEqual((await call('GET', bankUrl)).json(), { details, hasQr: true });
+  const upload = await app.inject({
+    method: 'PUT',
+    url: `${bankUrl}/qr`,
+    headers: { ...headers, 'content-type': 'image/png' },
+    payload: Buffer.from('test image'),
+  });
+  assert.equal(upload.statusCode, 204);
+  role = 'agent';
+  assert.equal((await call('PUT', bankUrl, details)).statusCode, 403);
+  role = 'member';
+  assert.equal((await call('PUT', planUrl, { beforeMatch: 1, afterMatch: 0 })).statusCode, 403);
+  const qr = await call('GET', qrUrl);
+  assert.equal(qr.statusCode, 200);
+  assert.equal(qr.headers['cache-control'], 'private, no-store');
+  role = 'guardian';
+  assert.equal((await call('GET', qrUrl)).statusCode, 403);
+  const publicTenant = await app.inject({
+    method: 'GET',
+    url: '/api/v1/public/tenant',
+    headers: { host: 'localhost' },
+  });
+  assert.equal(publicTenant.statusCode, 200);
+  assert.equal(publicTenant.body.includes('accountNumber'), false);
+  assert.equal(writes, 2);
+});

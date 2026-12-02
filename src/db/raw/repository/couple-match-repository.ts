@@ -1,6 +1,7 @@
 import type { Transaction } from '../../config/database.js';
 import type { AdminStory } from '../../../bo/success-story.js';
 import { profileQueries } from '../query/profile.js';
+import { MAX_PAYMENT_AMOUNT } from '../../../bo/payment.js';
 
 type Row = Record<string, unknown>;
 
@@ -114,14 +115,27 @@ export class CoupleMatchRepository {
     profileId: string,
     amount: number,
     by: string,
-  ): Promise<void> {
-    await tx.query(
-      `INSERT INTO matrimony.client_agreements (agency_id, profile_id, stage, amount, set_by)
-       VALUES ($1, $2, 'success', $3, $4)
+  ): Promise<boolean> {
+    const result = await tx.query(
+      `WITH fee_plan AS (
+         SELECT registration.amount + $3::bigint AS total
+           FROM matrimony.client_agreements registration
+           JOIN matrimony.client_agreements total USING (agency_id, profile_id)
+          WHERE registration.agency_id = $1 AND registration.profile_id = $2
+            AND registration.stage = 'registration' AND total.stage = 'total'
+       ), recalculate AS (
+         UPDATE matrimony.client_agreements SET amount = fee_plan.total, set_by = $4, updated_at = now()
+           FROM fee_plan
+          WHERE agency_id = $1 AND profile_id = $2 AND stage = 'total' AND fee_plan.total <= $5
+       )
+       INSERT INTO matrimony.client_agreements (agency_id, profile_id, stage, amount, set_by)
+       SELECT $1, $2, 'success', $3, $4 WHERE NOT EXISTS (SELECT 1 FROM fee_plan WHERE total > $5)
        ON CONFLICT (agency_id, profile_id, stage)
-       DO UPDATE SET amount = EXCLUDED.amount, set_by = EXCLUDED.set_by, updated_at = now()`,
-      [agencyId, profileId, amount, by],
+       DO UPDATE SET amount = EXCLUDED.amount, set_by = EXCLUDED.set_by, updated_at = now()
+       RETURNING profile_id`,
+      [agencyId, profileId, amount, by, MAX_PAYMENT_AMOUNT],
     );
+    return result.rows.length > 0;
   }
 
   async insertMatch(

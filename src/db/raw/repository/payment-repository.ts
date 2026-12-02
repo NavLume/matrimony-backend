@@ -5,7 +5,10 @@ import type {
   PaymentRow,
   AgreementStage,
   PaymentStage,
+  PaymentRequest,
+  ReceivingAccountDetails,
 } from '../../../bo/payment.js';
+import { receivingAccountSchema } from '../../../bo/payment.js';
 import type { Transaction } from '../../config/database.js';
 
 export interface PaymentProfile {
@@ -61,10 +64,11 @@ const paymentRow = (row: Row): PaymentRow => ({
 
 /** What the office recorded: agreements, payments and their invoice files. Never deletes a row. */
 export class PaymentRepository {
-  async profileById(tx: Transaction, agencyId: string, profileId: string) {
+  async profileById(tx: Transaction, agencyId: string, profileId: string, lock = false) {
     const result = await tx.query(
       `SELECT id, member_code, full_name, assigned_agent_id, owner_account_id
-         FROM matrimony.member_profiles WHERE agency_id = $1 AND id = $2`,
+         FROM matrimony.member_profiles WHERE agency_id = $1 AND id = $2
+         ${lock ? 'AND erased_at IS NULL FOR UPDATE' : ''}`,
       [agencyId, profileId],
     );
     return this.profile(result.rows[0]);
@@ -117,6 +121,101 @@ export class PaymentRepository {
          SET amount = EXCLUDED.amount, set_by = EXCLUDED.set_by, updated_at = now()`,
       [agencyId, profileId, stage, amount, by],
     );
+  }
+
+  async requests(tx: Transaction, agencyId: string, profileId: string): Promise<PaymentRequest[]> {
+    const result = await tx.query(
+      `SELECT id, stage, amount, status, reference_code, created_at FROM matrimony.payment_requests
+        WHERE agency_id = $1 AND profile_id = $2 ORDER BY created_at DESC, id`,
+      [agencyId, profileId],
+    );
+    return result.rows.map((row) => ({
+      id: row.id as string,
+      stage: row.stage as PaymentStage,
+      amount: Number(row.amount),
+      status: row.status as PaymentRequest['status'],
+      referenceCode: row.reference_code as string,
+      createdAt: (row.created_at as Date).toISOString(),
+    }));
+  }
+
+  async agencyAppCode(tx: Transaction, agencyId: string): Promise<string | null> {
+    const result = await tx.query('SELECT app_code FROM matrimony.agencies WHERE id = $1', [
+      agencyId,
+    ]);
+    return (result.rows[0]?.app_code as string | null) ?? null;
+  }
+
+  async createRequest(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+    amount: number,
+    reference: string,
+    by: string,
+  ) {
+    const result = await tx.query(
+      `INSERT INTO matrimony.payment_requests (agency_id, profile_id, stage, amount, reference_code, created_by)
+       VALUES ($1, $2, 'registration', $3, $4, $5)
+       ON CONFLICT (agency_id, reference_code) DO NOTHING RETURNING id`,
+      [agencyId, profileId, amount, reference, by],
+    );
+    return (result.rows[0]?.id as string | undefined) ?? null;
+  }
+
+  /** The status predicate also protects against a claim arriving while the amount is being changed. */
+  async changeOpenRequest(
+    tx: Transaction,
+    agencyId: string,
+    requestId: string,
+    amount: number,
+    by: string,
+  ) {
+    const result = await tx.query(
+      `UPDATE matrimony.payment_requests
+          SET amount = CASE WHEN $3::bigint = 0 THEN amount ELSE $3 END,
+              status = CASE WHEN $3 = 0 THEN 'cancelled' ELSE status END,
+              cancelled_by = CASE WHEN $3 = 0 THEN $4::uuid ELSE NULL END,
+              cancel_reason = CASE WHEN $3 = 0 THEN 'fee_plan_zero' ELSE NULL END
+        WHERE agency_id = $1 AND id = $2 AND status = 'open' RETURNING id`,
+      [agencyId, requestId, amount, by],
+    );
+    return result.rows.length > 0;
+  }
+
+  async receivingAccount(tx: Transaction, agencyId: string, lock = false) {
+    const result = await tx.query(
+      `SELECT details, qr_key FROM matrimony.payment_receiving_accounts WHERE agency_id = $1${lock ? ' FOR UPDATE' : ''}`,
+      [agencyId],
+    );
+    const details = receivingAccountSchema.safeParse(result.rows[0]?.details);
+    return {
+      details: details.success ? details.data : null,
+      qrKey: (result.rows[0]?.qr_key as string | null) ?? null,
+    };
+  }
+
+  async setReceivingAccount(tx: Transaction, agencyId: string, details: ReceivingAccountDetails) {
+    await tx.query(
+      `INSERT INTO matrimony.payment_receiving_accounts (agency_id, details) VALUES ($1, $2)
+       ON CONFLICT (agency_id) DO UPDATE SET details = EXCLUDED.details`,
+      [agencyId, details],
+    );
+  }
+
+  async swapReceivingQr(tx: Transaction, agencyId: string, qrKey: string | null) {
+    await tx.query(
+      `INSERT INTO matrimony.payment_receiving_accounts (agency_id) VALUES ($1) ON CONFLICT DO NOTHING`,
+      [agencyId],
+    );
+    const current = await this.receivingAccount(tx, agencyId, true);
+    if (current.qrKey !== qrKey) {
+      await tx.query(
+        'UPDATE matrimony.payment_receiving_accounts SET qr_key = $2 WHERE agency_id = $1',
+        [agencyId, qrKey],
+      );
+    }
+    return current.qrKey;
   }
 
   async payments(tx: Transaction, agencyId: string, profileId: string) {

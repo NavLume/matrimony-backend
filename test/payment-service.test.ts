@@ -1,9 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
 import { PaymentService, invoiceTypeOf, ledgerOf } from '../src/service/payment-service.js';
-import type { PaymentRow } from '../src/bo/payment.js';
+import type {
+  AgreementStage,
+  PaymentRequest,
+  PaymentRow,
+  ReceivingAccountDetails,
+} from '../src/bo/payment.js';
 import type { PaymentUnit } from '../src/db/service/payment-db-service.js';
-import { amountChangeSchema } from '../src/bo/payment.js';
+import { amountChangeSchema, feePlanSchema } from '../src/bo/payment.js';
 import { AppError } from '../src/exception/app-error.js';
 import { agency, accountId, otherAgency } from './fixtures.js';
 
@@ -45,12 +51,51 @@ function fixture() {
   const events: string[] = [];
   const files = new Map<string, Buffer>();
   const stored: PaymentRow[] = [row()];
+  const agreements = new Map<AgreementStage, number>([['registration', 5000]]);
+  const requests: PaymentRequest[] = [];
+  let details: ReceivingAccountDetails | null = null;
+  let qrKey: string | null = null;
+  let nextReference = 0;
   let invoiceKey: string | null = null;
   const unit = {
-    profileById: async (_a: string, id: string) => (id === profile.id ? profile : null),
+    profileById: async (a: string, id: string) =>
+      a === agency && id === profile.id ? profile : null,
     ownProfile: async () => profile,
-    agreements: async () => new Map([['registration' as const, 5000]]),
-    setAgreement: async () => {},
+    agreements: async () => new Map(agreements),
+    setAgreement: async (_a: string, _id: string, stage: AgreementStage, amount: number) => {
+      agreements.set(stage, amount);
+    },
+    requests: async () => requests.map((request) => ({ ...request })),
+    agencyAppCode: async () => 'M2S3',
+    createRequest: async (_a: string, _id: string, amount: number, referenceCode: string) => {
+      if (requests.some((request) => request.referenceCode === referenceCode)) return null;
+      const id = String(requests.length + 1);
+      requests.unshift({
+        id,
+        stage: 'registration',
+        status: 'open',
+        amount,
+        referenceCode,
+        createdAt: '2026-10-17T10:00:00.000Z',
+      });
+      return id;
+    },
+    changeOpenRequest: async (_a: string, id: string, amount: number) => {
+      const request = requests.find((request) => request.id === id && request.status === 'open');
+      if (!request) return false;
+      if (amount) request.amount = amount;
+      else request.status = 'cancelled';
+      return true;
+    },
+    receivingAccount: async () => ({ details, qrKey }),
+    setReceivingAccount: async (_a: string, next: ReceivingAccountDetails) => {
+      details = next;
+    },
+    swapReceivingQr: async (_a: string, next: string | null) => {
+      const previous = qrKey;
+      qrKey = next;
+      return previous;
+    },
     payments: async () => stored,
     payment: async (_a: string, _p: string, id: string) =>
       id === 'p1' || id === 'p2' ? { row: stored[0]!, invoiceKey } : null,
@@ -88,6 +133,7 @@ function fixture() {
     { error: () => {} },
     () => new Date('2026-10-17T10:00:00.000Z'),
     () => 'p2',
+    () => ['22222', '22222', '22223'][nextReference++] ?? '99999',
   );
   return {
     service,
@@ -95,11 +141,149 @@ function fixture() {
     events,
     files,
     stored,
+    requests,
     setKey: (key: string | null) => (invoiceKey = key),
   };
 }
 
 const pdf = Buffer.from('%PDF-1.4 test');
+
+await test('fee plan creates, updates and cancels one request without reusing a reference', async () => {
+  const { service, events } = fixture();
+  const save = (beforeMatch: number) =>
+    service.setFeePlan(staff(), profile.id, { beforeMatch, afterMatch: 100000 }, 'test');
+  const created = await save(50000);
+  assert.equal(created.total.agreed, 150000);
+  assert.equal(created.requests[0]?.referenceCode, 'MS-22222');
+  assert.equal(created.requests[0]?.status, 'open');
+  const updated = await save(20000);
+  assert.equal(updated.requests[0]?.id, created.requests[0]?.id);
+  assert.equal(updated.requests[0]?.amount, 20000);
+  assert.equal((await save(0)).requests[0]?.status, 'cancelled');
+  assert.equal((await save(50000)).requests[0]?.referenceCode, 'MS-22223');
+  assert.deepEqual(
+    events.filter((event) => event.startsWith('payment.request_')),
+    [
+      'payment.request_created',
+      'payment.request_amount_changed',
+      'payment.request_cancelled',
+      'payment.request_created',
+    ],
+  );
+});
+
+await test('validates whole taka and the total and allows either instalment to be zero', () => {
+  assert.equal(feePlanSchema.safeParse({ beforeMatch: 0, afterMatch: 0 }).success, false);
+  assert.equal(feePlanSchema.safeParse({ beforeMatch: 0, afterMatch: 50000 }).success, true);
+  assert.equal(feePlanSchema.safeParse({ beforeMatch: 50000, afterMatch: 0 }).success, true);
+  assert.equal(feePlanSchema.safeParse({ beforeMatch: 1.5, afterMatch: 0 }).success, false);
+  assert.equal(feePlanSchema.safeParse({ beforeMatch: 100000000, afterMatch: 1 }).success, false);
+});
+
+await test('locked requests and legacy writes cannot move a fee plan; other actors cannot write it', async () => {
+  const { service, requests } = fixture();
+  const plan = { beforeMatch: 5000, afterMatch: 2000 };
+  await service.setFeePlan(staff(), profile.id, plan, 'test');
+  for (const status of ['claimed', 'confirmed'] as const) {
+    requests[0]!.status = status;
+    await assert.rejects(
+      service.setFeePlan(staff(), profile.id, { ...plan, beforeMatch: 0 }, 'test'),
+      code(409, 'AMOUNT_LOCKED'),
+    );
+    assert.equal(
+      (await service.setFeePlan(staff(), profile.id, { ...plan, afterMatch: 1000 }, 'test')).total
+        .agreed,
+      6000,
+    );
+  }
+  for (const stage of ['registration', 'success', 'total'] as const) {
+    await assert.rejects(
+      service.setAgreement(staff(), profile.id, stage, 5, 'test'),
+      code(409, 'USE_FEE_PLAN'),
+    );
+  }
+  await assert.rejects(
+    service.setFeePlan(staff('agent', other), profile.id, plan, 'test'),
+    code(404, 'PROFILE_NOT_FOUND'),
+  );
+  await assert.rejects(
+    service.setFeePlan({ ...staff('admin'), agencyId: otherAgency }, profile.id, plan, 'test'),
+    code(404, 'PROFILE_NOT_FOUND'),
+  );
+  for (const role of ['member', 'guardian'] as const) {
+    await assert.rejects(
+      service.setFeePlan({ ...staff(), role }, profile.id, plan, 'test'),
+      code(403, 'ROLE_FORBIDDEN'),
+    );
+  }
+});
+
+await test('receiving information is conditional and the stored QR preserves pixels', async () => {
+  const { service, requests, files } = fixture();
+  const admin = staff('admin');
+  const member = { ...staff(), role: 'member' as const };
+  const details = {
+    accountName: 'Test agency',
+    bank: 'Test bank',
+    branch: 'Test branch',
+    accountNumber: '001',
+    routingNumber: '002',
+  };
+  const own = { kind: 'own' } as const;
+  await assert.rejects(
+    service.saveReceivingAccount(staff(), details, 'test'),
+    code(403, 'ROLE_FORBIDDEN'),
+  );
+  await service.setFeePlan(staff(), profile.id, { beforeMatch: 5000, afterMatch: 0 }, 'test');
+  assert.equal(
+    ((await service.ledger(member, own)) as { receivingAccount?: unknown }).receivingAccount,
+    null,
+  );
+  await service.saveReceivingAccount(admin, details, 'test');
+  const qr = (side: number) =>
+    sharp(Buffer.from(Array.from({ length: side * side * 3 }, (_, index) => (index * 13) % 256)), {
+      raw: { width: side, height: side, channels: 3 },
+    })
+      .png()
+      .withExif({ IFD0: { Copyright: 'Test metadata' } })
+      .toBuffer();
+  await assert.rejects(
+    service.saveReceivingQr(admin, await qr(127), 'test'),
+    code(422, 'IMAGE_TOO_SMALL'),
+  );
+  const original = await qr(128);
+  await service.saveReceivingQr(admin, original, 'test');
+  const stored = [...files.values()][0]!;
+  assert.deepEqual(await sharp(stored).raw().toBuffer(), await sharp(original).raw().toBuffer());
+  assert.equal((await sharp(stored).metadata()).exif, undefined);
+  assert.deepEqual(await service.receivingQrFile(member), stored);
+  const widePixels = Uint16Array.from(
+    { length: 128 * 128 * 3 },
+    (_, index) => (index * 17) % 65535,
+  );
+  const wideImage = await sharp(widePixels, { raw: { width: 128, height: 128, channels: 3 } })
+    .toColourspace('rgb16')
+    .png()
+    .toBuffer();
+  await service.saveReceivingQr(admin, wideImage, 'test');
+  const wideQr = await service.receivingQrFile(member);
+  assert.equal((await sharp(wideQr).metadata()).depth, 'ushort');
+  const raw16 = (image: Buffer) =>
+    sharp(image).toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer();
+  assert.deepEqual(await raw16(wideQr), await raw16(wideImage));
+  requests[0]!.status = 'confirmed';
+  assert.equal(
+    ((await service.ledger(member, own)) as { receivingAccount?: unknown }).receivingAccount,
+    null,
+  );
+  await assert.rejects(service.receivingQrFile(member), code(404, 'RECEIVING_QR_NOT_FOUND'));
+  await assert.rejects(
+    service.receivingQrFile({ ...member, role: 'guardian' }),
+    code(403, 'ROLE_FORBIDDEN'),
+  );
+  await service.saveReceivingQr(admin, null, 'test');
+  assert.equal(files.size, 0);
+});
 
 await test('the balance is the agreed amount less what was paid, and a cancelled payment does not count', () => {
   const ledger = ledgerOf(

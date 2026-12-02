@@ -30,6 +30,7 @@ const empty = {
   meetings: [],
   agreedAmounts: [],
   payments: [],
+  paymentRequests: [],
   serviceTerms: [],
   concerns: [],
   messages: [],

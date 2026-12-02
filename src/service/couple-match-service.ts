@@ -77,8 +77,10 @@ export class CoupleMatchService {
             fields: [{ path: 'fees', code: 'invalid' }],
           });
       for (const profile of [a, b]) await unit.matchProfile(actor.agencyId, profile.id);
-      for (const fee of input.fees)
-        await unit.setSuccessFee(actor.agencyId, fee.profileId, fee.amount, actor.accountId);
+      for (const fee of input.fees) {
+        if (!(await unit.setSuccessFee(actor.agencyId, fee.profileId, fee.amount, actor.accountId)))
+          throw new AppError(422, 'FEE_PLAN_TOTAL_TOO_HIGH');
+      }
       const matchId = await unit.insertMatch(actor.agencyId, {
         interestId: connectionId,
         a: a.id,

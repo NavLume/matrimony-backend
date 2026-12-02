@@ -12,6 +12,13 @@ export interface PaymentUnit {
   ownProfile: PaymentRepositoryBound['ownProfile'];
   agreements: PaymentRepositoryBound['agreements'];
   setAgreement: PaymentRepositoryBound['setAgreement'];
+  requests: PaymentRepositoryBound['requests'];
+  agencyAppCode: PaymentRepositoryBound['agencyAppCode'];
+  createRequest: PaymentRepositoryBound['createRequest'];
+  changeOpenRequest: PaymentRepositoryBound['changeOpenRequest'];
+  receivingAccount: PaymentRepositoryBound['receivingAccount'];
+  setReceivingAccount: PaymentRepositoryBound['setReceivingAccount'];
+  swapReceivingQr: PaymentRepositoryBound['swapReceivingQr'];
   payments: PaymentRepositoryBound['payments'];
   payment: PaymentRepositoryBound['payment'];
   acceptedFor: PaymentRepositoryBound['acceptedFor'];
@@ -47,6 +54,13 @@ export class PaymentDbService {
       ownProfile: (...a) => repo.ownProfile(tx, ...a),
       agreements: (...a) => repo.agreements(tx, ...a),
       setAgreement: (...a) => repo.setAgreement(tx, ...a),
+      requests: (...a) => repo.requests(tx, ...a),
+      agencyAppCode: (...a) => repo.agencyAppCode(tx, ...a),
+      createRequest: (...a) => repo.createRequest(tx, ...a),
+      changeOpenRequest: (...a) => repo.changeOpenRequest(tx, ...a),
+      receivingAccount: (...a) => repo.receivingAccount(tx, ...a),
+      setReceivingAccount: (...a) => repo.setReceivingAccount(tx, ...a),
+      swapReceivingQr: (...a) => repo.swapReceivingQr(tx, ...a),
       payments: (...a) => repo.payments(tx, ...a),
       payment: (...a) => repo.payment(tx, ...a),
       acceptedFor: (...a) => repo.acceptedFor(tx, ...a),

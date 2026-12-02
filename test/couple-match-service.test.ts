@@ -59,7 +59,10 @@ function setup(
     profile: async (_a: string, id: string) => profiles[id] ?? null,
     existing: async () => matched,
     matchProfile: async (_a: string, id: string) => void calls.push(`match:${id}`),
-    setSuccessFee: async (_a: string, id: string, amount: number) => void fees.push([id, amount]),
+    setSuccessFee: async (_a: string, id: string, amount: number) => {
+      fees.push([id, amount]);
+      return true;
+    },
     insertMatch: async () => {
       matched = true;
       calls.push('insertMatch');

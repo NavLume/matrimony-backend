@@ -204,6 +204,11 @@ export class PrivacyRepository {
         WHERE agency_id = $1 AND profile_id = $2 ORDER BY stage`,
       A,
     );
+    const paymentRequests = await many(
+      `SELECT id, stage, amount::integer, status, reference_code AS "referenceCode", created_at AS "createdAt"
+         FROM matrimony.payment_requests WHERE agency_id = $1 AND profile_id = $2 ORDER BY created_at, id`,
+      A,
+    );
     const payments = await many(
       `SELECT stage, amount, paid_on AS "paidOn", method, reference, note, created_at AS "recordedAt",
               voided_at AS "cancelledAt", void_reason AS "cancelReason"
@@ -247,6 +252,7 @@ export class PrivacyRepository {
       meetings,
       agreedAmounts,
       payments,
+      paymentRequests,
       serviceTerms,
       concerns,
       messages,

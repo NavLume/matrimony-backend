@@ -16,6 +16,23 @@ const FORMATS: Record<string, (typeof UPLOAD_TYPES)[number]> = {
 // A small file can still decode to a huge picture. Refuse those before they use the memory.
 const MAX_PIXELS = 40_000_000;
 
+/** Re-encode a QR without resampling or lossy compression. Keep the file's pixels and drop its metadata. */
+export async function processReceivingQr(input: Buffer): Promise<Buffer> {
+  const image = sharp(input, { limitInputPixels: 4_000_000, failOn: 'error' });
+  try {
+    const meta = await image.metadata();
+    if (!meta.format || !FORMATS[meta.format]) throw new AppError(415, 'IMAGE_TYPE_UNSUPPORTED');
+    if (Math.min(meta.width ?? 0, meta.height ?? 0) < 128)
+      throw new AppError(422, 'IMAGE_TOO_SMALL');
+    if ((meta.pages ?? 1) !== 1) throw new AppError(422, 'IMAGE_INVALID');
+    if (meta.depth === 'ushort') image.toColourspace(meta.space === 'grey16' ? 'grey16' : 'rgb16');
+    return await image.png({ palette: false }).toBuffer();
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw new AppError(422, 'IMAGE_INVALID');
+  }
+}
+
 /**
  * Turns an uploaded file into the two images that are stored, or refuses it.
  *

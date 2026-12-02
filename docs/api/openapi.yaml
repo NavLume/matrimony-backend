@@ -1258,6 +1258,74 @@ paths:
         '400': { $ref: '#/components/responses/Error400' }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/admin/settings/receiving-account:
+    get:
+      tags: [Payments]
+      summary: Read the agency's private receiving account (admin only)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Details or null, and whether a QR has been uploaded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminReceivingAccount' }
+        '403': { $ref: '#/components/responses/Error403' }
+    put:
+      tags: [Payments]
+      summary: Save the agency's receiving account (admin only)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReceivingAccountDetails' }
+      responses:
+        '200':
+          description: Saved details and whether a QR has been uploaded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminReceivingAccount' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+
+  /api/v1/admin/settings/receiving-account/qr:
+    get:
+      tags: [Payments]
+      summary: Preview the private Bangla QR (admin only)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Lossless PNG. Never cached.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: No QR has been uploaded. }
+    put:
+      tags: [Payments]
+      summary: Upload or replace the private Bangla QR (admin only)
+      description: At most 2 MiB and at least 128 by 128 pixels. Re-encoded losslessly and stripped of metadata.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          image/png: { schema: { type: string, format: binary } }
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses:
+        '204': { description: Saved. }
+        '403': { $ref: '#/components/responses/Error403' }
+        '413': { description: The image is empty or too large. }
+        '415': { description: Unsupported image type. }
+        '422': { description: The image is invalid or too small. }
+    delete:
+      tags: [Payments]
+      summary: Remove the private Bangla QR (admin only)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Removed. }
+        '403': { $ref: '#/components/responses/Error403' }
+
   /api/v1/admin/settings:
     get:
       tags: [Settings]
@@ -1802,6 +1870,7 @@ paths:
       description: |
         The signed-in member's own ledger: what was agreed for each stage, what was paid, what is left,
         and every payment with its invoice. A cancelled payment is listed, flagged, without the reason.
+        Includes own requests and the receiving account only while a request is open or claimed (null otherwise or if unset).
         A member with no profile yet gets 404 `PROFILE_NOT_FOUND`.
       security:
         - bearerAuth: []
@@ -1812,6 +1881,21 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PaymentLedger' }
         '404': { $ref: '#/components/responses/TenantNotFound' }
+
+  /api/v1/me/payments/receiving-account/qr:
+    get:
+      tags: [Payments]
+      summary: Read the private Bangla QR for an open or claimed request of my own
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Private, lossless PNG. Never cached.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: No accessible receiving QR. }
 
   /api/v1/me/payments/{paymentId}/invoice:
     get:
@@ -2014,6 +2098,38 @@ paths:
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
         '404': { description: 'PROFILE_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/v1/staff/clients/{profileId}/fee-plan:
+    put:
+      tags: [Payments]
+      summary: Set both instalments in one transaction
+      description: Admin or the assigned agent. An open registration request is created, updated or cancelled to match the fee plan.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [beforeMatch, afterMatch]
+              description: Whole taka. The sum must be between 1 and 100000000.
+              properties:
+                beforeMatch: { type: integer, minimum: 0, maximum: 100000000 }
+                afterMatch: { type: integer, minimum: 0, maximum: 100000000 }
+      responses:
+        '200':
+          description: The updated ledger, with requests and the receiving account setup status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentLedger' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/TenantNotFound' }
+        '409': { description: AMOUNT_LOCKED when changing a claimed or confirmed amount. }
+        '503': { description: PAYMENT_REFERENCE_UNAVAILABLE when the reference cannot be reserved. }
+
   /api/v1/staff/clients/{profileId}/agreements/{stage}:
     put:
       tags: [Payments]
@@ -2040,6 +2156,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PaymentLedger' }
+        '409': { description: USE_FEE_PLAN when the client already has registration and total agreement rows. }
         '400': { $ref: '#/components/responses/Error400' }
         '404': { $ref: '#/components/responses/TenantNotFound' }
 
@@ -2283,6 +2400,7 @@ paths:
                 required: [matchedAt]
                 properties:
                   matchedAt: { type: string, format: date-time }
+        '422': { description: FEE_PLAN_TOTAL_TOO_HIGH if the success amount would put an existing fee plan above the total limit. }
 
   /api/v1/staff/connections/{connectionId}/match/undo:
     post:
@@ -9092,7 +9210,7 @@ components:
     DataExport:
       type: object
       description: A copy of a person's data. The sections are plain JSON; their fields follow the stored records and may grow.
-      required: [generatedAt, subject, notes, account, profile, contact, partnerPreferences, photos, cv, verification, guardians, proposals, meetings, agreedAmounts, payments, serviceTerms, concerns, messages, consents]
+      required: [generatedAt, subject, notes, account, profile, contact, partnerPreferences, photos, cv, verification, guardians, proposals, meetings, agreedAmounts, payments, paymentRequests, serviceTerms, concerns, messages, consents]
       properties:
         generatedAt: { type: string, format: date-time }
         subject:
@@ -9116,6 +9234,7 @@ components:
         meetings: { type: array, items: { type: object, additionalProperties: true } }
         agreedAmounts: { type: array, items: { type: object, additionalProperties: true } }
         payments: { type: array, items: { type: object, additionalProperties: true } }
+        paymentRequests: { type: array, items: { $ref: '#/components/schemas/PaymentRequest' } }
         serviceTerms: { type: array, items: { type: object, additionalProperties: true } }
         concerns: { type: array, items: { type: object, additionalProperties: true } }
         messages: { type: array, items: { type: object, additionalProperties: true } }
@@ -9316,11 +9435,58 @@ components:
             enabled: { type: boolean, description: 'Whether members see the time sentences at all.' }
             reviewDays: { type: integer, minimum: 1, maximum: 30, description: 'Working days to check a biodata after it is sent. Default 3.' }
             firstMatchesDays: { type: integer, minimum: 1, maximum: 90, description: 'Days from a live biodata to the first profiles released. Default 7.' }
+    PaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [id, stage, amount, status, referenceCode, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        stage: { type: string, enum: [registration, success] }
+        amount: { type: integer, minimum: 1, maximum: 100000000 }
+        status: { type: string, enum: [open, claimed, confirmed, cancelled] }
+        referenceCode: { type: string, pattern: '^[A-Z]{2}-[2-9]{5}$' }
+        createdAt: { type: string, format: date-time }
+    ReceivingAccountDetails:
+      type: object
+      required: [accountName, bank, branch, accountNumber, routingNumber]
+      additionalProperties: false
+      properties:
+        accountName: { type: string, minLength: 1, maxLength: 160 }
+        bank: { type: string, minLength: 1, maxLength: 120 }
+        branch: { type: string, minLength: 1, maxLength: 120 }
+        accountNumber: { type: string, minLength: 1, maxLength: 40 }
+        routingNumber: { type: string, minLength: 1, maxLength: 40 }
+    AdminReceivingAccount:
+      type: object
+      additionalProperties: false
+      required: [details, hasQr]
+      properties:
+        details:
+          oneOf:
+            - $ref: '#/components/schemas/ReceivingAccountDetails'
+            - { type: 'null' }
+        hasQr: { type: boolean }
     PaymentLedger:
       type: object
       additionalProperties: false
-      required: [profile, stages, total, payments]
+      required: [profile, stages, total, payments, requests]
       properties:
+        requests: { type: array, items: { $ref: '#/components/schemas/PaymentRequest' } }
+        receivingAccountConfigured: { type: boolean, description: Present only in a staff ledger. }
+        receivingAccount:
+          description: Present only in a member ledger. Null unless a request is open or claimed and bank details have been set.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [accountName, bank, branch, accountNumber, routingNumber, hasQr]
+              properties:
+                accountName: { type: string }
+                bank: { type: string }
+                branch: { type: string }
+                accountNumber: { type: string }
+                routingNumber: { type: string }
+                hasQr: { type: boolean }
+            - { type: 'null' }
         profile:
           type: object
           additionalProperties: false

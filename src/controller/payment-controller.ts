@@ -2,7 +2,10 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
   MAX_INVOICE_BYTES,
+  MAX_RECEIVING_QR_BYTES,
   agreementInputSchema,
+  feePlanSchema,
+  receivingAccountSchema,
   deletePaymentSchema,
   paymentInputSchema,
   stageParamSchema,
@@ -47,12 +50,16 @@ export function registerPaymentController(
     PaymentService,
     | 'ledger'
     | 'setAgreement'
+    | 'setFeePlan'
+    | 'getReceivingAccount'
+    | 'saveReceivingAccount'
+    | 'saveReceivingQr'
+    | 'receivingQrFile'
     | 'record'
     | 'attachInvoice'
     | 'invoiceFile'
     | 'voidPayment'
     | 'deletePayment'
-    | 'changeAmount'
     | 'changeAmount'
   >,
 ) {
@@ -64,11 +71,50 @@ export function registerPaymentController(
     role: req.principal!.role,
   });
   const upload = { rateLimit: { max: 20, timeWindow: 60000 } };
+  const sendQr = async (reply: FastifyReply, requester: ProfileActor) =>
+    sendInvoice(reply, {
+      bytes: await payments.receivingQrFile(requester),
+      mime: 'image/png',
+      name: 'bangla-qr.png',
+    });
 
   // ---- a member's own payments ------------------------------------------------------------
-  app.get('/api/v1/me/payments', { config: memberOnly }, async (req) =>
-    payments.ledger(actor(req), { kind: 'own' }),
+  app.get('/api/v1/me/payments', { config: memberOnly }, async (req, reply) => {
+    reply.header('cache-control', 'private, no-store');
+    return payments.ledger(actor(req), { kind: 'own' });
+  });
+  app.get('/api/v1/me/payments/receiving-account/qr', { config: memberOnly }, async (req, reply) =>
+    sendQr(reply, actor(req)),
   );
+
+  const receiving = '/api/v1/admin/settings/receiving-account';
+  const receivingQr = `${receiving}/qr`;
+  app.get(receiving, { config: adminOnly }, async (req, reply) => {
+    reply.header('cache-control', 'private, no-store');
+    return payments.getReceivingAccount(actor(req));
+  });
+  app.put(receiving, { config: adminOnly }, async (req, reply) => {
+    reply.header('cache-control', 'private, no-store');
+    return payments.saveReceivingAccount(
+      actor(req),
+      receivingAccountSchema.parse(req.body),
+      req.id,
+    );
+  });
+  app.get(receivingQr, { config: adminOnly }, async (req, reply) => sendQr(reply, actor(req)));
+  app.put(
+    receivingQr,
+    { config: { ...adminOnly, ...upload }, bodyLimit: MAX_RECEIVING_QR_BYTES },
+    async (req, reply) => {
+      if (!Buffer.isBuffer(req.body)) throw new AppError(415, 'IMAGE_TYPE_UNSUPPORTED');
+      await payments.saveReceivingQr(actor(req), req.body, req.id);
+      return reply.code(204).send();
+    },
+  );
+  app.delete(receivingQr, { config: adminOnly }, async (req, reply) => {
+    await payments.saveReceivingQr(actor(req), null, req.id);
+    return reply.code(204).send();
+  });
   app.get('/api/v1/me/payments/:paymentId/invoice', { config: memberOnly }, async (req, reply) =>
     sendInvoice(
       reply,
@@ -86,6 +132,15 @@ export function registerPaymentController(
       kind: 'client',
       profileId: clientParams.parse(req.params).profileId,
     }),
+  );
+
+  app.put('/api/v1/staff/clients/:profileId/fee-plan', { config: staffOnly }, async (req) =>
+    payments.setFeePlan(
+      actor(req),
+      clientParams.parse(req.params).profileId,
+      feePlanSchema.parse(req.body),
+      req.id,
+    ),
   );
 
   app.put(

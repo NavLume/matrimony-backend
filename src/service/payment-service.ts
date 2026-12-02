@@ -1,15 +1,22 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
-import { canManage } from '../bo/access.js';
+import { canManage, isStaff } from '../bo/access.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import {
   INVOICE_EXTENSION,
   INVOICE_TYPES,
   MAX_INVOICE_BYTES,
+  MAX_RECEIVING_QR_BYTES,
   PAYMENT_STAGES,
+  canReadReceivingAccount,
+  hasFeePlan,
   type AgreementStage,
   type AmountChangeInput,
   type InvoiceType,
+  type FeePlan,
+  type MemberPaymentLedger,
+  type ReceivingAccountDetails,
+  type StaffPaymentLedger,
   type PaymentInput,
   type PaymentLedger,
   type PaymentRow,
@@ -17,6 +24,7 @@ import {
 import type { PaymentProfile } from '../db/raw/repository/payment-repository.js';
 import type { PaymentDbService, PaymentUnit } from '../db/service/payment-db-service.js';
 import { AppError } from '../exception/app-error.js';
+import { processReceivingQr } from '../security/image-processor.js';
 import type { FileStorage } from '../storage/service/file-storage.js';
 import type { ProfileActor } from './profile-service.js';
 
@@ -28,6 +36,11 @@ type EventType = Extract<
   | 'payment.voided'
   | 'payment.deleted'
   | 'payment.amount_changed'
+  | 'payment.request_created'
+  | 'payment.request_amount_changed'
+  | 'payment.request_cancelled'
+  | 'payment.receiving_account_changed'
+  | 'payment.receiving_qr_changed'
 >;
 
 /** Whose payments: the signed-in member's own, or a client's, for staff who look after them. */
@@ -97,9 +110,14 @@ export class PaymentService {
     private readonly logger: Pick<Logger, 'error'>,
     private readonly now: () => Date = () => new Date(),
     private readonly newId: () => string = randomUUID,
+    private readonly referenceDigits: () => string = () =>
+      Array.from({ length: 5 }, () => randomInt(2, 10)).join(''),
   ) {}
 
-  async ledger(actor: ProfileActor, target: PaymentTarget): Promise<PaymentLedger> {
+  async ledger(
+    actor: ProfileActor,
+    target: PaymentTarget,
+  ): Promise<StaffPaymentLedger | MemberPaymentLedger> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, target);
       return this.read(unit, actor, profile, target.kind === 'client');
@@ -114,11 +132,146 @@ export class PaymentService {
     correlationId: string,
   ): Promise<PaymentLedger> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
-      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId });
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      if (hasFeePlan(await unit.agreements(actor.agencyId, profile.id)))
+        throw new AppError(409, 'USE_FEE_PLAN');
       await unit.setAgreement(actor.agencyId, profile.id, stage, amount, actor.accountId);
       await unit.appendEvent(this.event('payment.agreement_set', actor, profile.id, correlationId));
       return this.read(unit, actor, profile, true);
     });
+  }
+
+  async setFeePlan(actor: ProfileActor, profileId: string, plan: FeePlan, correlationId: string) {
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      // Lock the same profile row as Matched and the legacy agreement route, even before any agreements exist.
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const { agencyId, accountId } = actor;
+      const previous = await unit.agreements(agencyId, profile.id);
+      const request = (await unit.requests(agencyId, profile.id)).find(
+        (row) => row.stage === 'registration' && row.status !== 'cancelled',
+      );
+      const needsRequest = !request && plan.beforeMatch > 0;
+      if (request && request.amount !== plan.beforeMatch) {
+        if (
+          request.status !== 'open' ||
+          !(await unit.changeOpenRequest(agencyId, request.id, plan.beforeMatch, accountId))
+        )
+          throw new AppError(409, 'AMOUNT_LOCKED');
+        const type =
+          plan.beforeMatch === 0 ? 'payment.request_cancelled' : 'payment.request_amount_changed';
+        await unit.appendEvent(this.event(type, actor, request.id, correlationId));
+      } else if (needsRequest) {
+        const letters = (await unit.agencyAppCode(agencyId))?.replace(/[^A-Z]/g, '').slice(0, 2);
+        const prefix = letters?.length === 2 ? letters : 'PY';
+        let requestId: string | null = null;
+        for (let attempt = 0; attempt < 12 && !requestId; attempt++) {
+          requestId = await unit.createRequest(
+            agencyId,
+            profile.id,
+            plan.beforeMatch,
+            `${prefix}-${this.referenceDigits()}`,
+            accountId,
+          );
+        }
+        if (!requestId) throw new AppError(503, 'PAYMENT_REFERENCE_UNAVAILABLE');
+        await unit.appendEvent(
+          this.event('payment.request_created', actor, requestId, correlationId),
+        );
+      }
+
+      const amounts = [
+        ['registration', plan.beforeMatch],
+        ['success', plan.afterMatch],
+        ['total', plan.beforeMatch + plan.afterMatch],
+      ] as const;
+      const changes = amounts.filter(([stage, amount]) => previous.get(stage) !== amount);
+      for (const [stage, amount] of changes)
+        await unit.setAgreement(agencyId, profile.id, stage, amount, accountId);
+      if (changes.length || needsRequest)
+        await unit.appendEvent(
+          this.event('payment.agreement_set', actor, profile.id, correlationId),
+        );
+      return this.read(unit, actor, profile, true);
+    });
+  }
+
+  async getReceivingAccount(actor: ProfileActor) {
+    if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const { details, qrKey } = await unit.receivingAccount(actor.agencyId);
+      return { details, hasQr: qrKey !== null };
+    });
+  }
+
+  async saveReceivingAccount(
+    actor: ProfileActor,
+    details: ReceivingAccountDetails,
+    correlationId: string,
+  ) {
+    if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      await unit.setReceivingAccount(actor.agencyId, details);
+      await unit.appendEvent(
+        this.event('payment.receiving_account_changed', actor, actor.agencyId, correlationId),
+      );
+      const current = await unit.receivingAccount(actor.agencyId);
+      return { details, hasQr: current.qrKey !== null };
+    });
+  }
+
+  async saveReceivingQr(actor: ProfileActor, input: Buffer | null, correlationId: string) {
+    if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
+    if (input && (input.length === 0 || input.length > MAX_RECEIVING_QR_BYTES))
+      throw new AppError(413, 'PAYLOAD_TOO_LARGE');
+    const key = input ? `${actor.agencyId}/receiving-qr/${this.newId()}.png` : null;
+    if (input && key) await this.storage.put(key, await processReceivingQr(input), 'image/png');
+    const oldKey = await this.db
+      .inTransaction(actor.agencyId, async (unit) => {
+        const previous = await unit.swapReceivingQr(actor.agencyId, key);
+        if (previous !== key)
+          await unit.appendEvent(
+            this.event('payment.receiving_qr_changed', actor, actor.agencyId, correlationId),
+          );
+        return previous;
+      })
+      .catch(async (error: unknown) => {
+        if (key) {
+          // A lost commit response is ambiguous. Delete the staged file only if a fresh read confirms it is unused.
+          const current = await this.db
+            .inTransaction(actor.agencyId, (unit) => unit.receivingAccount(actor.agencyId))
+            .catch(() => null);
+          if (current && current.qrKey !== key) await this.deleteReceivingQr(key);
+        }
+        throw error;
+      });
+    if (oldKey && oldKey !== key) await this.deleteReceivingQr(oldKey);
+  }
+
+  async receivingQrFile(actor: ProfileActor): Promise<Buffer> {
+    if (actor.role !== 'admin' && actor.role !== 'member')
+      throw new AppError(403, 'ROLE_FORBIDDEN');
+    const key = await this.db.inTransaction(actor.agencyId, async (unit) => {
+      if (actor.role === 'member') {
+        const profile = await this.profileOf(unit, actor, { kind: 'own' });
+        if (!canReadReceivingAccount(await unit.requests(actor.agencyId, profile.id))) return null;
+      }
+      const { details, qrKey } = await unit.receivingAccount(actor.agencyId);
+      return actor.role === 'admin' || details ? qrKey : null;
+    });
+    const bytes = key && (await this.storage.get(key));
+    if (!bytes) throw new AppError(404, 'RECEIVING_QR_NOT_FOUND');
+    return bytes;
+  }
+
+  private async deleteReceivingQr(key: string) {
+    await this.storage
+      .delete(key)
+      .catch(() =>
+        this.logger.error(
+          { code: 'RECEIVING_QR_DELETE_FAILED' },
+          'Could not delete a receiving QR file',
+        ),
+      );
   }
 
   async record(
@@ -328,11 +481,22 @@ export class PaymentService {
     profile: PaymentProfile,
     showReasons: boolean,
   ) {
-    const [agreements, payments] = await Promise.all([
-      unit.agreements(actor.agencyId, profile.id),
-      unit.payments(actor.agencyId, profile.id),
-    ]);
-    return ledgerOf(profile, agreements, payments, showReasons);
+    const agreements = await unit.agreements(actor.agencyId, profile.id);
+    const payments = await unit.payments(actor.agencyId, profile.id);
+    const requests = await unit.requests(actor.agencyId, profile.id);
+    const ledger = { ...ledgerOf(profile, agreements, payments, showReasons), requests };
+    const account =
+      showReasons || canReadReceivingAccount(requests)
+        ? await unit.receivingAccount(actor.agencyId)
+        : null;
+    return showReasons
+      ? { ...ledger, receivingAccountConfigured: Boolean(account?.details) }
+      : {
+          ...ledger,
+          receivingAccount: account?.details
+            ? { ...account.details, hasQr: Boolean(account.qrKey) }
+            : null,
+        };
   }
 
   /** The profile the actor may see payments of, or "not found". */
@@ -340,14 +504,16 @@ export class PaymentService {
     unit: PaymentUnit,
     actor: ProfileActor,
     target: PaymentTarget,
+    lock = false,
   ): Promise<PaymentProfile> {
     if (target.kind === 'own') {
+      if (actor.role !== 'member') throw new AppError(403, 'ROLE_FORBIDDEN');
       const own = await unit.ownProfile(actor.agencyId, actor.accountId);
       if (!own) throw new AppError(404, 'PROFILE_NOT_FOUND');
       return own;
     }
-    if (actor.role === 'member') throw new AppError(403, 'ROLE_FORBIDDEN');
-    const profile = await unit.profileById(actor.agencyId, target.profileId);
+    if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
+    const profile = await unit.profileById(actor.agencyId, target.profileId, lock);
     if (!profile || !canManage({ accountId: actor.accountId, role: actor.role }, profile))
       throw new AppError(404, 'PROFILE_NOT_FOUND');
     return profile;

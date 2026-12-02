@@ -38,6 +38,7 @@ export interface DataExport {
   meetings: Record<string, unknown>[];
   agreedAmounts: Record<string, unknown>[];
   payments: Record<string, unknown>[];
+  paymentRequests: Record<string, unknown>[];
   serviceTerms: Record<string, unknown>[];
   concerns: Record<string, unknown>[];
   messages: Record<string, unknown>[];

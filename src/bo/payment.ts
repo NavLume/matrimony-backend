@@ -23,6 +23,7 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const MAX_PAYMENT_AMOUNT = 100_000_000;
 export const MAX_INVOICE_BYTES = 5 * 1024 * 1024;
+export const MAX_RECEIVING_QR_BYTES = 2 * 1024 * 1024;
 export const INVOICE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'] as const;
 export type InvoiceType = (typeof INVOICE_TYPES)[number];
 export const INVOICE_EXTENSION: Record<InvoiceType, string> = {
@@ -65,6 +66,48 @@ export type PaymentInput = z.output<typeof paymentInputSchema>;
 
 export const agreementInputSchema = z.object({ amount: amount(0) }).strict();
 export const stageParamSchema = z.enum(AGREEMENT_STAGES, fail('invalidOption'));
+
+export const feePlanSchema = z
+  .object({ beforeMatch: amount(0), afterMatch: amount(0) })
+  .strict()
+  .refine((value) => value.beforeMatch + value.afterMatch > 0, {
+    path: ['beforeMatch'],
+    message: 'outOfRange',
+  })
+  .refine((value) => value.beforeMatch + value.afterMatch <= MAX_PAYMENT_AMOUNT, {
+    path: ['afterMatch'],
+    message: 'outOfRange',
+  });
+export type FeePlan = z.output<typeof feePlanSchema>;
+
+export const hasFeePlan = (agreements: ReadonlyMap<AgreementStage, number>) =>
+  agreements.has('registration') && agreements.has('total');
+
+const requiredText = (max: number) =>
+  z.string(fail('invalid')).trim().min(1, fail('required')).max(max, fail('tooLong'));
+export const receivingAccountSchema = z
+  .object({
+    accountName: requiredText(160),
+    bank: requiredText(120),
+    branch: requiredText(120),
+    accountNumber: requiredText(40),
+    routingNumber: requiredText(40),
+  })
+  .strict();
+export type ReceivingAccountDetails = z.output<typeof receivingAccountSchema>;
+export type ReceivingAccount = ReceivingAccountDetails & { hasQr: boolean };
+
+export interface PaymentRequest {
+  id: string;
+  stage: PaymentStage;
+  amount: number;
+  status: 'open' | 'claimed' | 'confirmed' | 'cancelled';
+  referenceCode: string;
+  createdAt: string;
+}
+
+export const canReadReceivingAccount = (requests: readonly PaymentRequest[]) =>
+  requests.some(({ status }) => status === 'open' || status === 'claimed');
 
 export const voidInputSchema = z
   .object({
@@ -123,6 +166,15 @@ export interface PaymentLedger {
   total: StageSummary;
   payments: PaymentRow[];
 }
+
+export type StaffPaymentLedger = PaymentLedger & {
+  requests: PaymentRequest[];
+  receivingAccountConfigured: boolean;
+};
+export type MemberPaymentLedger = PaymentLedger & {
+  requests: PaymentRequest[];
+  receivingAccount: ReceivingAccount | null;
+};
 
 /** A new amount for a recorded payment, with the reason it was changed. Admins only. */
 export const amountChangeSchema = z
