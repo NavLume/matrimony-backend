@@ -58,10 +58,12 @@ export function stateOf(live: readonly CvRecord[]): CvState {
 /**
  * The rules for a profile's CV.
  *
- * - A member has one CV on their own profile. Staff who look after an assisted client may keep one
- *   for them. Staff do not change the content of a member who runs their own profile, so they cannot
- *   upload for one, but they review what the member uploaded.
- * - A member's upload waits for review; staff uploading for an assisted client publish at once.
+ * - A member has one CV on their own profile. The agent who looks after a client, or an admin, may
+ *   send one for them, whoever runs the profile (2 December 2026: families often hand the file to
+ *   their adviser). A member who signs in is told, and may replace or remove it.
+ * - Staff cannot take away a file a member sent for their own profile; they may send another in its
+ *   place, or turn down one that is waiting.
+ * - A member's upload waits for review; a file staff send is published at once.
  * - Replacing keeps the old CV published until the new one is approved. There is never more than one
  *   CV others can see, and one replacement waiting or turned down.
  * - Another person sees a CV only through an accepted connection.
@@ -86,7 +88,7 @@ export class CvService {
   async reserve(actor: ProfileActor, target: CvTarget): Promise<CvReservation> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, target, false);
-      this.requireContentChange(target, profile);
+      this.requireOpen(profile);
       const cvId = this.newId();
       return {
         profileId: profile.id,
@@ -110,7 +112,7 @@ export class CvService {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, target, true);
       if (profile.id !== reservation.profileId) throw new AppError(409, 'PROFILE_STATE_INVALID');
-      this.requireContentChange(target, profile);
+      this.requireOpen(profile);
 
       const deleteKeys: string[] = [];
       for (const old of await unit.live(actor.agencyId, profile.id)) {
@@ -138,10 +140,17 @@ export class CvService {
   async remove(actor: ProfileActor, target: CvTarget, correlationId: string): Promise<CvChange> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, target, true);
-      // A member may always take back their own CV. Staff only for a client they run.
-      if (target.kind === 'client') this.requireContentChange(target, profile);
+      const live = await unit.live(actor.agencyId, profile.id);
+      // A member may always take back their own CV. Staff, for a member who runs their own profile,
+      // only what staff sent.
+      if (target.kind === 'client') {
+        this.requireOpen(profile);
+        if (profile.serviceMode !== 'assisted' && live.some((cv) => !cv.uploadedByStaff)) {
+          throw new AppError(403, 'PROFILE_SELF_SERVICE');
+        }
+      }
       const deleteKeys: string[] = [];
-      for (const cv of await unit.live(actor.agencyId, profile.id)) {
+      for (const cv of live) {
         await unit.markRemoved(actor.agencyId, cv.id);
         deleteKeys.push(cv.storageKey);
         await unit.appendEvent(this.event('cv.removed', actor, cv.id, correlationId));
@@ -269,12 +278,9 @@ export class CvService {
     return profile;
   }
 
-  /** Changing the CV is a change to the profile: never on a closed one, and staff only for an assisted client. */
-  private requireContentChange(target: CvTarget, profile: CvProfile) {
+  /** Changing the CV is a change to the profile: never on a closed one. */
+  private requireOpen(profile: CvProfile) {
     if (profile.status === 'closed') throw new AppError(409, 'PROFILE_STATE_INVALID');
-    if (target.kind === 'client' && profile.serviceMode !== 'assisted') {
-      throw new AppError(403, 'PROFILE_SELF_SERVICE');
-    }
   }
 
   private event(

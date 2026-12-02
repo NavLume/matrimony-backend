@@ -302,6 +302,26 @@ await test('a profile CV on real PostgreSQL', async (t) => {
     );
   });
 
+  await t.test(
+    'staff send a file for a member who runs their own profile, who is told',
+    async () => {
+      const theirs = { kind: 'client', profileId: m3.profileId } as const;
+      const sent = await cvs.upload(boss.actor, theirs, pdf('for-them'), 'family.pdf', 'c');
+      assert.equal(sent.current?.fileName, 'family.pdf');
+      assert.equal(sent.current?.uploadedByStaff, true);
+      const told = await pool.query(
+        `SELECT n.payload->>'what' AS what FROM matrimony.notifications n
+         JOIN matrimony.member_profiles p ON p.owner_account_id = n.recipient_account_id
+        WHERE p.id = $1 AND n.template_key = 'client.update'`,
+        [m3.profileId],
+      );
+      assert.ok(told.rows.some((row) => row.what === 'cv_added'));
+      // The member sees it as their own file, and staff may take back what staff sent.
+      assert.equal((await cvs.state(m3.actor, own)).current?.fileName, 'family.pdf');
+      assert.equal((await cvs.remove(boss.actor, theirs, 'c')).current, null);
+    },
+  );
+
   await t.test('staff keep a CV for an assisted client, which is published at once', async () => {
     const target = { kind: 'client', profileId: z } as const;
     const state = await cvs.upload(abir.actor, target, pdf('client'), 'zara.pdf', 'c');
@@ -315,9 +335,9 @@ await test('a profile CV on real PostgreSQL', async (t) => {
       cvs.upload(rival.actor, target, pdf('x'), 'x.pdf', 'c'),
       refused(404, 'PROFILE_NOT_FOUND'),
     );
-    // A member who runs their own profile is not changed by staff, but staff see their CV.
+    // Staff see the CV of a member who runs their own profile, but cannot take their file away.
     await assert.rejects(
-      cvs.upload(boss.actor, { kind: 'client', profileId: m2.profileId }, pdf('x'), 'x.pdf', 'c'),
+      cvs.remove(boss.actor, { kind: 'client', profileId: m1.profileId }, 'c'),
       refused(403, 'PROFILE_SELF_SERVICE'),
     );
     assert.equal(

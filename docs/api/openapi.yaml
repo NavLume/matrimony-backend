@@ -6538,11 +6538,11 @@ paths:
           }
     put:
       tags: [CV]
-      summary: Upload a CV for an assisted client
+      summary: Upload a CV for a client
       description: |
-        Same body as the member's upload. Published at once. Only for a client the agency runs and
-        only by the agent who looks after them or an admin: staff do not change what a member who
-        runs their own profile says (403 PROFILE_SELF_SERVICE).
+        Same body as the member's upload. Published at once, replacing what was there. By the agent
+        who looks after the client or an admin, whoever runs the profile; a member who signs in gets
+        an inbox line. 409 PROFILE_STATE_INVALID on a closed profile.
       security:
         - bearerAuth: []
       parameters:
@@ -6592,6 +6592,9 @@ paths:
     delete:
       tags: [CV]
       summary: Remove a client's CV
+      description: |
+        For a member who runs their own profile, only files staff sent can be removed; otherwise
+        403 PROFILE_SELF_SERVICE.
       security:
         - bearerAuth: []
       parameters:

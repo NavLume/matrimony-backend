@@ -8,7 +8,7 @@ import type { WorkflowEvent } from '../../../bo/event.js';
  *
  * The line is one kind (`client.update`); `what` says which: status_paused, status_active, status_closed,
  * matched, unmatched, verification_revoked, payment_recorded, payment_voided, payment_amount_changed,
- * agreement_set, photo_added, photo_removed, cv_removed, review_cancelled, biodata_filled, agent_assigned. `count` carries an amount in
+ * agreement_set, photo_added, photo_removed, cv_added, cv_removed, review_cancelled, biodata_filled, agent_assigned. `count` carries an amount in
  * taka and `name` the agent's name.
  */
 export type OwnerUpdate =
@@ -24,6 +24,7 @@ export type OwnerUpdate =
   | 'agreement_set'
   | 'photo_added'
   | 'photo_removed'
+  | 'cv_added'
   | 'cv_removed'
   | 'service_terms_recorded'
   | 'review_cancelled'
@@ -131,13 +132,22 @@ async function toldBy(tx: Transaction, event: WorkflowEvent): Promise<Told[]> {
     }
     case 'service_terms.recorded':
       return [{ profileId: subjectId, what: 'service_terms_recorded' }];
+    // The member's own upload tells nobody here: the person who did it is never told.
+    case 'cv.uploaded':
     case 'cv.removed': {
       const row = await one(
         tx,
         `SELECT profile_id FROM matrimony.profile_cvs WHERE agency_id = $1 AND id = $2`,
         [agencyId, subjectId],
       );
-      return row ? [{ profileId: row.profile_id as string, what: 'cv_removed' }] : [];
+      return row
+        ? [
+            {
+              profileId: row.profile_id as string,
+              what: event.type === 'cv.uploaded' ? 'cv_added' : 'cv_removed',
+            },
+          ]
+        : [];
     }
     case 'profile.assigned': {
       const row = await one(
