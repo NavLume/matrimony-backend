@@ -473,6 +473,25 @@ await test('the gallery grows one picture at a time, keeps its order and caption
   );
 });
 
+await test('the sliding pictures keep their order, cannot link foreign files and go with their files', async () => {
+  const { service, state, files } = setup();
+  const a = await service.addHeroSlide(admin, await png(400), 'r');
+  const b = await service.addHeroSlide(admin, await png(400), 'r');
+  const c = await service.addHeroSlide(admin, await png(400), 'r');
+  const foreign = '/api/v1/public/branding/img-99999999-9999-4999-8999-999999999999.webp';
+  await service.setHeroSlides(admin, [c, foreign, a, c], 'r');
+  assert.deepEqual((state.config.images as { slides: string[] }).slides, [c, a, b]);
+  await service.removeHeroSlide(admin, a.split('/').pop()!, 'r');
+  assert.equal(files.size, 2);
+  await assert.rejects(() => service.removeHeroSlide(admin, a.split('/').pop()!, 'r'), {
+    code: 'NOT_FOUND',
+  });
+  await assert.rejects(() => service.addHeroSlide(agent, png400, 'r'), { code: 'ROLE_FORBIDDEN' });
+  await service.removeHeroSlide(admin, b.split('/').pop()!, 'r');
+  await service.removeHeroSlide(admin, c.split('/').pop()!, 'r');
+  assert.deepEqual(state.config, {});
+});
+
 await test('a story photo is shown only while the story is published, and goes with it when removed', async () => {
   const { service, stories, files } = setup();
   const id = '44444444-4444-4444-8444-444444444444';

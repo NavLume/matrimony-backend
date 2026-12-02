@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import {
   type ImageFocus,
   MAX_GALLERY_IMAGES,
+  MAX_HERO_SLIDES,
   parsePublicConfig,
   type PublicConfig,
 } from '../bo/public-config.js';
@@ -101,6 +102,7 @@ export class SiteContentService {
         cta: parsed.images?.cta,
         focus: parsed.images?.focus ?? {},
         gallery: parsed.images?.gallery ?? [],
+        slides: parsed.images?.slides ?? [],
       },
       branches: parsed.branches,
       publishedStories: published,
@@ -448,6 +450,64 @@ export class SiteContentService {
     await this.deleteStored(actor.agencyId, url);
   }
 
+  /** Adds a picture at the end of the first screen's sliding pictures (up to 12). */
+  async addHeroSlide(actor: ProfileActor, bytes: Buffer, correlationId: string): Promise<string> {
+    this.adminOnly(actor);
+    const url = await this.storeSiteImage(actor.agencyId, bytes);
+    try {
+      await this.db.update(
+        actor.agencyId,
+        (current) => {
+          const slides = slideUrls(current);
+          if (slides.length >= MAX_HERO_SLIDES) throw new AppError(409, 'SLIDES_FULL');
+          return withSlides(current, [...slides, url]);
+        },
+        this.event(actor, correlationId),
+      );
+    } catch (error) {
+      await this.deleteStored(actor.agencyId, url);
+      throw error;
+    }
+    return url;
+  }
+
+  /**
+   * Saves the order of the sliding pictures. Only pictures already among them can be listed, and one the list forgot
+   * stays at the end, so a stale page cannot link a foreign file or silently drop an upload.
+   */
+  async setHeroSlides(actor: ProfileActor, order: string[], correlationId: string) {
+    this.adminOnly(actor);
+    await this.db.update(
+      actor.agencyId,
+      (current) => {
+        const stored = slideUrls(current);
+        const listed = [...new Set(order)].filter((url) => stored.includes(url));
+        return withSlides(current, [...listed, ...stored.filter((url) => !listed.includes(url))]);
+      },
+      this.event(actor, correlationId),
+    );
+  }
+
+  /** Takes one sliding picture away and deletes its file. */
+  async removeHeroSlide(actor: ProfileActor, file: string, correlationId: string) {
+    this.adminOnly(actor);
+    if (!SITE_IMAGE_FILE.test(file)) throw new AppError(404, 'NOT_FOUND');
+    const url = `${LOGO_PATH}${file}`;
+    let found = false;
+    await this.db.update(
+      actor.agencyId,
+      (current) => {
+        const slides = slideUrls(current);
+        const kept = slides.filter((item) => item !== url);
+        found = kept.length !== slides.length;
+        return withSlides(current, kept);
+      },
+      this.event(actor, correlationId),
+    );
+    if (!found) throw new AppError(404, 'NOT_FOUND');
+    await this.deleteStored(actor.agencyId, url);
+  }
+
   private key(agencyId: string, file: string) {
     return `${agencyId}/branding/${file}`;
   }
@@ -585,6 +645,20 @@ function galleryUrls(config: Record<string, unknown>): string[] {
         return typeof url === 'string' ? [url] : [];
       })
     : [];
+}
+
+function slideUrls(config: Record<string, unknown>): string[] {
+  const slides = asObject(config.images).slides;
+  return Array.isArray(slides)
+    ? slides.filter((url): url is string => typeof url === 'string')
+    : [];
+}
+
+function withSlides(config: Record<string, unknown>, slides: string[]): Record<string, unknown> {
+  const images = { ...asObject(config.images) };
+  if (slides.length > 0) images.slides = slides;
+  else delete images.slides;
+  return withImages(config, images);
 }
 
 /** The config with its pictures replaced; an empty set of pictures is removed. */

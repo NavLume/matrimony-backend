@@ -110,6 +110,8 @@ export type ImageFocus = (typeof IMAGE_FOCUS)[number];
 
 export const SITE_IMAGE_SLOTS = ['hero', 'about', 'cta'] as const;
 export const MAX_GALLERY_IMAGES = 24;
+/** The tall pictures that slide through the first screen. */
+export const MAX_HERO_SLIDES = 12;
 
 /** A picture the platform stored for this agency (see SiteContentService), as the public site addresses it. */
 const siteImageUrl = z.string().regex(/^\/api\/v1\/public\/branding\/img-[0-9a-f-]{36}\.webp$/);
@@ -187,6 +189,8 @@ const publicConfigSchema = z
           z.object({ url: siteImageUrl, caption: localizedText.optional() }),
           MAX_GALLERY_IMAGES,
         ),
+        /** The tall pictures that slide through the first screen, in their order. */
+        slides: lenientList(siteImageUrl, MAX_HERO_SLIDES),
       })
       .optional()
       .catch(undefined),

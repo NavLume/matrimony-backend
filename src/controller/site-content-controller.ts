@@ -6,6 +6,7 @@ import { isImageWidth, resizedImage } from '../security/image-processor.js';
 import {
   brandingSchema,
   gallerySchema,
+  heroSlidesSchema,
   MAX_LOGO_BYTES,
   MAX_SITE_IMAGE_BYTES,
   siteContentSchema,
@@ -46,6 +47,9 @@ export function registerSiteContentController(
     | 'addGalleryImage'
     | 'setGallery'
     | 'removeGalleryImage'
+    | 'addHeroSlide'
+    | 'setHeroSlides'
+    | 'removeHeroSlide'
     | 'setImageFocus'
     | 'setStoryPhoto'
     | 'removeStoryPhoto'
@@ -145,6 +149,27 @@ export function registerSiteContentController(
   });
   app.delete('/api/v1/admin/gallery/:file', imageRoute, async (req, reply) => {
     await content.removeGalleryImage(actor(req), (req.params as { file: string }).file, req.id);
+    return reply.code(204).send();
+  });
+
+  // The tall pictures that slide through the first screen.
+  app.post('/api/v1/admin/hero-slides', imageBody, async (req, reply) => {
+    if (!Buffer.isBuffer(req.body)) throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE');
+    return reply.code(201).send({ url: await content.addHeroSlide(actor(req), req.body, req.id) });
+  });
+  app.put('/api/v1/admin/hero-slides', imageRoute, async (req, reply) => {
+    await content.setHeroSlides(
+      actor(req),
+      z
+        .object({ slides: heroSlidesSchema })
+        .strict()
+        .parse(req.body ?? {}).slides,
+      req.id,
+    );
+    return reply.code(204).send();
+  });
+  app.delete('/api/v1/admin/hero-slides/:file', imageRoute, async (req, reply) => {
+    await content.removeHeroSlide(actor(req), (req.params as { file: string }).file, req.id);
     return reply.code(204).send();
   });
 

@@ -4,6 +4,7 @@ import {
   HOME_SECTION_IDS,
   IMAGE_FOCUS,
   MAX_GALLERY_IMAGES,
+  MAX_HERO_SLIDES,
   SITE_IMAGE_SLOTS,
   THEME_IDS,
 } from './public-config.js';
@@ -75,6 +76,11 @@ export const gallerySchema = z
       .strict(),
   )
   .max(MAX_GALLERY_IMAGES, fail('tooMany'));
+
+/** The order of the pictures that slide through the first screen. */
+export const heroSlidesSchema = z
+  .array(z.string(fail('invalid')).regex(SITE_IMAGE_URL, fail('invalid')))
+  .max(MAX_HERO_SLIDES, fail('tooMany'));
 
 const branch = z
   .object({
@@ -170,7 +176,7 @@ export interface SiteContent {
     scene?: boolean;
   };
   about?: { bn?: string; en?: string };
-  /** The home page's pictures: three single ones and the gallery in its order. */
+  /** The home page's pictures: three single ones, the gallery and the first screen's sliding ones. */
   images: {
     hero?: string;
     about?: string;
@@ -181,6 +187,7 @@ export interface SiteContent {
       cta?: 'left' | 'center' | 'right';
     };
     gallery: { url: string; caption?: { bn?: string; en?: string } }[];
+    slides: string[];
   };
   branches: {
     /** Always present when served: the stored one, or the one made from the name. */

@@ -2599,6 +2599,63 @@ paths:
         '204': { description: Removed. }
         '404': { description: No such picture. }
 
+  /api/v1/admin/hero-slides:
+    put:
+      tags: [Site content]
+      summary: Save the order of the first screen's sliding pictures (admin)
+      description: Only addresses already among them are kept; a picture left out of the list stays at the end. 400 with field codes (`invalid`, `tooMany`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [slides]
+              properties:
+                slides:
+                  type: array
+                  maxItems: 12
+                  items: { type: string }
+      responses:
+        '204': { description: Saved. }
+    post:
+      tags: [Site content]
+      summary: Add a sliding picture to the first screen (admin)
+      description: Same body and rules as the other site pictures. At most 12; 409 `SLIDES_FULL`. The site shows them once there are three.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          image/png: { schema: { type: string, format: binary } }
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses:
+        '201':
+          description: The picture's address.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string }
+
+  /api/v1/admin/hero-slides/{file}:
+    delete:
+      tags: [Site content]
+      summary: Remove a sliding picture and delete its file (admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: file, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Removed. }
+        '404': { description: No such picture. }
+
   /api/v1/admin/success-stories/{storyId}/photo:
     get:
       tags: [Site content]
@@ -9387,6 +9444,11 @@ components:
             properties:
               url: { type: string }
               caption: { $ref: '#/components/schemas/LocalizedText' }
+        slides:
+          type: array
+          maxItems: 12
+          description: The tall pictures that slide through the first screen, in order. The classic look shows them once there are three.
+          items: { type: string }
 
     AgreementsStatus:
       type: object
