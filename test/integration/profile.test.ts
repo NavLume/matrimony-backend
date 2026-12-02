@@ -7,6 +7,7 @@ import { profileInputSchema } from '../../src/bo/profile.js';
 import { Database } from '../../src/db/config/database.js';
 import { EventRepository } from '../../src/db/raw/repository/event-repository.js';
 import { ProfileRepository } from '../../src/db/raw/repository/profile-repository.js';
+import { ShowcaseRepository } from '../../src/db/raw/repository/showcase-repository.js';
 import { ProfileDbService } from '../../src/db/service/profile-db-service.js';
 import { AppError } from '../../src/exception/app-error.js';
 import { ProfileService, type ProfileActor } from '../../src/service/profile-service.js';
@@ -213,6 +214,26 @@ await test('member profiles on real PostgreSQL', async (t) => {
       version = state.profile!.version;
     },
   );
+
+  await t.test('a setting saved after sending keeps the waiting review up to date', async () => {
+    const before = (await service.get(me)).profile!;
+    const showcase = new ShowcaseRepository();
+    // The biodata wizard stores the website answer after sending, whether or not it changes anything.
+    for (const hidden of [false, true, true, false])
+      await showcase.setHidden(admin as never, agency, before.id, hidden);
+    await admin.query(
+      "UPDATE matrimony.member_profiles SET verified_checks = ARRAY['identity'] WHERE id = $1",
+      [before.id],
+    );
+    const waiting = await admin.query(
+      `SELECT p.version, r.base_profile_version FROM matrimony.member_profiles p
+         JOIN matrimony.profile_reviews r ON r.profile_id = p.id AND r.status = 'pending'
+        WHERE p.id = $1`,
+      [before.id],
+    );
+    assert.equal(waiting.rows[0].version, before.version);
+    assert.equal(waiting.rows[0].base_profile_version, before.version);
+  });
 
   await t.test(
     'a second pending review for the same profile is impossible at the database level',

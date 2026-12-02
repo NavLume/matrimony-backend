@@ -25,7 +25,8 @@ export const photoQueries = {
 
   // The profile's photo privacy ($1 agency, $2 profile) and the change of it ($3 the new value).
   privacy: `SELECT photo_privacy FROM matrimony.member_profiles WHERE agency_id = $1 AND id = $2`,
-  setPrivacy: `UPDATE matrimony.member_profiles SET photo_privacy = $3 WHERE agency_id = $1 AND id = $2`,
+  setPrivacy: `UPDATE matrimony.member_profiles SET photo_privacy = $3
+ WHERE agency_id = $1 AND id = $2 AND photo_privacy IS DISTINCT FROM $3`,
 
   list: `SELECT ${PHOTO_COLUMNS} ${WITH_REVIEW}
  WHERE p.agency_id = $1 AND p.profile_id = $2 AND p.status <> 'removed'

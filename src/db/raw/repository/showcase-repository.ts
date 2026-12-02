@@ -252,7 +252,8 @@ export class ShowcaseRepository {
 
   async setHidden(tx: Transaction, agencyId: string, profileId: string, hidden: boolean) {
     await tx.query(
-      `UPDATE matrimony.member_profiles SET website_hidden = $3 WHERE agency_id = $1 AND id = $2`,
+      `UPDATE matrimony.member_profiles SET website_hidden = $3
+        WHERE agency_id = $1 AND id = $2 AND website_hidden IS DISTINCT FROM $3`,
       [agencyId, profileId, hidden],
     );
   }
