@@ -1,5 +1,8 @@
 name: Backend checks
 on: [push, pull_request]
+
+permissions:
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -33,3 +36,33 @@ jobs:
           TEST_REDIS_URL: redis://localhost:6379
           TEST_MONGO_URL: mongodb://localhost:27017
       - run: npm audit --omit=dev --audit-level=high
+
+  deploy:
+    name: Deploy to the server
+    # Only a push to main that passed the checks above. A pull request or another branch never deploys.
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      # The key can only run the deploy script on the server (a forced command), so there is nothing to pass.
+      - name: Prepare SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=30 "$DEPLOY_USER@$DEPLOY_HOST"

@@ -56,6 +56,32 @@ Update: `git pull` in both checkouts, run the migrations, then `docker compose u
 Rollback: `git checkout <previous commit>` in the checkout that changed and `docker compose up -d --build`. A migration
 is never rolled back automatically.
 
+## Automatic deploy (GitHub Actions)
+
+A push to `main` in either repository runs its checks and, if they pass, deploys with `deploy/deploy.sh` on the server
+(pull both repositories, build, migrations, `up -d --wait`). A pull request or another branch never deploys. A failed
+build leaves the running site untouched. Two pushes at once queue behind each other (`flock`).
+
+How the connection is kept safe: GitHub holds an SSH key made only for this. On the server that key is in
+`~/.ssh/authorized_keys` of the `deploy` user with a forced command, so even if the key leaked it could only run the
+deploy script, nothing else:
+
+```
+command="bash /opt/msbd/backend/deploy/deploy.sh",restrict ssh-ed25519 AAAA... github-actions-deploy
+```
+
+Secrets, set in BOTH repositories (Settings, Secrets and variables, Actions, or on the `production` environment):
+
+| Secret | Value |
+|---|---|
+| `DEPLOY_HOST` | the server address |
+| `DEPLOY_USER` | `deploy` |
+| `DEPLOY_SSH_KEY` | the private half of the CI key (the whole file) |
+| `DEPLOY_KNOWN_HOSTS` | one line from `ssh-keyscan -t ed25519 <server address>`, compared with the fingerprint the operator's PC remembers |
+
+Run by hand (same effect): `bash /opt/msbd/backend/deploy/deploy.sh`. Roll back as described below, then fix `main`
+before the next push, because the next deploy goes back to `main`.
+
 ## Backups
 
 The managed database keeps daily backups with 7 days of point-in-time recovery, but they are deleted with the cluster.
