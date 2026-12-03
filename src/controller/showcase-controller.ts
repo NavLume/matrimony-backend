@@ -11,6 +11,7 @@ import {
   showcaseSettingsSchema,
   websiteVisibilitySchema,
 } from '../bo/showcase.js';
+import { exploreSettingsSchema } from '../bo/explore.js';
 import { AppError } from '../exception/app-error.js';
 import type { ShowcaseProcess } from '../process/showcase-process.js';
 import type { ProfileActor } from '../service/profile-service.js';
@@ -41,9 +42,10 @@ export function registerShowcaseController(
     | 'updateLead'
     | 'hidden'
     | 'setHidden'
+    | 'setExplore'
     | 'requestIntroduction'
   >,
-  process: Pick<ShowcaseProcess, 'cards' | 'browse' | 'photo' | 'sendCode' | 'submit'>,
+  process: Pick<ShowcaseProcess, 'cards' | 'explore' | 'browse' | 'photo' | 'sendCode' | 'submit'>,
   human?: TurnstileVerifier,
 ) {
   const actor = (req: {
@@ -69,6 +71,16 @@ export function registerShowcaseController(
         .send({ cards: await process.cards(req.tenant!.id) }),
   );
 
+  // The keyword boxes of the home page.
+  app.get(
+    '/api/v1/public/explore',
+    { config: { public: true, rateLimit: { max: 60, timeWindow: 60000 } } },
+    async (req, reply) =>
+      reply
+        .header('cache-control', 'public, max-age=60')
+        .send(await process.explore(req.tenant!.id)),
+  );
+
   // The browse page: the same cards, filtered, a page at a time.
   app.get(
     '/api/v1/public/showcase/browse',
@@ -83,10 +95,13 @@ export function registerShowcaseController(
             religion: query.religion ?? null,
             profession: query.profession ?? null,
             country: query.country ?? null,
+            degree: query.degree ?? null,
+            abroad: query.abroad !== undefined,
             ageMin: query.ageMin ?? null,
             ageMax: query.ageMax ?? null,
           },
           query.page,
+          query.university ?? null,
         ),
       );
     },
@@ -143,6 +158,14 @@ export function registerShowcaseController(
     { config: { ...adminOnly, ...write } },
     async (req, reply) => {
       await showcase.setSettings(actor(req), showcaseSettingsSchema.parse(req.body), req.id);
+      return reply.code(204).send();
+    },
+  );
+  app.put(
+    '/api/v1/admin/showcase/explore',
+    { config: { ...adminOnly, ...write } },
+    async (req, reply) => {
+      await showcase.setExplore(actor(req), exploreSettingsSchema.parse(req.body) as never, req.id);
       return reply.code(204).send();
     },
   );

@@ -15,7 +15,7 @@ export class ShowcaseProcess {
   constructor(
     private readonly showcase: Pick<
       ShowcaseService,
-      'publicCards' | 'browse' | 'photoKey' | 'acceptsLeads' | 'recordLead'
+      'publicCards' | 'publicExplore' | 'browse' | 'photoKey' | 'acceptsLeads' | 'recordLead'
     >,
     private readonly storage: Pick<FileStorage, 'get'>,
     private readonly phone: Pick<PhoneAuthProcess, 'sendLeadCode' | 'checkLeadCode'> | undefined,
@@ -23,6 +23,10 @@ export class ShowcaseProcess {
 
   cards(agencyId: string) {
     return this.showcase.publicCards(agencyId);
+  }
+
+  explore(agencyId: string) {
+    return this.showcase.publicExplore(agencyId);
   }
 
   browse(...args: Parameters<ShowcaseService['browse']>) {

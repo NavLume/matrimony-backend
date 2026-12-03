@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DISTRICTS, PROFESSIONS, RELIGIONS, isCountryCode } from './dictionaries.js';
+import { DEGREES, DISTRICTS, PROFESSIONS, RELIGIONS, isCountryCode } from './dictionaries.js';
 import { phoneCodeSchema } from './phone.js';
 import { phoneSchema } from './phone-number.js';
 import { REGISTRATION_LOCALES } from './registration.js';
@@ -63,6 +63,8 @@ export interface ShowcaseCard {
   religionCode: string | null;
   /** The country the person lives in; Bangladesh when none was given. */
   countryCode: string;
+  /** The highest degree, when the person gave one. */
+  educationCode: string | null;
   /** What the person says they look for, from their own partner preferences (a few words, no writing by staff). */
   wants: {
     ageMin: number | null;
@@ -95,6 +97,12 @@ export interface BrowseFilter {
   religion: string | null;
   profession: string | null;
   country: string | null;
+  /** Highest degree (a code from the degree list). */
+  degree: string | null;
+  /** Living outside Bangladesh. */
+  abroad: boolean;
+  /** SQL ILIKE patterns for the institution name (a university keyword); null when not searching by university. */
+  institution: string[] | null;
   ageMin: number | null;
   ageMax: number | null;
 }
@@ -121,6 +129,17 @@ export const browseQuerySchema = z.object({
   religion: code(RELIGIONS),
   profession: code(PROFESSIONS),
   country: z.preprocess(blank, z.string().refine(isCountryCode, fail('invalidOption')).optional()),
+  degree: code(DEGREES),
+  abroad: z.preprocess(blank, z.enum(['1', 'true']).optional()),
+  /** The id of a university keyword the admin made (resolved on the server; never free text). */
+  university: z.preprocess(
+    blank,
+    z
+      .string()
+      .max(40, fail('tooLong'))
+      .regex(/^[a-z0-9_-]+$/, fail('invalidOption'))
+      .optional(),
+  ),
   ageMin: ageParam,
   ageMax: ageParam,
   page: z.preprocess(blank, z.coerce.number().int().min(1).max(200).default(1)),

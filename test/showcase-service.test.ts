@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ageBand, parseShowcaseSettings } from '../src/bo/showcase.js';
+import {
+  DEFAULT_EXPLORE,
+  exploreSettingsSchema,
+  likePatterns,
+  parseExploreSettings,
+} from '../src/bo/explore.js';
 import type { ShowcaseUnit } from '../src/db/service/showcase-db-service.js';
 import { ShowcaseService } from '../src/service/showcase-service.js';
 import type { WorkflowEvent } from '../src/bo/event.js';
@@ -27,6 +33,8 @@ function setup(config: Record<string, unknown> = {}) {
     profile: { status: 'active', hidden: false, hasPhoto: true },
     leads: [] as { name: string; phone: string; profileId: string | null }[],
     cardRows: [] as Record<string, unknown>[],
+    factRows: [] as Record<string, unknown>[],
+    lastBrowse: null as unknown,
   };
   const unit = {
     publicConfig: async () => state.config,
@@ -34,6 +42,11 @@ function setup(config: Record<string, unknown> = {}) {
     saveConfig: async (_a: string, next: Record<string, unknown>) => void (state.config = next),
     appendEvent: async (event: WorkflowEvent) => void state.events.push(event),
     cards: async () => state.cardRows,
+    exploreFacts: async () => state.factRows,
+    browse: async (_a: string, filter: unknown) => {
+      state.lastBrowse = filter;
+      return [];
+    },
     photoKey: async () => 'key',
     profileOfRef: async (_a: string, ref: string) => (ref === 'known' ? P1 : null),
     insertLead: async (
@@ -111,6 +124,7 @@ await test('a card carries only generic facts: a band, profession, district and 
     'ageBand',
     'countryCode',
     'districtCode',
+    'educationCode',
     'professionCode',
     'ref',
     'religionCode',
@@ -254,4 +268,142 @@ await test('the browse filters accept codes and numbers, ignore empty values and
   assert.equal(browseQuerySchema.parse({}).page, 1);
   assert.equal(browseQuerySchema.safeParse({ country: 'atlantis' }).success, false);
   assert.equal(browseQuerySchema.safeParse({ ageMin: '5' }).success, false);
+});
+
+await test('explore: defaults until the admin edits; broken stored values fall back', () => {
+  assert.equal(parseExploreSettings({}), DEFAULT_EXPLORE);
+  assert.equal(parseExploreSettings({ explore: { enabled: 'yes' } }), DEFAULT_EXPLORE);
+});
+
+await test('explore: a group takes only its own kind of keyword, and no keyword twice', () => {
+  const ok = exploreSettingsSchema.safeParse({
+    enabled: true,
+    groups: [
+      { key: 'profession', visible: true, keywords: [{ field: 'profession', value: 'doctor' }] },
+    ],
+  });
+  assert.equal(ok.success, true);
+  const wrongGroup = exploreSettingsSchema.safeParse({
+    enabled: true,
+    groups: [
+      { key: 'education', visible: true, keywords: [{ field: 'profession', value: 'doctor' }] },
+    ],
+  });
+  assert.equal(wrongGroup.success, false);
+  const twice = exploreSettingsSchema.safeParse({
+    enabled: true,
+    groups: [
+      {
+        key: 'profession',
+        visible: true,
+        keywords: [
+          { field: 'profession', value: 'doctor' },
+          { field: 'profession', value: 'doctor' },
+        ],
+      },
+    ],
+  });
+  assert.equal(twice.success, false);
+  const unknown = exploreSettingsSchema.safeParse({
+    enabled: true,
+    groups: [
+      { key: 'profession', visible: true, keywords: [{ field: 'profession', value: 'wizard' }] },
+    ],
+  });
+  assert.equal(unknown.success, false);
+});
+
+await test('explore: like patterns make % and _ literal', () => {
+  assert.deepEqual(likePatterns(['A_B', '50%']), ['%A\\_B%', '%50\\%%']);
+});
+
+await test('explore: public view is off with the showcase, hides hidden groups, counts real cards', async () => {
+  const off = setup({ explore: { enabled: true, groups: [] } });
+  assert.deepEqual(await off.service.publicExplore(AGENCY), { enabled: false, groups: [] });
+
+  const on = setup({
+    showcase: { enabled: true, limit: 12 },
+    explore: {
+      enabled: true,
+      groups: [
+        {
+          key: 'profession',
+          visible: true,
+          keywords: [{ field: 'profession', value: 'engineer' }],
+        },
+        { key: 'education', visible: false, keywords: [{ field: 'degree', value: 'masters' }] },
+        {
+          key: 'university',
+          visible: true,
+          keywords: [
+            {
+              field: 'university',
+              id: 'buet',
+              labelBn: 'বুয়েট',
+              labelEn: 'BUET',
+              terms: ['BUET'],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  on.state.factRows = [
+    { profession_code: 'engineer', institution_name: 'BUET, Dhaka', country_code: 'bangladesh' },
+    { profession_code: 'doctor', institution_name: null, country_code: 'canada' },
+  ];
+  const result = await on.service.publicExplore(AGENCY);
+  assert.deepEqual(
+    result.groups.map((g) => [g.key, g.keywords.map((k) => k.count)]),
+    [
+      ['profession', [1]],
+      ['university', [1]],
+    ],
+  );
+});
+
+await test('explore: a university id nobody made matches nobody; a real one becomes patterns', async () => {
+  const { service, state } = setup({
+    showcase: { enabled: true, limit: 12 },
+    explore: {
+      enabled: true,
+      groups: [
+        {
+          key: 'university',
+          visible: true,
+          keywords: [
+            {
+              field: 'university',
+              id: 'buet',
+              labelBn: 'বুয়েট',
+              labelEn: 'BUET',
+              terms: ['BUET'],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const filter = {
+    district: null,
+    religion: null,
+    profession: null,
+    country: null,
+    degree: null,
+    abroad: false,
+    ageMin: null,
+    ageMax: null,
+  };
+  assert.equal((await service.browse(AGENCY, filter, 1, 'nope')).total, 0);
+  assert.equal(state.lastBrowse, null);
+  await service.browse(AGENCY, filter, 1, 'buet');
+  assert.deepEqual((state.lastBrowse as unknown as { institution: string[] }).institution, ['%BUET%']);
+});
+
+await test('explore: only an admin saves it, and it is kept beside the showcase settings', async () => {
+  const { service, state } = setup({ showcase: { enabled: true, limit: 12 } });
+  const explore = { enabled: true, groups: [] };
+  await assert.rejects(() => service.setExplore(actor('agent', AGENT), explore, 'c'), AppError);
+  await service.setExplore(actor('admin', ADMIN), explore, 'c');
+  assert.deepEqual(state.config, { showcase: { enabled: true, limit: 12 }, explore });
 });

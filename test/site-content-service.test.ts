@@ -591,3 +591,34 @@ await test('saving gives every branch its address name, keeps one that was typed
     ['lalmatia', 'gulshan', 'branch-3', 'gulshan-2'],
   );
 });
+
+await test('first-screen counters keep exact whole numbers, zero and the show switch', async () => {
+  const { service, state } = setup();
+  await service.update(
+    admin,
+    siteContentSchema.parse({
+      home: { counters: { show: true, members: 300, marriages: 0, countries: 12 } },
+    }),
+    'r',
+  );
+  assert.deepEqual(state.config, {
+    home: { counters: { show: true, members: 300, marriages: 0, countries: 12 } },
+  });
+  assert.deepEqual(parsePublicConfig(state.config).home?.counters, {
+    show: true,
+    members: 300,
+    marriages: 0,
+    countries: 12,
+  });
+});
+
+await test('counters must be whole, not negative and not huge', () => {
+  const counters = (value: unknown) =>
+    siteContentSchema.safeParse({ home: { counters: value } }).success;
+  assert.equal(counters({ members: 1250 }), true);
+  assert.equal(counters({ members: 12.5 }), false);
+  assert.equal(counters({ members: -1 }), false);
+  assert.equal(counters({ members: 100_000_000 }), false);
+  assert.equal(counters({ members: '300' }), false);
+  assert.equal(counters({ members: 3, plus: true }), false);
+});

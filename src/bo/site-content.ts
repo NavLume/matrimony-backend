@@ -3,6 +3,7 @@ import { BRANCH_SLUG, MAX_BRANCHES, MAX_SLUG_LENGTH } from './branch-slug.js';
 import {
   HOME_SECTION_IDS,
   IMAGE_FOCUS,
+  MAX_COUNTER,
   MAX_GALLERY_IMAGES,
   MAX_HERO_SLIDES,
   SITE_IMAGE_SLOTS,
@@ -102,6 +103,14 @@ const branch = z
   .strict()
   .refine((value) => value.name !== undefined, fail('required'));
 
+/** A whole number for the first screen's counters, or left out. */
+const counter = z
+  .number(fail('invalid'))
+  .int(fail('invalid'))
+  .min(0, fail('outOfRange'))
+  .max(MAX_COUNTER, fail('outOfRange'))
+  .optional();
+
 const homeSectionInput = z
   .object({
     id: z.enum(HOME_SECTION_IDS),
@@ -125,6 +134,15 @@ export const siteContentSchema = z
       .object({
         title: localized(120),
         subtitle: localized(300),
+        counters: z
+          .object({
+            show: z.boolean(fail('invalid')).optional(),
+            members: counter,
+            marriages: counter,
+            countries: counter,
+          })
+          .strict()
+          .optional(),
         sections: z
           .array(homeSectionInput)
           .max(HOME_SECTION_IDS.length, fail('tooMany'))
@@ -167,6 +185,7 @@ export interface SiteContent {
   home: {
     title?: { bn?: string; en?: string };
     subtitle?: { bn?: string; en?: string };
+    counters?: { show?: boolean; members?: number; marriages?: number; countries?: number };
     sections?: unknown[];
   };
   /** The words of the sign-in and registration pages' side panel, and whether the village scene shows. */

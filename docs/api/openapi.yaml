@@ -3142,6 +3142,18 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/ShowcaseCard' }
 
+  /api/v1/public/explore:
+    get:
+      tags: [Showcase]
+      summary: The keyword boxes of the home page ("Explore by category")
+      description: Public. Empty (`enabled` false) while the showcase or the section is off; a hidden or empty group is left out. A keyword's `count` is the number of showable cards it would find. Each keyword's `id` is what the browse page filters by (`profession:engineer` is the browse filter `profession=engineer`, `degree:masters` is `degree=masters`, `district:dhaka` is `district=dhaka`, `country:x` is `country=x`, `abroad` is `abroad=1`, `university:buet` is `university=buet`).
+      responses:
+        '200':
+          description: The groups.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicExplore' }
+
   /api/v1/public/showcase/browse:
     get:
       tags: [Showcase]
@@ -3152,6 +3164,9 @@ paths:
         - { name: religion, in: query, required: false, schema: { type: string } }
         - { name: profession, in: query, required: false, schema: { type: string } }
         - { name: country, in: query, required: false, schema: { $ref: '#/components/schemas/Country' } }
+        - { name: degree, in: query, required: false, schema: { type: string, enum: [ssc, hsc, diploma, bachelors, masters, phd, other] } }
+        - { name: abroad, in: query, required: false, description: 'Living outside Bangladesh (`1` or `true`).', schema: { type: string, enum: ['1', 'true'] } }
+        - { name: university, in: query, required: false, description: The id of a university keyword the admin made (see `/public/explore`); an id nobody made matches nobody., schema: { type: string, maxLength: 40 } }
         - { name: ageMin, in: query, required: false, schema: { type: integer, minimum: 18, maximum: 100 } }
         - { name: ageMax, in: query, required: false, schema: { type: integer, minimum: 18, maximum: 100 } }
         - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
@@ -3746,6 +3761,21 @@ paths:
               properties:
                 enabled: { type: boolean }
                 limit: { type: integer, minimum: 1, maximum: 24 }
+      responses:
+        '204': { description: Saved. }
+
+  /api/v1/admin/showcase/explore:
+    put:
+      tags: [Showcase]
+      summary: Set the "Explore by category" section (admin)
+      description: The whole section at once. Each group takes only its own kind of keyword (profession, degree, district/country/abroad, or a university with its words). 400 for a repeated keyword or an unknown code.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExploreSettings' }
       responses:
         '204': { description: Saved. }
 
@@ -9881,6 +9911,7 @@ components:
           properties:
             title: { $ref: '#/components/schemas/LocalizedText' }
             subtitle: { $ref: '#/components/schemas/LocalizedText' }
+            counters: { $ref: '#/components/schemas/HeroCounters' }
             sections:
               type: array
               maxItems: 10
@@ -10027,6 +10058,7 @@ components:
           properties:
             title: { $ref: '#/components/schemas/LocalizedText' }
             subtitle: { $ref: '#/components/schemas/LocalizedText' }
+            counters: { $ref: '#/components/schemas/HeroCounters' }
             sections:
               type: array
               maxItems: 10
@@ -10088,6 +10120,7 @@ components:
           properties:
             title: { $ref: '#/components/schemas/LocalizedText' }
             subtitle: { $ref: '#/components/schemas/LocalizedText' }
+            counters: { $ref: '#/components/schemas/HeroCounters' }
             sections:
               type: array
               items: { $ref: '#/components/schemas/HomeSection' }
@@ -10141,7 +10174,7 @@ components:
 
     ShowcaseCard:
       type: object
-      required: [ref, ageBand, professionCode, districtCode, religionCode, countryCode, wants]
+      required: [ref, ageBand, professionCode, districtCode, religionCode, countryCode, educationCode, wants]
       properties:
         ref: { type: string, format: uuid }
         ageBand:
@@ -10156,6 +10189,7 @@ components:
         districtCode: { type: [string, 'null'] }
         religionCode: { type: [string, 'null'] }
         countryCode: { type: string, description: Where the person lives; Bangladesh when none was given. }
+        educationCode: { type: [string, 'null'], description: The highest degree. }
         wants:
           type: object
           description: A few words from the person's own partner preferences.
@@ -10167,6 +10201,90 @@ components:
             professionCodes: { type: array, items: { type: string } }
             districtCodes: { type: array, items: { type: string } }
             practiceCodes: { type: array, items: { type: string } }
+
+    HeroCounters:
+      type: object
+      additionalProperties: false
+      description: The exact numbers counted up on the home page's first screen. A number left out is not shown; nothing shows unless `show` is true.
+      properties:
+        show: { type: boolean }
+        members: { type: integer, minimum: 0, maximum: 99999999 }
+        marriages: { type: integer, minimum: 0, maximum: 99999999 }
+        countries: { type: integer, minimum: 0, maximum: 99999999 }
+
+    ExploreKeyword:
+      description: A ready-made search. A university keyword carries the words matched against the institution name.
+      oneOf:
+        - type: object
+          required: [field, value]
+          additionalProperties: false
+          properties:
+            field: { type: string, enum: [profession, degree, district, country] }
+            value: { type: string }
+        - type: object
+          required: [field]
+          additionalProperties: false
+          properties:
+            field: { type: string, enum: [abroad] }
+        - type: object
+          required: [field, id, labelBn, labelEn, terms]
+          additionalProperties: false
+          properties:
+            field: { type: string, enum: [university] }
+            id: { type: string, maxLength: 40, pattern: '^[a-z0-9_-]+$' }
+            labelBn: { type: string, maxLength: 40 }
+            labelEn: { type: string, maxLength: 40 }
+            terms: { type: array, minItems: 1, maxItems: 5, items: { type: string, minLength: 2, maxLength: 60 } }
+
+    ExploreSettings:
+      type: object
+      additionalProperties: false
+      required: [enabled, groups]
+      properties:
+        enabled: { type: boolean }
+        titleBn: { type: string, maxLength: 80 }
+        titleEn: { type: string, maxLength: 80 }
+        groups:
+          type: array
+          maxItems: 4
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, visible, keywords]
+            properties:
+              key: { type: string, enum: [profession, education, place, university] }
+              visible: { type: boolean }
+              keywords:
+                type: array
+                maxItems: 24
+                items: { $ref: '#/components/schemas/ExploreKeyword' }
+
+    PublicExplore:
+      type: object
+      required: [enabled, groups]
+      properties:
+        enabled: { type: boolean }
+        titleBn: { type: [string, 'null'] }
+        titleEn: { type: [string, 'null'] }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [key, keywords]
+            properties:
+              key: { type: string, enum: [profession, education, place, university] }
+              keywords:
+                type: array
+                items:
+                  type: object
+                  required: [id, field, value, labelBn, labelEn, count]
+                  properties:
+                    id: { type: string }
+                    field: { type: string, enum: [profession, degree, district, country, abroad, university] }
+                    value: { type: [string, 'null'] }
+                    labelBn: { type: [string, 'null'] }
+                    labelEn: { type: [string, 'null'] }
+                    count: { type: integer }
 
     ShowcaseCandidate:
       type: object
@@ -10183,8 +10301,9 @@ components:
 
     ShowcaseOverview:
       type: object
-      required: [settings, entries, eligible, newLeads]
+      required: [settings, explore, entries, eligible, newLeads]
       properties:
+        explore: { $ref: '#/components/schemas/ExploreSettings' }
         settings:
           type: object
           required: [enabled, limit]

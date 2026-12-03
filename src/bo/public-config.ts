@@ -116,6 +116,10 @@ export const MAX_HERO_SLIDES = 12;
 /** A picture the platform stored for this agency (see SiteContentService), as the public site addresses it. */
 const siteImageUrl = z.string().regex(/^\/api\/v1\/public\/branding\/img-[0-9a-f-]{36}\.webp$/);
 
+/** A whole number the admin states (never rounded or made up by the platform). */
+export const MAX_COUNTER = 99_999_999;
+const counterValue = z.number().int().min(0).max(MAX_COUNTER);
+
 const sectionItem = z.object({
   title: localizedText.optional(),
   text: localizedText.optional(),
@@ -155,6 +159,16 @@ const publicConfigSchema = z
       .object({
         title: localizedText.optional(),
         subtitle: localizedText.optional(),
+        /** The exact numbers counted up on the first screen (December 2026). A number left out is not shown. */
+        counters: z
+          .object({
+            show: z.boolean().optional().catch(undefined),
+            members: counterValue.optional().catch(undefined),
+            marriages: counterValue.optional().catch(undefined),
+            countries: counterValue.optional().catch(undefined),
+          })
+          .optional()
+          .catch(undefined),
         sections: lenientList(homeSection, HOME_SECTION_IDS.length),
       })
       .optional()

@@ -32,7 +32,7 @@ export class ShowcaseRepository {
   async cards(tx: Transaction, agencyId: string, limit: number) {
     const result = await tx.query(
       `SELECT s.public_ref AS ref, to_char(m.date_of_birth, 'YYYY-MM-DD') AS dob,
-              m.profession_code, m.current_district_code, m.religion_code, m.country_code,
+              m.profession_code, m.current_district_code, m.religion_code, m.country_code, m.highest_degree_code,
               p.age_min, p.age_max, p.education_min_code, p.profession_codes, p.district_codes,
               p.religious_practice_codes
          FROM matrimony.website_showcase s
@@ -58,6 +58,9 @@ export class ShowcaseRepository {
       religion: string | null;
       profession: string | null;
       country: string | null;
+      degree: string | null;
+      abroad: boolean;
+      institution: string[] | null;
       ageMin: number | null;
       ageMax: number | null;
     },
@@ -66,7 +69,7 @@ export class ShowcaseRepository {
   ) {
     const result = await tx.query(
       `SELECT s.public_ref AS ref, to_char(m.date_of_birth, 'YYYY-MM-DD') AS dob,
-              m.profession_code, m.current_district_code, m.religion_code, m.country_code,
+              m.profession_code, m.current_district_code, m.religion_code, m.country_code, m.highest_degree_code,
               p.age_min, p.age_max, p.education_min_code, p.profession_codes, p.district_codes,
               p.religious_practice_codes, count(*) OVER () AS total
          FROM matrimony.website_showcase s
@@ -79,8 +82,11 @@ export class ShowcaseRepository {
           AND ($5::text IS NULL OR coalesce(m.country_code, 'bangladesh') = $5::text)
           AND ($6::int IS NULL OR date_part('year', age(m.date_of_birth)) >= $6::int)
           AND ($7::int IS NULL OR date_part('year', age(m.date_of_birth)) <= $7::int)
+          AND ($8::text IS NULL OR m.highest_degree_code = $8::text)
+          AND (NOT $9::boolean OR coalesce(m.country_code, 'bangladesh') <> 'bangladesh')
+          AND ($10::text[] IS NULL OR m.institution_name ILIKE ANY ($10::text[]))
         ORDER BY s.added_at DESC, s.public_ref
-        LIMIT $8 OFFSET $9`,
+        LIMIT $11 OFFSET $12`,
       [
         agencyId,
         filter.district,
@@ -89,9 +95,26 @@ export class ShowcaseRepository {
         filter.country,
         filter.ageMin,
         filter.ageMax,
+        filter.degree,
+        filter.abroad,
+        filter.institution,
         limit,
         offset,
       ],
+    );
+    return result.rows as Row[];
+  }
+
+  /** The facts the keyword boxes count: one light row per showable card (never more than the admin could have added). */
+  async exploreFacts(tx: Transaction, agencyId: string) {
+    const result = await tx.query(
+      `SELECT m.profession_code, m.highest_degree_code, m.current_district_code,
+              coalesce(m.country_code, 'bangladesh') AS country_code, m.institution_name
+         FROM matrimony.website_showcase s
+         JOIN matrimony.member_profiles m ON m.agency_id = s.agency_id AND m.id = s.profile_id
+        WHERE s.agency_id = $1 AND m.status = 'active' AND m.website_hidden = false AND ${HAS_PHOTO}
+        LIMIT 1000`,
+      [agencyId],
     );
     return result.rows as Row[];
   }

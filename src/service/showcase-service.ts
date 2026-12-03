@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { canManage } from '../bo/access.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import {
+  keywordId,
+  likePatterns,
+  parseExploreSettings,
+  universityTerms,
+  type ExploreSettings,
+} from '../bo/explore.js';
+import {
   ageBand,
   BROWSE_PAGE_SIZE,
   parseShowcaseSettings,
@@ -68,6 +75,7 @@ export class ShowcaseService {
       districtCode: (row.current_district_code as string | null) ?? null,
       religionCode: (row.religion_code as string | null) ?? null,
       countryCode: (row.country_code as string | null) ?? 'bangladesh',
+      educationCode: (row.highest_degree_code as string | null) ?? null,
       wants: {
         ageMin: number(row.age_min),
         ageMax: number(row.age_max),
@@ -80,14 +88,27 @@ export class ShowcaseService {
   }
 
   /** The browse page: every showable card that matches the filters, a page at a time. Nothing while the showcase is off. */
-  async browse(agencyId: string, filter: BrowseFilter, page: number) {
+  async browse(
+    agencyId: string,
+    filter: Omit<BrowseFilter, 'institution'>,
+    page: number,
+    university: string | null = null,
+  ) {
     return this.db.inTransaction(agencyId, async (unit) => {
-      const settings = parseShowcaseSettings(await unit.publicConfig(agencyId));
-      if (!settings.enabled)
-        return { cards: [] as ShowcaseCard[], total: 0, page, pageSize: BROWSE_PAGE_SIZE };
+      const config = await unit.publicConfig(agencyId);
+      const settings = parseShowcaseSettings(config);
+      const empty = { cards: [] as ShowcaseCard[], total: 0, page, pageSize: BROWSE_PAGE_SIZE };
+      if (!settings.enabled) return empty;
+      // A university keyword is the admin's own: an id nobody made matches nobody.
+      let institution: string[] | null = null;
+      if (university) {
+        const terms = universityTerms(parseExploreSettings(config), university);
+        if (!terms) return empty;
+        institution = likePatterns(terms);
+      }
       const rows = (await unit.browse(
         agencyId,
-        filter,
+        { ...filter, institution },
         BROWSE_PAGE_SIZE,
         (page - 1) * BROWSE_PAGE_SIZE,
       )) as Row[];
@@ -154,12 +175,73 @@ export class ShowcaseService {
     });
   }
 
+  /**
+   * The keyword boxes of the home page. Nothing while the showcase or the section is off; a hidden or empty group is left
+   * out. Each keyword carries how many showable cards it would find (real, never invented).
+   */
+  async publicExplore(agencyId: string) {
+    return this.db.inTransaction(agencyId, async (unit) => {
+      const config = await unit.publicConfig(agencyId);
+      const explore = parseExploreSettings(config);
+      if (!parseShowcaseSettings(config).enabled || !explore.enabled)
+        return { enabled: false, groups: [] };
+      const facts = (await unit.exploreFacts(agencyId)) as Row[];
+      const count = (keyword: ExploreSettings['groups'][number]['keywords'][number]) =>
+        facts.filter((row) => {
+          switch (keyword.field) {
+            case 'profession':
+              return row.profession_code === keyword.value;
+            case 'degree':
+              return row.highest_degree_code === keyword.value;
+            case 'district':
+              return row.current_district_code === keyword.value;
+            case 'country':
+              return row.country_code === keyword.value;
+            case 'abroad':
+              return row.country_code !== 'bangladesh';
+            case 'university': {
+              const name = String(row.institution_name ?? '').toLowerCase();
+              return keyword.terms.some((t) => name.includes(t.toLowerCase()));
+            }
+          }
+        }).length;
+      return {
+        enabled: true,
+        titleBn: explore.titleBn ?? null,
+        titleEn: explore.titleEn ?? null,
+        groups: explore.groups
+          .filter((group) => group.visible && group.keywords.length > 0)
+          .map((group) => ({
+            key: group.key,
+            keywords: group.keywords.map((keyword) => ({
+              id: keywordId(keyword),
+              field: keyword.field,
+              value: 'value' in keyword ? keyword.value : null,
+              labelBn: keyword.field === 'university' ? keyword.labelBn : null,
+              labelEn: keyword.field === 'university' ? keyword.labelEn : null,
+              count: count(keyword),
+            })),
+          })),
+      };
+    });
+  }
+
   // ---- the admin -------------------------------------------------------------------------------
+
+  async setExplore(actor: ProfileActor, explore: ExploreSettings, correlationId: string) {
+    this.adminOnly(actor);
+    await this.db.inTransaction(actor.agencyId, async (unit) => {
+      const config = await unit.config(actor.agencyId);
+      await unit.saveConfig(actor.agencyId, { ...config, explore });
+      await unit.appendEvent(this.event(actor, null, correlationId));
+    });
+  }
 
   async overview(actor: ProfileActor) {
     this.adminOnly(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => ({
       settings: parseShowcaseSettings(await unit.publicConfig(actor.agencyId)),
+      explore: parseExploreSettings(await unit.publicConfig(actor.agencyId)),
       entries: await unit.entries(actor.agencyId),
       eligible: await unit.eligible(actor.agencyId, 200),
       newLeads: await unit.newLeadCount(actor.agencyId),
