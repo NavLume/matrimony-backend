@@ -106,6 +106,38 @@ export interface PaymentRequest {
   createdAt: string;
 }
 
+export const CLAIM_HEADER = 'x-payment-claim';
+export const MAX_CLAIM_HEADER_BYTES = 1024;
+export const claimInputSchema = z
+  .object({
+    method: z.enum(['bank_transfer', 'bangla_qr'], fail('invalidOption')),
+    amount: amount(1).optional(),
+    paidOn: z.iso.date(fail('invalid')).optional(),
+    txnRef: text(60).refine((value) => value === undefined || !/[\p{Cc}\p{Cs}]/u.test(value), {
+      message: 'invalid',
+    }),
+    submissionId: z.uuid(fail('invalid')),
+    previousSubmissionId: z.uuid(fail('invalid')).optional(),
+  })
+  .strict();
+export type ClaimInput = z.output<typeof claimInputSchema>;
+
+export interface PaymentClaim {
+  id: string;
+  requestId: string;
+  status: 'pending' | 'confirmed' | 'rejected' | 'not_found';
+  method: ClaimInput['method'];
+  amount: number;
+  paidOn: string;
+  txnRef: string | null;
+  receipt: { mime: InvoiceType; size: number };
+  submissionId: string;
+  submittedAt: string;
+  updatedAt: string;
+}
+
+export type ClaimReceipt = { key: string; mime: InvoiceType; size: number };
+
 export const canReadReceivingAccount = (requests: readonly PaymentRequest[]) =>
   requests.some(({ status }) => status === 'open' || status === 'claimed');
 
@@ -169,10 +201,12 @@ export interface PaymentLedger {
 
 export type StaffPaymentLedger = PaymentLedger & {
   requests: PaymentRequest[];
+  claims: PaymentClaim[];
   receivingAccountConfigured: boolean;
 };
 export type MemberPaymentLedger = PaymentLedger & {
   requests: PaymentRequest[];
+  claims: PaymentClaim[];
   receivingAccount: ReceivingAccount | null;
 };
 

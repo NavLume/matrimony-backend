@@ -82,6 +82,8 @@ export const eventSchema = z
       'chat.invited',
       'payment.agreement_set',
       'payment.request_created',
+      'payment.claim_created',
+      'payment.claim_replaced',
       'payment.request_amount_changed',
       'payment.request_cancelled',
       'payment.receiving_account_changed',

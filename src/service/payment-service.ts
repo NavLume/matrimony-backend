@@ -20,10 +20,13 @@ import {
   type PaymentInput,
   type PaymentLedger,
   type PaymentRow,
+  type ClaimInput,
+  type ClaimReceipt,
 } from '../bo/payment.js';
 import type { PaymentProfile } from '../db/raw/repository/payment-repository.js';
 import type { PaymentDbService, PaymentUnit } from '../db/service/payment-db-service.js';
 import { AppError } from '../exception/app-error.js';
+import { checkBiodataFile } from '../security/biodata-file-check.js';
 import { processReceivingQr } from '../security/image-processor.js';
 import type { FileStorage } from '../storage/service/file-storage.js';
 import type { ProfileActor } from './profile-service.js';
@@ -37,6 +40,8 @@ type EventType = Extract<
   | 'payment.deleted'
   | 'payment.amount_changed'
   | 'payment.request_created'
+  | 'payment.claim_created'
+  | 'payment.claim_replaced'
   | 'payment.request_amount_changed'
   | 'payment.request_cancelled'
   | 'payment.receiving_account_changed'
@@ -45,6 +50,8 @@ type EventType = Extract<
 
 /** Whose payments: the signed-in member's own, or a client's, for staff who look after them. */
 export type PaymentTarget = { kind: 'own' } | { kind: 'client'; profileId: string };
+
+const dhakaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dhaka', dateStyle: 'short' });
 
 /** A file starts with the bytes of the type it claims, so a renamed file is refused. */
 export function invoiceTypeOf(bytes: Buffer, declared: string): InvoiceType | null {
@@ -274,6 +281,151 @@ export class PaymentService {
       );
   }
 
+  async submitClaim(
+    actor: ProfileActor,
+    requestId: string,
+    input: ClaimInput,
+    bytes: Buffer,
+    mime: string,
+    correlationId: string,
+  ) {
+    const attempt = await this.db.inTransaction(actor.agencyId, (unit) =>
+      this.claimAttempt(unit, actor, requestId, input),
+    );
+    const type = INVOICE_TYPES.find((candidate) => candidate === mime.trim().toLowerCase());
+    if (!bytes.length) throw new AppError(400, 'CLAIM_RECEIPT_REQUIRED');
+    if (bytes.length > MAX_INVOICE_BYTES) throw new AppError(413, 'CLAIM_RECEIPT_TOO_LARGE');
+    if (!type) throw new AppError(415, 'CLAIM_RECEIPT_INVALID');
+    const clean = await checkBiodataFile(bytes, type).catch((error: unknown) => {
+      if (!(error instanceof AppError)) throw error;
+      if (error.code === 'CV_TOO_LARGE') throw new AppError(413, 'CLAIM_RECEIPT_TOO_LARGE');
+      if (error.code === 'CV_ACTIVE_CONTENT')
+        throw new AppError(422, 'CLAIM_RECEIPT_ACTIVE_CONTENT');
+      throw new AppError(422, 'CLAIM_RECEIPT_INVALID');
+    });
+    if (attempt.current?.submissionId === input.submissionId) return attempt.current;
+    const receipt: ClaimReceipt = {
+      key: `${actor.agencyId}/claim-receipts/${this.newId()}.${INVOICE_EXTENSION[type]}`,
+      mime: type,
+      size: clean.bytes.length,
+    };
+    let previousKey: string | undefined;
+    let storedClaim;
+    try {
+      await this.storage.put(receipt.key, clean.bytes, type);
+      storedClaim = await this.db.inTransaction(actor.agencyId, async (unit) => {
+        const { profile, request, current } = await this.claimAttempt(
+          unit,
+          actor,
+          requestId,
+          input,
+          true,
+        );
+        if (current?.submissionId === input.submissionId)
+          return { claim: current, usedFile: false };
+        const today = dhakaDate.format(this.now());
+        const paidOn = input.paidOn ?? today;
+        if (paidOn > today)
+          throw new AppError(400, 'INVALID_REQUEST', {
+            fields: [{ path: 'paidOn', code: 'invalid' }],
+          });
+        if (current)
+          previousKey = (await unit.claimReceipt(actor.agencyId, profile.id, current.id))?.key;
+        else if (!(await unit.markClaimed(actor.agencyId, requestId)))
+          throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+        const claim = await unit.saveClaim(
+          actor.agencyId,
+          requestId,
+          actor.accountId,
+          { ...input, amount: input.amount ?? request.amount, paidOn },
+          receipt,
+        );
+        await unit.appendEvent(
+          this.event(
+            current ? 'payment.claim_replaced' : 'payment.claim_created',
+            actor,
+            claim.id,
+            correlationId,
+          ),
+        );
+        if (!current) await unit.notifyClaim(actor.agencyId, profile, claim);
+        return { claim, usedFile: true };
+      });
+    } catch (error) {
+      // A transaction can commit even when its acknowledgement is lost. Check after taking the same lock.
+      const keys = previousKey ? [receipt.key, previousKey] : [receipt.key];
+      const unused = await this.db
+        .inTransaction(actor.agencyId, async (unit) => {
+          await unit.profileById(actor.agencyId, attempt.profile.id, true);
+          const unreferenced = [];
+          for (const key of keys)
+            if (!(await unit.isClaimReceiptCurrent(actor.agencyId, key))) unreferenced.push(key);
+          return unreferenced;
+        })
+        .catch(() => {
+          this.logger.error(
+            { code: 'CLAIM_RECEIPT_STATE_UNKNOWN' },
+            'Could not check claim receipt references',
+          );
+          return [];
+        });
+      for (const key of unused) await this.deleteClaimReceipt(key);
+      throw error;
+    }
+    if (!storedClaim.usedFile) await this.deleteClaimReceipt(receipt.key);
+    if (previousKey) await this.deleteClaimReceipt(previousKey);
+    return storedClaim.claim;
+  }
+
+  private async claimAttempt(
+    unit: PaymentUnit,
+    actor: ProfileActor,
+    requestId: string,
+    input: ClaimInput,
+    lock = false,
+  ) {
+    const profile = await this.profileOf(unit, actor, { kind: 'own' }, lock);
+    const request = (await unit.requests(actor.agencyId, profile.id)).find(
+      (row) => row.id === requestId,
+    );
+    if (!request) throw new AppError(404, 'PAYMENT_REQUEST_NOT_FOUND');
+    if (request.status !== 'open' && request.status !== 'claimed')
+      throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+    const current =
+      request.status === 'claimed'
+        ? (await unit.claims(actor.agencyId, profile.id)).find(
+            (row) => row.requestId === requestId && row.status === 'pending',
+          )
+        : undefined;
+    if (
+      current?.submissionId !== input.submissionId &&
+      (current?.submissionId !== input.previousSubmissionId ||
+        (request.status === 'claimed' && !current))
+    )
+      throw new AppError(409, 'CLAIM_CHANGED');
+    return { profile, request, current };
+  }
+
+  async claimReceiptFile(actor: ProfileActor, target: PaymentTarget, claimId: string) {
+    const found = await this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, target);
+      return unit.claimReceipt(actor.agencyId, profile.id, claimId);
+    });
+    const bytes = found && (await this.storage.get(found.key));
+    if (!found || !bytes) throw new AppError(404, 'CLAIM_RECEIPT_NOT_FOUND');
+    const mime = found.claim.receipt.mime;
+    return { bytes, mime, name: `payment-proof.${INVOICE_EXTENSION[mime]}` };
+  }
+
+  private async deleteClaimReceipt(key: string) {
+    await this.storage.delete(key).catch(() => {
+      this.logger.error(
+        { code: 'CLAIM_RECEIPT_DELETE_FAILED' },
+        'Could not delete a claim receipt',
+      );
+    });
+  }
+
   async record(
     actor: ProfileActor,
     profileId: string,
@@ -285,7 +437,10 @@ export class PaymentService {
     if (Number.isNaN(Date.parse(input.paidOn)) || input.paidOn > latest)
       throw new AppError(400, 'INVALID_REQUEST', { fields: [{ path: 'paidOn', code: 'invalid' }] });
     return this.db.inTransaction(actor.agencyId, async (unit) => {
-      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId });
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const requests = await unit.requests(actor.agencyId, profile.id);
+      if (requests.some((request) => request.stage === input.stage && request.status === 'claimed'))
+        throw new AppError(409, 'CLAIM_PENDING');
       if (
         input.connectionId &&
         !(await unit.acceptedFor(actor.agencyId, profile.id, input.connectionId))
@@ -484,7 +639,8 @@ export class PaymentService {
     const agreements = await unit.agreements(actor.agencyId, profile.id);
     const payments = await unit.payments(actor.agencyId, profile.id);
     const requests = await unit.requests(actor.agencyId, profile.id);
-    const ledger = { ...ledgerOf(profile, agreements, payments, showReasons), requests };
+    const claims = await unit.claims(actor.agencyId, profile.id);
+    const ledger = { ...ledgerOf(profile, agreements, payments, showReasons), requests, claims };
     const account =
       showReasons || canReadReceivingAccount(requests)
         ? await unit.receivingAccount(actor.agencyId)
@@ -508,7 +664,7 @@ export class PaymentService {
   ): Promise<PaymentProfile> {
     if (target.kind === 'own') {
       if (actor.role !== 'member') throw new AppError(403, 'ROLE_FORBIDDEN');
-      const own = await unit.ownProfile(actor.agencyId, actor.accountId);
+      const own = await unit.ownProfile(actor.agencyId, actor.accountId, lock);
       if (!own) throw new AppError(404, 'PROFILE_NOT_FOUND');
       return own;
     }

@@ -1870,7 +1870,7 @@ paths:
       description: |
         The signed-in member's own ledger: what was agreed for each stage, what was paid, what is left,
         and every payment with its invoice. A cancelled payment is listed, flagged, without the reason.
-        Includes own requests and the receiving account only while a request is open or claimed (null otherwise or if unset).
+        Includes own requests and claims, and the receiving account only while a request is open or claimed (null otherwise or if unset).
         A member with no profile yet gets 404 `PROFILE_NOT_FOUND`.
       security:
         - bearerAuth: []
@@ -1896,6 +1896,78 @@ paths:
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
         '404': { description: No accessible receiving QR. }
+
+  /api/v1/me/payment-requests/{requestId}/claims:
+    post:
+      tags: [Payments]
+      summary: Submit or replace the receipt for my payment request
+      description: |
+        Send the file as the raw body with its real media type. X-Payment-Claim is unpadded base64url of
+        UTF-8 JSON conforming to PaymentClaimFields. A receipt is mandatory and is limited to 5 MiB.
+        Omitted amount and date default to the request amount and today in Asia/Dhaka.
+        Use the same submissionId to retry after a lost response. To replace a pending receipt, use a
+        fresh submissionId and the pending claim's submissionId as previousSubmissionId.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - name: X-Payment-Claim
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 1024, pattern: '^[A-Za-z0-9_-]+$' }
+          description: Encoded PaymentClaimFields. Sensitive. Exclude it from logs.
+      requestBody:
+        required: true
+        content:
+          application/pdf: { schema: { type: string, format: binary } }
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+      responses:
+        '200':
+          description: The claim, awaiting manual review. The ledger has no new payment.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/PaymentClaim' } }
+        '400': { description: Invalid fields or missing receipt. }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: No request of this member with that ID. }
+        '409': { description: Request closed (CLAIM_REQUEST_CLOSED) or a different submission is current (CLAIM_CHANGED). }
+        '413': { description: Receipt too large. }
+        '415': { description: Unsupported file type. }
+        '422': { description: Invalid or active file content. }
+        '429': { description: Upload rate limit reached. }
+
+  /api/v1/me/payment-claims/{claimId}/receipt:
+    get:
+      tags: [Payments]
+      summary: Open the private receipt of my claim
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: claimId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Private receipt. Never cached.
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+        '404': { description: No accessible receipt. }
+
+  /api/v1/staff/clients/{profileId}/payment-claims/{claimId}/receipt:
+    get:
+      tags: [Payments]
+      summary: Open a client's private claim receipt as their agent or an admin
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: claimId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Private receipt. Never cached.
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+        '404': { description: No accessible receipt. }
 
   /api/v1/me/payments/{paymentId}/invoice:
     get:
@@ -1966,6 +2038,7 @@ paths:
         '400': { $ref: '#/components/responses/Error400' }
         '404': { $ref: '#/components/responses/TenantNotFound' }
         '422': { description: The proposal is not an accepted one of this client (`CONNECTION_NOT_ACCEPTED`). }
+        '409': { description: A receipt for this client's fee stage is being checked (CLAIM_PENDING). }
 
   /api/v1/me/service-terms:
     get:
@@ -9210,7 +9283,7 @@ components:
     DataExport:
       type: object
       description: A copy of a person's data. The sections are plain JSON; their fields follow the stored records and may grow.
-      required: [generatedAt, subject, notes, account, profile, contact, partnerPreferences, photos, cv, verification, guardians, proposals, meetings, agreedAmounts, payments, paymentRequests, serviceTerms, concerns, messages, consents]
+      required: [generatedAt, subject, notes, account, profile, contact, partnerPreferences, photos, cv, verification, guardians, proposals, meetings, agreedAmounts, payments, paymentRequests, paymentClaims, serviceTerms, concerns, messages, consents]
       properties:
         generatedAt: { type: string, format: date-time }
         subject:
@@ -9235,6 +9308,7 @@ components:
         agreedAmounts: { type: array, items: { type: object, additionalProperties: true } }
         payments: { type: array, items: { type: object, additionalProperties: true } }
         paymentRequests: { type: array, items: { $ref: '#/components/schemas/PaymentRequest' } }
+        paymentClaims: { type: array, items: { type: object, additionalProperties: true } }
         serviceTerms: { type: array, items: { type: object, additionalProperties: true } }
         concerns: { type: array, items: { type: object, additionalProperties: true } }
         messages: { type: array, items: { type: object, additionalProperties: true } }
@@ -9446,6 +9520,38 @@ components:
         status: { type: string, enum: [open, claimed, confirmed, cancelled] }
         referenceCode: { type: string, pattern: '^[A-Z]{2}-[2-9]{5}$' }
         createdAt: { type: string, format: date-time }
+    PaymentClaimFields:
+      type: object
+      additionalProperties: false
+      required: [method, submissionId]
+      properties:
+        method: { type: string, enum: [bank_transfer, bangla_qr] }
+        amount: { type: integer, minimum: 1, maximum: 100000000 }
+        paidOn: { type: string, format: date }
+        txnRef: { type: string, maxLength: 60 }
+        submissionId: { type: string, format: uuid }
+        previousSubmissionId: { type: string, format: uuid }
+    PaymentClaim:
+      type: object
+      additionalProperties: false
+      required: [id, requestId, status, method, amount, paidOn, txnRef, receipt, submissionId, submittedAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        requestId: { type: string, format: uuid }
+        status: { type: string, enum: [pending, confirmed, rejected, not_found] }
+        method: { type: string, enum: [bank_transfer, bangla_qr] }
+        amount: { type: integer, minimum: 1, maximum: 100000000 }
+        paidOn: { type: string, format: date }
+        txnRef: { type: [string, 'null'] }
+        receipt:
+          type: object
+          required: [mime, size]
+          properties:
+            mime: { type: string, enum: [application/pdf, image/jpeg, image/png] }
+            size: { type: integer, minimum: 1, maximum: 5242880 }
+        submissionId: { type: string, format: uuid }
+        submittedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
     ReceivingAccountDetails:
       type: object
       required: [accountName, bank, branch, accountNumber, routingNumber]
@@ -9469,9 +9575,10 @@ components:
     PaymentLedger:
       type: object
       additionalProperties: false
-      required: [profile, stages, total, payments, requests]
+      required: [profile, stages, total, payments, requests, claims]
       properties:
         requests: { type: array, items: { $ref: '#/components/schemas/PaymentRequest' } }
+        claims: { type: array, items: { $ref: '#/components/schemas/PaymentClaim' } }
         receivingAccountConfigured: { type: boolean, description: Present only in a staff ledger. }
         receivingAccount:
           description: Present only in a member ledger. Null unless a request is open or claimed and bank details have been set.
@@ -11577,6 +11684,7 @@ components:
                 client_assigned,
                 client_update,
                 lead_new,
+                payment_claim_received,
                 lead_callback,
                 lead_overdue,
                 pass_requested,

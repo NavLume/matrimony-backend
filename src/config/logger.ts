@@ -12,6 +12,8 @@ export function createLogger(config: AppConfig) {
         'refreshToken',
         'accessToken',
         'clientSecret',
+        'headers["x-payment-claim"]',
+        'req.headers["x-payment-claim"]',
       ],
       remove: true,
     },

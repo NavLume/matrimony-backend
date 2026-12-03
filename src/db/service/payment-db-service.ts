@@ -13,6 +13,12 @@ export interface PaymentUnit {
   agreements: PaymentRepositoryBound['agreements'];
   setAgreement: PaymentRepositoryBound['setAgreement'];
   requests: PaymentRepositoryBound['requests'];
+  claims: PaymentRepositoryBound['claims'];
+  claimReceipt: PaymentRepositoryBound['claimReceipt'];
+  saveClaim: PaymentRepositoryBound['saveClaim'];
+  markClaimed: PaymentRepositoryBound['markClaimed'];
+  isClaimReceiptCurrent: PaymentRepositoryBound['isClaimReceiptCurrent'];
+  notifyClaim: PaymentRepositoryBound['notifyClaim'];
   agencyAppCode: PaymentRepositoryBound['agencyAppCode'];
   createRequest: PaymentRepositoryBound['createRequest'];
   changeOpenRequest: PaymentRepositoryBound['changeOpenRequest'];
@@ -55,6 +61,12 @@ export class PaymentDbService {
       agreements: (...a) => repo.agreements(tx, ...a),
       setAgreement: (...a) => repo.setAgreement(tx, ...a),
       requests: (...a) => repo.requests(tx, ...a),
+      claims: (...a) => repo.claims(tx, ...a),
+      claimReceipt: (...a) => repo.claimReceipt(tx, ...a),
+      saveClaim: (...a) => repo.saveClaim(tx, ...a),
+      markClaimed: (...a) => repo.markClaimed(tx, ...a),
+      isClaimReceiptCurrent: (...a) => repo.isClaimReceiptCurrent(tx, ...a),
+      notifyClaim: (...a) => repo.notifyClaim(tx, ...a),
       agencyAppCode: (...a) => repo.agencyAppCode(tx, ...a),
       createRequest: (...a) => repo.createRequest(tx, ...a),
       changeOpenRequest: (...a) => repo.changeOpenRequest(tx, ...a),

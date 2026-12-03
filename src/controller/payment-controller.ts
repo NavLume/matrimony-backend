@@ -3,6 +3,9 @@ import { z } from 'zod';
 import {
   MAX_INVOICE_BYTES,
   MAX_RECEIVING_QR_BYTES,
+  CLAIM_HEADER,
+  MAX_CLAIM_HEADER_BYTES,
+  claimInputSchema,
   agreementInputSchema,
   feePlanSchema,
   receivingAccountSchema,
@@ -24,6 +27,24 @@ const clientParams = z.object({ profileId: z.uuid() });
 const paymentParams = clientParams.extend({ paymentId: z.uuid() });
 const stageParams = clientParams.extend({ stage: stageParamSchema });
 const ownPaymentParams = z.object({ paymentId: z.uuid() });
+const requestParams = z.object({ requestId: z.uuid() });
+const claimParams = z.object({ claimId: z.uuid() });
+
+function claimFields(header: string | string[] | undefined): unknown {
+  if (
+    typeof header !== 'string' ||
+    header.length > MAX_CLAIM_HEADER_BYTES ||
+    !/^[A-Za-z0-9_-]+$/.test(header)
+  )
+    throw new AppError(400, 'CLAIM_FIELDS_INVALID');
+  try {
+    const bytes = Buffer.from(header, 'base64url');
+    if (bytes.toString('base64url') !== header) throw new Error('Invalid encoding');
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new AppError(400, 'CLAIM_FIELDS_INVALID');
+  }
+}
 
 /** An invoice goes out with headers that keep a browser from running or guessing at anything in it. */
 function sendInvoice(reply: FastifyReply, file: { bytes: Buffer; mime: string; name: string }) {
@@ -61,6 +82,8 @@ export function registerPaymentController(
     | 'voidPayment'
     | 'deletePayment'
     | 'changeAmount'
+    | 'submitClaim'
+    | 'claimReceiptFile'
   >,
 ) {
   const actor = (req: {
@@ -85,6 +108,38 @@ export function registerPaymentController(
   });
   app.get('/api/v1/me/payments/receiving-account/qr', { config: memberOnly }, async (req, reply) =>
     sendQr(reply, actor(req)),
+  );
+  app.post(
+    '/api/v1/me/payment-requests/:requestId/claims',
+    { config: { ...memberOnly, ...upload }, bodyLimit: MAX_INVOICE_BYTES },
+    async (req, reply) => {
+      if (req.body === undefined || req.body === null)
+        throw new AppError(400, 'CLAIM_RECEIPT_REQUIRED');
+      if (!Buffer.isBuffer(req.body)) throw new AppError(415, 'CLAIM_RECEIPT_INVALID');
+      const input = claimInputSchema.parse(claimFields(req.headers[CLAIM_HEADER]));
+      reply.header('cache-control', 'private, no-store');
+      return payments.submitClaim(
+        actor(req),
+        requestParams.parse(req.params).requestId,
+        input,
+        req.body,
+        req.headers['content-type'] ?? '',
+        req.id,
+      );
+    },
+  );
+  app.get(
+    '/api/v1/me/payment-claims/:claimId/receipt',
+    { config: memberOnly },
+    async (req, reply) =>
+      sendInvoice(
+        reply,
+        await payments.claimReceiptFile(
+          actor(req),
+          { kind: 'own' },
+          claimParams.parse(req.params).claimId,
+        ),
+      ),
   );
 
   const receiving = '/api/v1/admin/settings/receiving-account';
@@ -127,6 +182,17 @@ export function registerPaymentController(
   );
 
   // ---- staff, for the clients they look after ----------------------------------------------
+  app.get(
+    '/api/v1/staff/clients/:profileId/payment-claims/:claimId/receipt',
+    { config: staffOnly },
+    async (req, reply) => {
+      const { profileId, claimId } = clientParams.merge(claimParams).parse(req.params);
+      return sendInvoice(
+        reply,
+        await payments.claimReceiptFile(actor(req), { kind: 'client', profileId }, claimId),
+      );
+    },
+  );
   app.get('/api/v1/staff/clients/:profileId/payments', { config: staffOnly }, async (req) =>
     payments.ledger(actor(req), {
       kind: 'client',

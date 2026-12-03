@@ -66,6 +66,7 @@ function fixture() {
       agreements.set(stage, amount);
     },
     requests: async () => requests.map((request) => ({ ...request })),
+    claims: async () => [],
     agencyAppCode: async () => 'M2S3',
     createRequest: async (_a: string, _id: string, amount: number, referenceCode: string) => {
       if (requests.some((request) => request.referenceCode === referenceCode)) return null;

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { Pool } from 'pg';
 import sharp from 'sharp';
 import { migrate } from '../../scripts/migrate.js';
+import type { ClaimInput } from '../../src/bo/payment.js';
 import { Database } from '../../src/db/config/database.js';
 import { CoupleMatchRepository } from '../../src/db/raw/repository/couple-match-repository.js';
 import { EventRepository } from '../../src/db/raw/repository/event-repository.js';
@@ -74,19 +75,18 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
   const repo = new PaymentRepository();
   const events = new EventRepository();
   const files = new Map<string, Buffer>();
-  const payment = new PaymentService(
-    new PaymentDbService(db, repo, events),
-    {
-      put: async (key, bytes) => {
-        files.set(key, bytes);
-      },
-      get: async (key) => files.get(key) ?? null,
-      delete: async (key) => {
-        files.delete(key);
-      },
+  const paymentDb = new PaymentDbService(db, repo, events);
+  const storage = {
+    put: async (key: string, bytes: Buffer) => {
+      files.set(key, bytes);
     },
-    { error: () => {} },
-  );
+    get: async (key: string) => files.get(key) ?? null,
+    delete: async (key: string) => {
+      files.delete(key);
+    },
+  };
+  const logger = { error: () => {} };
+  const payment = new PaymentService(paymentDb, storage, logger);
   const settings = new SettingsService(new SettingsDbService(db, new SettingsRepository(), events));
 
   const first = { beforeMatch: 50000, afterMatch: 100000 };
@@ -134,13 +134,227 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
   assert.deepEqual(await payment.receivingQrFile(member), await payment.receivingQrFile(admin));
 
   const privacy = new PrivacyRepository();
+  const requestId = requests[0]!.id;
+  const claimInput = {
+    method: 'bank_transfer' as const,
+    txnRef: 'লেনদেন-৪২',
+    submissionId: randomUUID(),
+  };
+  const send = (input: ClaimInput = claimInput, receipt = qr, request = requestId) =>
+    payment.submitClaim(member, request, input, receipt, 'image/png', 'test');
+  const rejectsWith = (code: string) => ({ code });
+  await t.test('validates receipts, dates, roles and request ownership', async () => {
+    await assert.rejects(send(claimInput, Buffer.alloc(0)), rejectsWith('CLAIM_RECEIPT_REQUIRED'));
+    await assert.rejects(
+      send(claimInput, Buffer.alloc(5 * 1024 * 1024 + 1)),
+      rejectsWith('CLAIM_RECEIPT_TOO_LARGE'),
+    );
+    await assert.rejects(
+      send(claimInput, Buffer.from('not a receipt at all')),
+      rejectsWith('CLAIM_RECEIPT_INVALID'),
+    );
+    await assert.rejects(
+      send({ ...claimInput, paidOn: '2099-01-01' }),
+      rejectsWith('INVALID_REQUEST'),
+    );
+    await assert.rejects(
+      send(claimInput, qr, randomUUID()),
+      rejectsWith('PAYMENT_REQUEST_NOT_FOUND'),
+    );
+    await assert.rejects(
+      payment.submitClaim(
+        { ...member, role: 'guardian' },
+        requestId,
+        claimInput,
+        qr,
+        'image/png',
+        'test',
+      ),
+      rejectsWith('ROLE_FORBIDDEN'),
+    );
+    await assert.rejects(
+      payment.submitClaim(
+        member,
+        requestId,
+        claimInput,
+        Buffer.from('%PDF-1.7\n/OpenAction\n%%EOF'),
+        'application/pdf',
+        'test',
+      ),
+      rejectsWith('CLAIM_RECEIPT_ACTIVE_CONTENT'),
+    );
+    assert.equal((await payment.ledger(member, { kind: 'own' })).claims.length, 0);
+  });
+
+  let activeKey: string;
+  await t.test(
+    'commits one claim, replaces proof safely, guards the legacy route and scopes reads',
+    async () => {
+      const [a, b] = await Promise.all([send(), send()]);
+      assert.equal(a.id, b.id);
+      assert.equal(a.amount, beforeMatch);
+      assert.equal(a.txnRef, 'লেনদেন-৪২');
+      const before = await db.transaction(agencyId, (tx) =>
+        repo.claimReceipt(tx, agencyId, self, a.id),
+      );
+      assert.ok(before);
+      const replacement = {
+        ...claimInput,
+        submissionId: randomUUID(),
+        previousSubmissionId: a.submissionId,
+      };
+      const replacements = await Promise.allSettled([
+        send(replacement),
+        send({ ...replacement, submissionId: randomUUID() }),
+      ]);
+      const successes = replacements.filter((result) => result.status === 'fulfilled');
+      const failures = replacements.filter((result) => result.status === 'rejected');
+      assert.equal(successes.length, 1);
+      assert.equal(failures.length, 1);
+      assert.equal(failures[0]?.reason.code, 'CLAIM_CHANGED');
+      const updated = successes[0]!.value;
+      assert.equal(updated.id, a.id);
+      assert.equal(files.has(before.key), false);
+      const current = await db.transaction(agencyId, (tx) =>
+        repo.claimReceipt(tx, agencyId, self, a.id),
+      );
+      assert.ok(current && files.has(current.key));
+      activeKey = current.key;
+      assert.equal(files.size, 2, 'only the receiving QR and latest receipt remain');
+      assert.equal((await payment.ledger(member, { kind: 'own' })).requests[0]?.status, 'claimed');
+      assert.equal(
+        (await payment.ledger(admin, { kind: 'client', profileId: self })).claims[0]?.id,
+        a.id,
+      );
+      assert.equal(
+        (await payment.claimReceiptFile(admin, { kind: 'client', profileId: self }, a.id)).mime,
+        'image/png',
+      );
+      const otherMember = await account('member');
+      const otherProfile = await seedProfile(otherMember.accountId);
+      await assert.rejects(
+        payment.submitClaim(otherMember, requestId, claimInput, qr, 'image/png', 'test'),
+        rejectsWith('PAYMENT_REQUEST_NOT_FOUND'),
+      );
+      await assert.rejects(
+        payment.claimReceiptFile(otherMember, { kind: 'own' }, a.id),
+        rejectsWith('CLAIM_RECEIPT_NOT_FOUND'),
+      );
+      const otherRequest = (await payment.setFeePlan(admin, otherProfile, first, 'test'))
+        .requests[0]!;
+      for (const status of ['confirmed', 'cancelled']) {
+        await operator.query(
+          `UPDATE matrimony.payment_requests SET status = $3,
+               cancel_reason = CASE WHEN $3 = 'cancelled' THEN 'test' ELSE NULL END
+             WHERE agency_id = $1 AND id = $2`,
+          [agencyId, otherRequest.id, status],
+        );
+        await assert.rejects(
+          payment.submitClaim(otherMember, otherRequest.id, claimInput, qr, 'image/png', 'test'),
+          rejectsWith('CLAIM_REQUEST_CLOSED'),
+        );
+      }
+      assert.deepEqual(
+        await db.transaction(otherAgency, (tx) => repo.claims(tx, agencyId, self)),
+        [],
+      );
+      await assert.rejects(
+        payment.record(
+          admin,
+          self,
+          { amount: a.amount, stage: 'registration', paidOn: a.paidOn, method: 'bank' },
+          'test',
+        ),
+        rejectsWith('CLAIM_PENDING'),
+      );
+      const openLedger = await payment.ledger(member, { kind: 'own' });
+      assert.equal(openLedger.total.paid, 0);
+      const eventCounts = await operator.query(
+        `SELECT event->>'type' AS type FROM matrimony.event_outbox
+       WHERE agency_id = $1 AND event->>'subjectId' = $2 ORDER BY event->>'type'`,
+        [agencyId, a.id],
+      );
+      assert.deepEqual(
+        eventCounts.rows.map((row) => row.type),
+        ['payment.claim_created', 'payment.claim_replaced'],
+      );
+      const inbox = await operator.query(
+        "SELECT recipient_account_id FROM matrimony.notifications WHERE agency_id = $1 AND template_key = 'payment.claim_received'",
+        [agencyId],
+      );
+      assert.deepEqual(inbox.rows, [{ recipient_account_id: admin.accountId }]);
+    },
+  );
+
+  await t.test('recovers a committed replacement after the database response is lost', async () => {
+    const prior = (await payment.ledger(member, { kind: 'own' })).claims[0]!;
+    const previousKey = activeKey;
+    const input = {
+      ...claimInput,
+      submissionId: randomUUID(),
+      previousSubmissionId: prior.submissionId,
+    };
+    let transactions = 0;
+    const interrupted = new PaymentService(
+      {
+        inTransaction: async (agency, work) => {
+          const number = ++transactions;
+          const result = await paymentDb.inTransaction(agency, work);
+          if (number === 2) throw new Error('Lost commit acknowledgement');
+          return result;
+        },
+      },
+      storage,
+      logger,
+    );
+    const image = await sharp(qr).jpeg().withMetadata({ orientation: 1 }).toBuffer();
+    await assert.rejects(
+      interrupted.submitClaim(member, requestId, input, image, 'image/jpeg', 'test'),
+      /Lost commit acknowledgement/,
+    );
+    const retried = await payment.submitClaim(
+      member,
+      requestId,
+      input,
+      image,
+      'image/jpeg',
+      'test',
+    );
+    assert.equal(retried.id, prior.id);
+    assert.equal(retried.submissionId, input.submissionId);
+    const current = await db.transaction(agencyId, (tx) =>
+      repo.claimReceipt(tx, agencyId, self, prior.id),
+    );
+    assert.ok(current && files.has(current.key));
+    activeKey = current.key;
+    assert.equal(files.has(previousKey), false);
+    const saved = await sharp(files.get(activeKey)!).metadata();
+    assert.equal(saved.exif, undefined);
+    assert.equal(saved.width, 128);
+  });
+
   const data = await db.transaction(agencyId, (tx) =>
     privacy.collect(tx, agencyId, self, member.accountId),
   );
   assert.equal(data.paymentRequests[0]?.referenceCode, requests[0]?.referenceCode);
+  assert.equal(data.paymentClaims[0]?.txnRef, 'লেনদেন-৪২');
+  assert.equal('receiptKey' in data.paymentClaims[0]!, false);
   assert.equal('receivingAccount' in data, false);
 
-  await payment.setFeePlan(admin, assisted, first, 'test');
+  const assistedLedger = await payment.setFeePlan(admin, assisted, first, 'test');
+  const assistedRequest = assistedLedger.requests[0]!.id;
+  const rejectedKey = `${agencyId}/rejected.png`;
+  const confirmedKey = `${agencyId}/confirmed.png`;
+  for (const [status, key] of [
+    ['rejected', rejectedKey],
+    ['confirmed', confirmedKey],
+  ]) {
+    await operator.query(
+      `INSERT INTO matrimony.payment_claims (agency_id, request_id, status, receipt_key, receipt_mime, receipt_size,
+       txn_ref, claimed_amount, paid_on) VALUES ($1, $2, $3, $4, 'image/png', 100, 'private', 200, current_date)`,
+      [agencyId, assistedRequest, status, key],
+    );
+  }
   await db.transaction(agencyId, async (tx) => {
     await tx.query('SELECT matrimony.request_member_deletion($1, $2)', [
       agencyId,
@@ -152,12 +366,35 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
       admin.accountId,
       'Test erasure',
     ]);
-    await tx.query("SELECT * FROM matrimony.erase_due_members($1, now() + interval '1 day', 10)", [
-      agencyId,
-    ]);
-    await tx.query("SELECT * FROM matrimony.erase_due_clients($1, now() + interval '1 day', 10)", [
-      agencyId,
-    ]);
+    const memberFiles = await tx.query(
+      "SELECT * FROM matrimony.erase_due_members($1, now() + interval '1 day', 10)",
+      [agencyId],
+    );
+    const assistedFiles = await tx.query(
+      "SELECT * FROM matrimony.erase_due_clients($1, now() + interval '1 day', 10)",
+      [agencyId],
+    );
+    assert.ok(memberFiles.rows.some((row) => row.erased_file_key === activeKey));
+    assert.ok(assistedFiles.rows.some((row) => row.erased_file_key === rejectedKey));
+    assert.ok(!assistedFiles.rows.some((row) => row.erased_file_key === confirmedKey));
+    const retained = await tx.query(
+      `SELECT status, receipt_key, receipt_mime, receipt_size, txn_ref, claimed_amount, paid_on
+       FROM matrimony.payment_claims WHERE agency_id = $1 ORDER BY status`,
+      [agencyId],
+    );
+    assert.equal(retained.rows[0]?.receipt_key, confirmedKey);
+    assert.deepEqual(
+      retained.rows.slice(1),
+      Array.from({ length: 2 }, () => ({
+        status: 'erased',
+        receipt_key: null,
+        receipt_mime: null,
+        receipt_size: null,
+        txn_ref: null,
+        claimed_amount: null,
+        paid_on: null,
+      })),
+    );
     for (const profileId of [self, assisted]) {
       assert.equal((await repo.requests(tx, agencyId, profileId))[0]?.status, 'cancelled');
     }

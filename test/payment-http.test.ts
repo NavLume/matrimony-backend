@@ -94,6 +94,15 @@ await test('payment foundation routes validate and authorize writes and keep ban
       voidPayment: unused,
       deletePayment: unused,
       changeAmount: unused,
+      submitClaim: async (actor, id, fields, bytes, contentType) => {
+        assert.equal(actor.role, 'member');
+        assert.equal(id, accountId);
+        assert.equal(fields.txnRef, 'লেনদেন-৪২');
+        assert.equal(bytes.toString(), 'test receipt');
+        assert.equal(contentType, 'image/png');
+        return { id } as never;
+      },
+      claimReceiptFile: unused,
     },
   });
   t.after(() => app.close());
@@ -127,8 +136,32 @@ await test('payment foundation routes validate and authorize writes and keep ban
   const qr = await call('GET', qrUrl);
   assert.equal(qr.statusCode, 200);
   assert.equal(qr.headers['cache-control'], 'private, no-store');
+  const claimUrl = `/api/v1/me/payment-requests/${accountId}/claims`;
+  const claim = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const fields = { method: 'bank_transfer', txnRef: 'লেনদেন-৪২', submissionId: accountId };
+  const submit = (encoded: string, limit = false) =>
+    app.inject({
+      method: 'POST',
+      url: claimUrl,
+      headers: { ...headers, 'content-type': 'image/png', 'x-payment-claim': encoded },
+      payload: limit ? Buffer.alloc(5 * 1024 * 1024 + 1) : Buffer.from('test receipt'),
+    });
+  assert.equal((await submit(claim(fields))).statusCode, 200);
+  assert.equal((await submit(claim({ ...fields, unrelated: true }))).statusCode, 400);
+  assert.equal((await submit(claim({ ...fields, txnRef: 'bad\0reference' }))).statusCode, 400);
+  assert.equal((await submit('x'.repeat(1025))).json().error.code, 'CLAIM_FIELDS_INVALID');
+  assert.equal(
+    (await submit(Buffer.from([0xff]).toString('base64url'))).json().error.code,
+    'CLAIM_FIELDS_INVALID',
+  );
+  assert.equal((await submit(claim(fields), true)).statusCode, 413);
+  assert.equal(
+    (await app.inject({ method: 'POST', url: claimUrl, headers })).json().error.code,
+    'CLAIM_RECEIPT_REQUIRED',
+  );
   role = 'guardian';
   assert.equal((await call('GET', qrUrl)).statusCode, 403);
+  assert.equal((await submit(claim(fields))).statusCode, 403);
   const publicTenant = await app.inject({
     method: 'GET',
     url: '/api/v1/public/tenant',

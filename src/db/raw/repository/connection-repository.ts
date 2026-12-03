@@ -34,6 +34,7 @@ const TEMPLATE_OF: Record<NotificationKind, string> = {
   candidates_released: 'candidates.released',
   client_assigned: 'client.assigned',
   lead_new: 'lead.new',
+  payment_claim_received: 'payment.claim_received',
   lead_callback: 'lead.callback',
   lead_overdue: 'lead.overdue',
   pass_requested: 'candidates.pass_requested',

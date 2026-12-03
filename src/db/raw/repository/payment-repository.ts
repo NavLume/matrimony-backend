@@ -6,6 +6,9 @@ import type {
   AgreementStage,
   PaymentStage,
   PaymentRequest,
+  PaymentClaim,
+  ClaimInput,
+  ClaimReceipt,
   ReceivingAccountDetails,
 } from '../../../bo/payment.js';
 import { receivingAccountSchema } from '../../../bo/payment.js';
@@ -31,6 +34,23 @@ const PAYMENT_JOINS = `FROM matrimony.client_payments p
   LEFT JOIN matrimony.interests i ON i.agency_id = p.agency_id AND i.id = p.interest_id
   LEFT JOIN matrimony.member_profiles o ON o.agency_id = p.agency_id
         AND o.id = CASE WHEN i.sender_profile_id = p.profile_id THEN i.recipient_profile_id ELSE i.sender_profile_id END`;
+
+const CLAIM_COLUMNS = `c.id, c.request_id, c.status, c.method, c.claimed_amount,
+    to_char(c.paid_on, 'YYYY-MM-DD') AS paid_on, c.txn_ref, c.receipt_key, c.receipt_mime,
+    c.receipt_size, c.submission_id, c.submitted_at, c.updated_at`;
+const claimRow = (row: Row): PaymentClaim => ({
+  id: row.id as string,
+  requestId: row.request_id as string,
+  status: row.status as PaymentClaim['status'],
+  method: row.method as PaymentClaim['method'],
+  amount: Number(row.claimed_amount),
+  paidOn: row.paid_on as string,
+  txnRef: row.txn_ref as string | null,
+  receipt: { mime: row.receipt_mime as InvoiceType, size: row.receipt_size as number },
+  submissionId: row.submission_id as string,
+  submittedAt: (row.submitted_at as Date).toISOString(),
+  updatedAt: (row.updated_at as Date).toISOString(),
+});
 
 const paymentRow = (row: Row): PaymentRow => ({
   id: row.id as string,
@@ -74,10 +94,11 @@ export class PaymentRepository {
     return this.profile(result.rows[0]);
   }
 
-  async ownProfile(tx: Transaction, agencyId: string, accountId: string) {
+  async ownProfile(tx: Transaction, agencyId: string, accountId: string, lock = false) {
     const result = await tx.query(
       `SELECT id, member_code, full_name, assigned_agent_id, owner_account_id
-         FROM matrimony.member_profiles WHERE agency_id = $1 AND owner_account_id = $2`,
+         FROM matrimony.member_profiles WHERE agency_id = $1 AND owner_account_id = $2
+           AND erased_at IS NULL ${lock ? 'FOR UPDATE' : ''}`,
       [agencyId, accountId],
     );
     return this.profile(result.rows[0]);
@@ -137,6 +158,97 @@ export class PaymentRepository {
       referenceCode: row.reference_code as string,
       createdAt: (row.created_at as Date).toISOString(),
     }));
+  }
+
+  async claims(tx: Transaction, agencyId: string, profileId: string): Promise<PaymentClaim[]> {
+    const result = await tx.query(
+      `SELECT ${CLAIM_COLUMNS} FROM matrimony.payment_claims c
+        JOIN matrimony.payment_requests r ON (r.agency_id, r.id) = (c.agency_id, c.request_id)
+       WHERE r.agency_id = $1 AND r.profile_id = $2 AND c.status <> 'erased'
+       ORDER BY c.submitted_at DESC, c.id`,
+      [agencyId, profileId],
+    );
+    return result.rows.map(claimRow);
+  }
+
+  async claimReceipt(tx: Transaction, agencyId: string, profileId: string, claimId: string) {
+    const result = await tx.query(
+      `SELECT ${CLAIM_COLUMNS} FROM matrimony.payment_claims c
+        JOIN matrimony.payment_requests r ON (r.agency_id, r.id) = (c.agency_id, c.request_id)
+       WHERE r.agency_id = $1 AND r.profile_id = $2 AND c.id = $3 AND c.receipt_key IS NOT NULL`,
+      [agencyId, profileId, claimId],
+    );
+    const row = result.rows[0];
+    return row ? { claim: claimRow(row), key: row.receipt_key as string } : null;
+  }
+
+  async saveClaim(
+    tx: Transaction,
+    agencyId: string,
+    requestId: string,
+    memberId: string,
+    input: ClaimInput & { amount: number; paidOn: string },
+    receipt: ClaimReceipt,
+  ): Promise<PaymentClaim> {
+    const result = await tx.query(
+      `INSERT INTO matrimony.payment_claims AS c
+         (agency_id, request_id, submitted_by, submitted_role, method, claimed_amount, paid_on,
+          txn_ref, receipt_key, receipt_mime, receipt_size, submission_id)
+       VALUES ($1, $2, $3, 'member', $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (agency_id, request_id) WHERE status = 'pending' DO UPDATE
+         SET method = EXCLUDED.method, claimed_amount = EXCLUDED.claimed_amount, paid_on = EXCLUDED.paid_on,
+             txn_ref = EXCLUDED.txn_ref, receipt_key = EXCLUDED.receipt_key, receipt_mime = EXCLUDED.receipt_mime,
+             receipt_size = EXCLUDED.receipt_size, submission_id = EXCLUDED.submission_id, updated_at = now()
+       RETURNING ${CLAIM_COLUMNS}`,
+      [
+        agencyId,
+        requestId,
+        memberId,
+        input.method,
+        input.amount,
+        input.paidOn,
+        input.txnRef ?? null,
+        receipt.key,
+        receipt.mime,
+        receipt.size,
+        input.submissionId,
+      ],
+    );
+    return claimRow(result.rows[0]!);
+  }
+
+  async markClaimed(tx: Transaction, agencyId: string, requestId: string) {
+    const result = await tx.query(
+      `UPDATE matrimony.payment_requests SET status = 'claimed'
+        WHERE agency_id = $1 AND id = $2 AND status = 'open' RETURNING id`,
+      [agencyId, requestId],
+    );
+    return result.rows.length > 0;
+  }
+
+  async isClaimReceiptCurrent(tx: Transaction, agencyId: string, key: string) {
+    const result = await tx.query(
+      'SELECT 1 FROM matrimony.payment_claims WHERE agency_id = $1 AND receipt_key = $2',
+      [agencyId, key],
+    );
+    return result.rows.length > 0;
+  }
+
+  async notifyClaim(
+    tx: Transaction,
+    agencyId: string,
+    profile: PaymentProfile,
+    claim: PaymentClaim,
+  ) {
+    await tx.query(
+      `INSERT INTO matrimony.notifications (agency_id, recipient_account_id, event_key, template_key, payload)
+       SELECT $1, a.id, 'payment.claim_received:' || $3::text, 'payment.claim_received',
+              jsonb_build_object('forProfileId', $4::text)
+         FROM matrimony.accounts a WHERE a.agency_id = $1 AND a.status = 'active'
+          AND (a.id = $2::uuid OR ($2::uuid IS NULL AND a.role = 'admin'))
+       ON CONFLICT DO NOTHING`,
+      [agencyId, profile.assignedAgentId, claim.id, profile.id],
+    );
   }
 
   async agencyAppCode(tx: Transaction, agencyId: string): Promise<string | null> {

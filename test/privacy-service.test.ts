@@ -31,6 +31,7 @@ const empty = {
   agreedAmounts: [],
   payments: [],
   paymentRequests: [],
+  paymentClaims: [],
   serviceTerms: [],
   concerns: [],
   messages: [],
