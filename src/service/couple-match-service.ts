@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { canManage } from '../bo/access.js';
 import type { MarkMatchedInput, UndoMatchInput } from '../bo/couple-match.js';
 import type { WorkflowEvent } from '../bo/event.js';
@@ -18,6 +18,7 @@ type EventType = Extract<
   WorkflowEvent['type'],
   | 'match.recorded'
   | 'match.undone'
+  | 'payment.request_created'
   | 'story.created'
   | 'story.updated'
   | 'story.published'
@@ -81,6 +82,28 @@ export class CoupleMatchService {
         if (!(await unit.setSuccessFee(actor.agencyId, fee.profileId, fee.amount, actor.accountId)))
           throw new AppError(422, 'FEE_PLAN_TOTAL_TOO_HIGH');
       }
+      // The after-match instalment is asked for now, from the plan (or the amount typed above).
+      const letters = (await unit.agencyAppCode(actor.agencyId))
+        ?.replace(/[^A-Z]/g, '')
+        .slice(0, 2);
+      const prefix = letters?.length === 2 ? letters : 'PY';
+      for (const profile of [a, b]) {
+        for (
+          let attempt = 0;
+          attempt < 12 && (await unit.wantsSuccessRequest(actor.agencyId, profile.id));
+          attempt++
+        ) {
+          const digits = Array.from({ length: 5 }, () => randomInt(2, 10)).join('');
+          const id = await unit.openSuccessRequest(
+            actor.agencyId,
+            profile.id,
+            `${prefix}-${digits}`,
+            actor.accountId,
+          );
+          if (id)
+            await unit.appendEvent(this.event('payment.request_created', actor, id, correlationId));
+        }
+      }
       const matchId = await unit.insertMatch(actor.agencyId, {
         interestId: connectionId,
         a: a.id,
@@ -131,6 +154,8 @@ export class CoupleMatchService {
       if (!matchId) throw new AppError(409, 'NOT_MATCHED');
       await unit.undoMatch(actor.agencyId, matchId, actor.accountId, input.reason);
       for (const profile of [a, b]) await unit.reopenProfile(actor.agencyId, profile.id);
+      for (const profile of [a, b])
+        await unit.cancelOpenSuccessRequests(actor.agencyId, profile.id, actor.accountId);
       await unit.hideStoryOfMatch(actor.agencyId, matchId);
       await unit.appendEvent(this.event('match.undone', actor, matchId, correlationId));
     });

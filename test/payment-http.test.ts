@@ -89,13 +89,18 @@ await test('payment foundation routes validate and authorize writes and keep ban
       ledger: unused,
       setAgreement: unused,
       record: unused,
+      reversePayment: unused,
+      recordOfficePayment: unused,
       attachInvoice: unused,
       invoiceFile: unused,
       voidPayment: unused,
       deletePayment: unused,
       changeAmount: unused,
-      submitClaim: async (actor, id, fields, bytes, contentType) => {
-        assert.equal(actor.role, 'member');
+      submitClaim: async (actor, id, fields, bytes, contentType, _trace, target) => {
+        assert.deepEqual(
+          target,
+          actor.role === 'agent' ? { kind: 'client', profileId: accountId } : { kind: 'own' },
+        );
         assert.equal(id, accountId);
         assert.equal(fields.txnRef, 'লেনদেন-৪২');
         assert.equal(bytes.toString(), 'test receipt');
@@ -103,6 +108,21 @@ await test('payment foundation routes validate and authorize writes and keep ban
         return { id } as never;
       },
       claimReceiptFile: unused,
+      pendingClaims: async (actor, offset) => {
+        assert.equal(actor.role, 'agent');
+        assert.equal(offset, 50);
+        return { items: [], count: 0 };
+      },
+      pendingClaimCount: async (actor) => {
+        assert.equal(actor.role, 'agent');
+        return { count: 0 };
+      },
+      decideClaim: async (actor, id, decision) => {
+        assert.equal(actor.role, 'agent');
+        assert.equal(id, accountId);
+        assert.equal(decision.submissionId, accountId);
+        return { paymentId: decision.kind === 'confirm' ? accountId : null };
+      },
     },
   });
   t.after(() => app.close());
@@ -162,6 +182,42 @@ await test('payment foundation routes validate and authorize writes and keep ban
   role = 'guardian';
   assert.equal((await call('GET', qrUrl)).statusCode, 403);
   assert.equal((await submit(claim(fields))).statusCode, 403);
+  const queue = '/api/v1/staff/payment-claims';
+  const decide = (action: 'confirm' | 'reject', payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: `${queue}/${accountId}/${action}`, headers, payload });
+  assert.equal((await call('GET', queue)).statusCode, 403);
+  assert.equal((await decide('confirm', { submissionId: accountId, amount: 123 })).statusCode, 403);
+  role = 'agent';
+  assert.deepEqual((await call('GET', `${queue}?status=pending&offset=50`)).json(), {
+    items: [],
+    count: 0,
+  });
+  assert.deepEqual((await call('GET', `${queue}/count`)).json(), { count: 0 });
+  assert.equal((await call('GET', `${queue}?offset=-1`)).statusCode, 400);
+  assert.equal(
+    (await decide('confirm', { submissionId: accountId, amount: 12.5 })).statusCode,
+    400,
+  );
+  assert.equal(
+    (await decide('confirm', { submissionId: accountId, amount: 123, creditedOn: '2026-02-30' }))
+      .statusCode,
+    400,
+  );
+  assert.deepEqual((await decide('confirm', { submissionId: accountId, amount: 123 })).json(), {
+    paymentId: accountId,
+  });
+  assert.equal((await decide('reject', { submissionId: accountId, reason: '  ' })).statusCode, 400);
+  assert.deepEqual(
+    (await decide('reject', { submissionId: accountId, reason: 'Wrong amount' })).json(),
+    { paymentId: null },
+  );
+  const staffUpload = await app.inject({
+    method: 'POST',
+    url: `/api/v1/staff/clients/${accountId}/payment-requests/${accountId}/claims`,
+    headers: { ...headers, 'content-type': 'image/png', 'x-payment-claim': claim(fields) },
+    payload: Buffer.from('test receipt'),
+  });
+  assert.equal(staffUpload.statusCode, 200);
   const publicTenant = await app.inject({
     method: 'GET',
     url: '/api/v1/public/tenant',

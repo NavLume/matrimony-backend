@@ -41,7 +41,12 @@ type Start = {
   states?: Record<string, string>;
   unpublished?: string[];
   /** Where the client stands before matching; ready unless a test says otherwise. */
-  readiness?: { agreementRecorded: boolean; verified: boolean; override?: boolean };
+  readiness?: {
+    agreementRecorded: boolean;
+    verified: boolean;
+    feePaid?: boolean;
+    override?: boolean;
+  };
   settings?: { cap: number; visibleFields: string[]; allowCodeSearch?: boolean };
 };
 
@@ -84,7 +89,13 @@ function fake(start: Start = {}) {
     readiness: async () => {
       const r = start.readiness ?? { agreementRecorded: true, verified: true };
       const override = r.override ? { at: today.toISOString(), reason: 'Test', by: null } : null;
-      return { ...r, override, ready: (r.agreementRecorded && r.verified) || override !== null };
+      const feePaid = r.feePaid ?? true;
+      return {
+        ...r,
+        feePaid,
+        override,
+        ready: (r.agreementRecorded && r.verified && feePaid) || override !== null,
+      };
     },
     setOverride: async () => {
       start.readiness = {
@@ -228,22 +239,22 @@ await test('only staff who manage the client change what it sees', async () => {
     await assert.rejects(act(), refused(404));
 });
 
-await test('matching starts only when the agreed amount is recorded and the document verified', async () => {
+await test('releasing needs the agreed amount, the identity check and the first instalment; finding needs only the identity check', async () => {
   const [a] = ids(1) as [string];
   const one = { candidateIds: [a] };
   for (const readiness of [
     { agreementRecorded: false, verified: true },
     { agreementRecorded: true, verified: false },
+    { agreementRecorded: true, verified: true, feePaid: false },
     { agreementRecorded: false, verified: false },
   ]) {
     const { service, states } = fake({ states: { [a]: 'proposed' }, readiness });
-    await assert.rejects(service.generate(agent, client.id), refused(409, 'MATCHING_NOT_READY'));
     await assert.rejects(
       service.release(agent, client.id, one, 'c'),
       refused(409, 'MATCHING_NOT_READY'),
     );
     assert.equal(states.get(a), 'proposed');
-    // Removing a candidate and reading are not matching work.
+    // Removing and reading are not matching work.
     assert.equal((await service.remove(agent, client.id, one, 'c')).done.length, 1);
   }
   const ready = fake({ states: { [a]: 'proposed' } });

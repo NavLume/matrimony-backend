@@ -43,7 +43,7 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
       [id, `pay-${id.slice(0, 8)}`, `pay-${id.slice(0, 8)}.localhost`],
     );
   }
-  const account = async (role: 'member' | 'admin') => {
+  const account = async (role: 'member' | 'admin' | 'agent') => {
     const id = randomUUID();
     await operator.query(
       `INSERT INTO matrimony.accounts (id, agency_id, role, display_name, status, email, auth_issuer, auth_subject)
@@ -265,7 +265,7 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
           { amount: a.amount, stage: 'registration', paidOn: a.paidOn, method: 'bank' },
           'test',
         ),
-        rejectsWith('CLAIM_PENDING'),
+        rejectsWith('USE_PAYMENT_FLOW'),
       );
       const openLedger = await payment.ledger(member, { kind: 'own' });
       assert.equal(openLedger.total.paid, 0);
@@ -404,4 +404,184 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
     );
     assert.equal(outbox.rows.length, 2);
   });
+
+  await t.test(
+    'staff return or confirm exact claims and issue gapless receipts under concurrency',
+    async () => {
+      const agent = await account('agent');
+      const stranger = await account('agent');
+      const claimant = { ...(await account('member')), role: 'member' as const };
+      const assign = async (owner: string | null) => {
+        const profileId = await seedProfile(owner);
+        await operator.query(
+          'UPDATE matrimony.member_profiles SET assigned_agent_id = $3 WHERE agency_id = $1 AND id = $2',
+          [agencyId, profileId, agent.accountId],
+        );
+        const ledger = await payment.setFeePlan(admin, profileId, first, 'test');
+        return { profileId, request: ledger.requests[0]! };
+      };
+      const memberPlan = await assign(claimant.accountId);
+      const assistedPlans = await Promise.all([assign(null), assign(null)]);
+      const sendMember = (amount: number) =>
+        payment.submitClaim(
+          claimant,
+          memberPlan.request.id,
+          { method: 'bank_transfer', amount, submissionId: randomUUID() },
+          qr,
+          'image/png',
+          'test',
+        );
+      const sendStaff = (plan: typeof memberPlan) =>
+        payment.submitClaim(
+          agent,
+          plan.request.id,
+          { method: 'bangla_qr', submissionId: randomUUID() },
+          qr,
+          'image/png',
+          'test',
+          { kind: 'client', profileId: plan.profileId },
+        );
+      const approve = (
+        claim: Awaited<ReturnType<typeof sendStaff>>,
+        bankRef: string,
+        expected = first.beforeMatch,
+      ) => ({
+        kind: 'confirm' as const,
+        amount: expected,
+        submissionId: claim.submissionId,
+        bankRef,
+      });
+      await assert.rejects(sendStaff(memberPlan), rejectsWith('CLAIM_MEMBER_MUST_SUBMIT'));
+      const incorrect = await sendMember(first.beforeMatch - 1);
+      await assert.rejects(
+        payment.decideClaim(agent, incorrect.id, approve(incorrect, 'mismatch'), 'test'),
+        rejectsWith('CLAIM_AMOUNT_MISMATCH'),
+      );
+      await assert.rejects(
+        payment.decideClaim(
+          stranger,
+          incorrect.id,
+          {
+            kind: 'reject',
+            submissionId: incorrect.submissionId,
+            reason: 'Not my decision',
+          },
+          'test',
+        ),
+        rejectsWith('PROFILE_NOT_FOUND'),
+      );
+      const reason = 'The amount on the receipt does not match the instalment.';
+      await payment.decideClaim(
+        agent,
+        incorrect.id,
+        { kind: 'reject', submissionId: incorrect.submissionId, reason },
+        'test',
+      );
+      const reopened = await payment.ledger(claimant, { kind: 'own' });
+      assert.equal(reopened.claims[0]?.decisionNote, reason);
+      assert.equal(reopened.requests[0]?.status, 'open');
+      assert.equal(reopened.total.paid, 0);
+
+      const memberClaim = await sendMember(first.beforeMatch);
+      const returnedBySender = await sendStaff(assistedPlans[0]!);
+      await payment.decideClaim(
+        agent,
+        returnedBySender.id,
+        {
+          kind: 'reject',
+          submissionId: returnedBySender.submissionId,
+          reason: 'The receipt is unclear.',
+        },
+        'test',
+      );
+      const [staffA, staffB] = await Promise.all(assistedPlans.map(sendStaff));
+      assert.equal((await payment.pendingClaimCount(agent)).count, 3);
+      assert.equal((await payment.pendingClaims(admin, 0)).items.length, 3);
+      assert.deepEqual(await payment.pendingClaims(stranger, 0), { items: [], count: 0 });
+      assert.deepEqual(await payment.pendingClaims({ ...admin, agencyId: otherAgency }, 0), {
+        items: [],
+        count: 0,
+      });
+
+      const outcomes = await Promise.allSettled([
+        payment.decideClaim(agent, staffA!.id, approve(staffA!, 'BANK-A'), 'test'),
+        payment.decideClaim(admin, staffA!.id, approve(staffA!, 'BANK-A'), 'test'),
+        payment.decideClaim(agent, staffB!.id, approve(staffB!, 'BANK-B'), 'test'),
+      ]);
+      assert.equal(outcomes.filter((result) => result.status === 'fulfilled').length, 2);
+      const refusal = outcomes.find((result) => result.status === 'rejected');
+      assert.equal(refusal?.reason.code, 'CLAIM_ALREADY_DECIDED');
+      await assert.rejects(
+        payment.decideClaim(agent, memberClaim.id, approve(memberClaim, ' bank a '), 'test'),
+        rejectsWith('BANK_REFERENCE_USED'),
+      );
+      // Force a failure after reserving a number and writing the payment, before the transaction commits.
+      const rolledBack = new PaymentService(
+        {
+          inTransaction: (tenant, work) =>
+            paymentDb.inTransaction(tenant, (unit) =>
+              work({
+                ...unit,
+                notifyClaimDecision: async () => {
+                  throw new Error('Abort confirmation');
+                },
+              }),
+            ),
+        },
+        storage,
+        logger,
+      );
+      await assert.rejects(
+        rolledBack.decideClaim(agent, memberClaim.id, approve(memberClaim, 'BANK-C'), 'test'),
+        /Abort confirmation/,
+      );
+      assert.equal((await payment.pendingClaimCount(agent)).count, 1);
+      const done = await payment.decideClaim(
+        agent,
+        memberClaim.id,
+        approve(memberClaim, 'BANK-C'),
+        'test',
+      );
+      const confirmed = await payment.ledger(claimant, { kind: 'own' });
+      assert.equal(confirmed.requests[0]?.status, 'confirmed');
+      assert.equal(confirmed.payments[0]?.receipt?.number, 'R-000003');
+      assert.equal(confirmed.total.paid, first.beforeMatch);
+      assert.equal((await payment.pendingClaimCount(agent)).count, 0);
+      const paymentId = done.paymentId;
+      assert.ok(paymentId);
+      const numbers = await operator.query(
+        `SELECT p.receipt_no::int AS number, p.method, b.payment_id = p.id AS linked
+       FROM matrimony.client_payments p JOIN matrimony.bank_credits b ON (b.agency_id, b.id) = (p.agency_id, p.bank_credit_id)
+       WHERE p.agency_id = $1 ORDER BY p.receipt_no`,
+        [agencyId],
+      );
+      assert.deepEqual(numbers.rows, [
+        { number: 1, method: 'bangla_qr', linked: true },
+        { number: 2, method: 'bangla_qr', linked: true },
+        { number: 3, method: 'bank', linked: true },
+      ]);
+      for (const legacy of [
+        () => payment.voidPayment(admin, memberPlan.profileId, paymentId, 'Test refusal', 'test'),
+        () =>
+          payment.changeAmount(
+            admin,
+            memberPlan.profileId,
+            paymentId,
+            { amount: 1, reason: 'Test refusal' },
+            'test',
+          ),
+        () => payment.deletePayment(admin, memberPlan.profileId, paymentId, 'Test refusal', 'test'),
+      ])
+        await assert.rejects(legacy(), rejectsWith('PAYMENT_REVERSAL_REQUIRED'));
+      const notifications = await operator.query(
+        `SELECT template_key FROM matrimony.notifications WHERE agency_id = $1 AND recipient_account_id = $2
+        AND template_key IN ('payment.claim_rejected', 'payment.claim_confirmed') ORDER BY template_key`,
+        [agencyId, claimant.accountId],
+      );
+      assert.deepEqual(
+        notifications.rows.map((row) => row.template_key),
+        ['payment.claim_confirmed', 'payment.claim_rejected'],
+      );
+    },
+  );
 });

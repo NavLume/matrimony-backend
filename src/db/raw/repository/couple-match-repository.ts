@@ -108,6 +108,73 @@ export class CoupleMatchRepository {
     await tx.query(profileQueries.withdrawOpenRequests, [agencyId, profileId, 'interest.matched']);
   }
 
+  /**
+   * Opens the after-match request for a client who has a fee plan (a registration and a total agreement) and a
+   * success amount above zero, when none is open yet. Returns the new request's id, or null when there is nothing
+   * to open or the reference code was taken (the caller tries again with another).
+   */
+  async openSuccessRequest(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+    reference: string,
+    by: string,
+  ): Promise<string | null> {
+    const result = await tx.query(
+      `INSERT INTO matrimony.payment_requests (agency_id, profile_id, stage, amount, reference_code, created_by)
+       SELECT $1, $2, 'success', s.amount, $3, $4
+         FROM matrimony.client_agreements s
+        WHERE s.agency_id = $1 AND s.profile_id = $2 AND s.stage = 'success' AND s.amount > 0
+          AND EXISTS (SELECT 1 FROM matrimony.client_agreements r
+                       WHERE r.agency_id = $1 AND r.profile_id = $2 AND r.stage = 'registration')
+          AND EXISTS (SELECT 1 FROM matrimony.client_agreements t
+                       WHERE t.agency_id = $1 AND t.profile_id = $2 AND t.stage = 'total')
+          AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
+                           WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.stage = 'success' AND q.status <> 'cancelled')
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [agencyId, profileId, reference, by],
+    );
+    return (result.rows[0]?.id as string | undefined) ?? null;
+  }
+
+  async wantsSuccessRequest(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+  ): Promise<boolean> {
+    const result = await tx.query(
+      `SELECT 1 FROM matrimony.client_agreements s
+        WHERE s.agency_id = $1 AND s.profile_id = $2 AND s.stage = 'success' AND s.amount > 0
+          AND EXISTS (SELECT 1 FROM matrimony.client_agreements r WHERE r.agency_id = $1 AND r.profile_id = $2 AND r.stage = 'registration')
+          AND EXISTS (SELECT 1 FROM matrimony.client_agreements t WHERE t.agency_id = $1 AND t.profile_id = $2 AND t.stage = 'total')
+          AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
+                           WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.stage = 'success' AND q.status <> 'cancelled')`,
+      [agencyId, profileId],
+    );
+    return result.rows.length > 0;
+  }
+
+  async agencyAppCode(tx: Transaction, agencyId: string): Promise<string | null> {
+    const result = await tx.query('SELECT app_code FROM matrimony.agencies WHERE id = $1', [
+      agencyId,
+    ]);
+    return (result.rows[0]?.app_code as string | null) ?? null;
+  }
+
+  /** An undone match closes an after-match request nobody has paid or reported yet. */
+  async cancelOpenSuccessRequests(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+    by: string,
+  ) {
+    await tx.query(
+      `UPDATE matrimony.payment_requests SET status = 'cancelled', cancelled_by = $3, cancel_reason = 'match_undone'
+        WHERE agency_id = $1 AND profile_id = $2 AND stage = 'success' AND status = 'open'`,
+      [agencyId, profileId, by],
+    );
+  }
+
   /** Sets what a client agreed to pay as the success fee. */
   async setSuccessFee(
     tx: Transaction,

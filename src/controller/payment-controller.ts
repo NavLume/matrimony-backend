@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   MAX_INVOICE_BYTES,
@@ -6,6 +6,10 @@ import {
   CLAIM_HEADER,
   MAX_CLAIM_HEADER_BYTES,
   claimInputSchema,
+  confirmClaimSchema,
+  officePaymentSchema,
+  reversePaymentSchema,
+  rejectClaimSchema,
   agreementInputSchema,
   feePlanSchema,
   receivingAccountSchema,
@@ -16,7 +20,7 @@ import {
   voidInputSchema,
 } from '../bo/payment.js';
 import { AppError } from '../exception/app-error.js';
-import type { PaymentService } from '../service/payment-service.js';
+import type { PaymentService, PaymentTarget } from '../service/payment-service.js';
 import type { ProfileActor } from '../service/profile-service.js';
 import './context.js';
 
@@ -84,6 +88,11 @@ export function registerPaymentController(
     | 'changeAmount'
     | 'submitClaim'
     | 'claimReceiptFile'
+    | 'pendingClaims'
+    | 'pendingClaimCount'
+    | 'decideClaim'
+    | 'recordOfficePayment'
+    | 'reversePayment'
   >,
 ) {
   const actor = (req: {
@@ -94,6 +103,27 @@ export function registerPaymentController(
     role: req.principal!.role,
   });
   const upload = { rateLimit: { max: 20, timeWindow: 60000 } };
+  const submit = (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    requestId: string,
+    target: PaymentTarget,
+  ) => {
+    if (req.body === undefined || req.body === null)
+      throw new AppError(400, 'CLAIM_RECEIPT_REQUIRED');
+    if (!Buffer.isBuffer(req.body)) throw new AppError(415, 'CLAIM_RECEIPT_INVALID');
+    const input = claimInputSchema.parse(claimFields(req.headers[CLAIM_HEADER]));
+    reply.header('cache-control', 'private, no-store');
+    return payments.submitClaim(
+      actor(req),
+      requestId,
+      input,
+      req.body,
+      req.headers['content-type'] ?? '',
+      req.id,
+      target,
+    );
+  };
   const sendQr = async (reply: FastifyReply, requester: ProfileActor) =>
     sendInvoice(reply, {
       bytes: await payments.receivingQrFile(requester),
@@ -112,21 +142,8 @@ export function registerPaymentController(
   app.post(
     '/api/v1/me/payment-requests/:requestId/claims',
     { config: { ...memberOnly, ...upload }, bodyLimit: MAX_INVOICE_BYTES },
-    async (req, reply) => {
-      if (req.body === undefined || req.body === null)
-        throw new AppError(400, 'CLAIM_RECEIPT_REQUIRED');
-      if (!Buffer.isBuffer(req.body)) throw new AppError(415, 'CLAIM_RECEIPT_INVALID');
-      const input = claimInputSchema.parse(claimFields(req.headers[CLAIM_HEADER]));
-      reply.header('cache-control', 'private, no-store');
-      return payments.submitClaim(
-        actor(req),
-        requestParams.parse(req.params).requestId,
-        input,
-        req.body,
-        req.headers['content-type'] ?? '',
-        req.id,
-      );
-    },
+    async (req, reply) =>
+      submit(req, reply, requestParams.parse(req.params).requestId, { kind: 'own' }),
   );
   app.get(
     '/api/v1/me/payment-claims/:claimId/receipt',
@@ -182,6 +199,73 @@ export function registerPaymentController(
   );
 
   // ---- staff, for the clients they look after ----------------------------------------------
+  app.get('/api/v1/staff/payment-claims', { config: staffOnly }, async (req, reply) => {
+    const { offset } = z
+      .object({
+        status: z.literal('pending').optional(),
+        offset: z.coerce.number().int().min(0).max(2147483647).default(0),
+      })
+      .strict()
+      .parse(req.query);
+    reply.header('cache-control', 'private, no-store');
+    return payments.pendingClaims(actor(req), offset);
+  });
+  app.get('/api/v1/staff/payment-claims/count', { config: staffOnly }, async (req, reply) => {
+    reply.header('cache-control', 'private, no-store');
+    return payments.pendingClaimCount(actor(req));
+  });
+  app.post('/api/v1/staff/payment-claims/:claimId/confirm', { config: staffOnly }, async (req) =>
+    payments.decideClaim(
+      actor(req),
+      claimParams.parse(req.params).claimId,
+      { kind: 'confirm', ...confirmClaimSchema.parse(req.body) },
+      req.id,
+    ),
+  );
+  app.post(
+    '/api/v1/staff/clients/:profileId/payment-requests/:requestId/office-payment',
+    { config: staffOnly },
+    async (req) => {
+      const { profileId, requestId } = clientParams.extend(requestParams.shape).parse(req.params);
+      return payments.recordOfficePayment(
+        actor(req),
+        profileId,
+        requestId,
+        officePaymentSchema.parse(req.body),
+        req.id,
+      );
+    },
+  );
+  app.post(
+    '/api/v1/staff/clients/:profileId/payments/:paymentId/reverse',
+    { config: staffOnly },
+    async (req) => {
+      const { profileId, paymentId } = paymentParams.parse(req.params);
+      return payments.reversePayment(
+        actor(req),
+        profileId,
+        paymentId,
+        reversePaymentSchema.parse(req.body),
+        req.id,
+      );
+    },
+  );
+  app.post('/api/v1/staff/payment-claims/:claimId/reject', { config: staffOnly }, async (req) =>
+    payments.decideClaim(
+      actor(req),
+      claimParams.parse(req.params).claimId,
+      { kind: 'reject', ...rejectClaimSchema.parse(req.body) },
+      req.id,
+    ),
+  );
+  app.post(
+    '/api/v1/staff/clients/:profileId/payment-requests/:requestId/claims',
+    { config: { ...staffOnly, ...upload }, bodyLimit: MAX_INVOICE_BYTES },
+    async (req, reply) => {
+      const { profileId, requestId } = clientParams.extend(requestParams.shape).parse(req.params);
+      return submit(req, reply, requestId, { kind: 'client', profileId });
+    },
+  );
   app.get(
     '/api/v1/staff/clients/:profileId/payment-claims/:claimId/receipt',
     { config: staffOnly },

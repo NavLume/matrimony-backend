@@ -19,6 +19,7 @@ const profile = {
   fullName: 'Rahim Uddin',
   assignedAgentId: accountId,
   ownerAccountId: null,
+  serviceMode: 'assisted' as const,
 };
 const other = '22222222-2222-4222-8222-bbbbbbbbbbbb';
 const staff = (role: 'admin' | 'agent' = 'agent', id = accountId) => ({
@@ -336,39 +337,23 @@ await test('a file must start with the bytes of the type it claims', () => {
   assert.equal(invoiceTypeOf(pdf, 'text/html'), null);
 });
 
-await test('only the agent of the client, or an admin, can record; another agent finds nothing', async () => {
-  const { service, inserted, events } = fixture();
+await test('the old record route is closed: every new payment goes through the payment flow', async () => {
+  const { service, inserted } = fixture();
   const input = {
     stage: 'registration' as const,
     amount: 2000,
     paidOn: '2026-10-16',
     method: 'cash' as const,
   };
-  await service.record(staff(), profile.id, input, 'c1');
-  assert.equal(inserted.length, 1);
-  assert.deepEqual(events, ['payment.recorded']);
-  await service.record(staff('admin', other), profile.id, input, 'c2');
   await assert.rejects(
-    service.record(staff('agent', other), profile.id, input, 'c3'),
-    code(404, 'PROFILE_NOT_FOUND'),
+    service.record(staff(), profile.id, input, 'c1'),
+    code(409, 'USE_PAYMENT_FLOW'),
   );
   await assert.rejects(
-    service.record({ agencyId: agency, accountId: other, role: 'member' }, profile.id, input, 'c4'),
-    code(403, 'ROLE_FORBIDDEN'),
+    service.record(staff('admin', other), profile.id, input, 'c2'),
+    code(409, 'USE_PAYMENT_FLOW'),
   );
-});
-
-await test('a payment dated in the future is refused', async () => {
-  const { service } = fixture();
-  await assert.rejects(
-    service.record(
-      staff(),
-      profile.id,
-      { stage: 'registration', amount: 1, paidOn: '2030-01-01', method: 'cash' },
-      'c',
-    ),
-    code(400, 'INVALID_REQUEST'),
-  );
+  assert.equal(inserted.length, 0);
 });
 
 await test('the invoice is attached once, only when it is what it says it is', async () => {

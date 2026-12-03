@@ -54,7 +54,11 @@ function record(
 }
 
 /** An in-memory unit that remembers what was saved, so a test can see what a run decided. */
-function fake(client: ProfileRecord | null, pool: ProfileRecord[]) {
+function fake(
+  client: ProfileRecord | null,
+  pool: ProfileRecord[],
+  standing?: { agreementRecorded: boolean; feePaid: boolean; verified: boolean },
+) {
   const saved: ProposalRow[][] = [];
   const asked: { gender: string; limit: number }[] = [];
   const job = { claimed: false };
@@ -78,10 +82,12 @@ function fake(client: ProfileRecord | null, pool: ProfileRecord[]) {
     markReleased: async () => [],
     markRemoved: async () => [],
     readiness: async () => ({
-      ready: true,
+      ready: standing ? false : true,
       agreementRecorded: true,
+      feePaid: true,
       verified: true,
       override: null,
+      ...standing,
     }),
     setOverride: async () => {},
     ownProfile: async () => null,
@@ -265,4 +271,15 @@ await test('the scheduler does nothing before 2 am Bangladesh time and asks ever
   await new Promise((resolve) => setTimeout(resolve, 60));
   stop();
   assert.ok(new Set<string>(calls).has('a') && new Set<string>(calls).has('b'));
+});
+
+await test('finding candidates needs only the identity check; the fee comes before releasing', async () => {
+  const client = record(clientMan);
+  const unpaid = { agreementRecorded: true, feePaid: false, verified: true };
+  await fake(client, [record(doctorWoman)], unpaid).service.generate(agent, client.id);
+  const unverified = { agreementRecorded: true, feePaid: true, verified: false };
+  await assert.rejects(
+    fake(client, [record(doctorWoman)], unverified).service.generate(agent, client.id),
+    { code: 'MATCHING_NOT_READY' },
+  );
 });

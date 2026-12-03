@@ -212,7 +212,8 @@ export class PrivacyRepository {
     const paymentClaims = await many(
       `SELECT c.id, c.request_id AS "requestId", c.status, c.method, c.claimed_amount::integer AS amount,
               c.paid_on AS "paidOn", c.txn_ref AS "txnRef", c.receipt_mime AS "receiptMime",
-              c.receipt_size AS "receiptSize", c.submitted_at AS "submittedAt", c.updated_at AS "updatedAt"
+              c.receipt_size AS "receiptSize", c.submitted_at AS "submittedAt", c.updated_at AS "updatedAt",
+              c.decided_at AS "decidedAt", c.decision_note AS "decisionNote"
          FROM matrimony.payment_claims c
          JOIN matrimony.payment_requests r ON (r.agency_id, r.id) = (c.agency_id, c.request_id)
         WHERE r.agency_id = $1 AND r.profile_id = $2 AND c.status <> 'erased'

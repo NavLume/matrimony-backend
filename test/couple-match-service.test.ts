@@ -74,6 +74,11 @@ function setup(
       matched = false;
       calls.push(`undo:${matchId}:${by}:${reason}`);
     },
+    agencyAppCode: async () => 'MS',
+    wantsSuccessRequest: async () => false,
+    openSuccessRequest: async () => null,
+    cancelOpenSuccessRequests: async (_a: string, id: string) =>
+      void calls.push(`cancel-success:${id}`),
     reopenProfile: async (_a: string, id: string) => void calls.push(`reopen:${id}`),
     hideStoryOfMatch: async (_a: string, matchId: string) => void calls.push(`hide:${matchId}`),
     setStoryStatus: async (_a: string, id: string) =>
@@ -297,6 +302,8 @@ await test('a match can be undone with a reason: both clients reopen, the story 
     `undo:${ID(300)}:${ADMIN}:Families changed their minds`,
     `reopen:${A}`,
     `reopen:${B}`,
+    `cancel-success:${A}`,
+    `cancel-success:${B}`,
     `hide:${ID(300)}`,
   ]);
   assert.equal(events.at(-1)?.type, 'match.undone');

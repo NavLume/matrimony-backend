@@ -19,7 +19,7 @@ export type PaymentStage = (typeof PAYMENT_STAGES)[number];
 export const AGREEMENT_STAGES = ['registration', 'success', 'total'] as const;
 export type AgreementStage = (typeof AGREEMENT_STAGES)[number];
 export const PAYMENT_METHODS = ['cash', 'bank', 'bkash', 'other'] as const;
-export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number] | 'bangla_qr';
 
 export const MAX_PAYMENT_AMOUNT = 100_000_000;
 export const MAX_INVOICE_BYTES = 5 * 1024 * 1024;
@@ -122,11 +122,65 @@ export const claimInputSchema = z
   .strict();
 export type ClaimInput = z.output<typeof claimInputSchema>;
 
+const decisionVersion = { submissionId: z.uuid(fail('invalid')) };
+export const confirmClaimSchema = z
+  .object({
+    ...decisionVersion,
+    amount: amount(1),
+    bankRef: text(60).refine(
+      (value) =>
+        value === undefined ||
+        (!/[\p{Cc}\p{Cs}]/u.test(value) && value.replace(/[\s-]/g, '').length > 0),
+      fail('invalid'),
+    ),
+    creditedOn: z.iso.date(fail('invalid')).optional(),
+  })
+  .strict();
+export const reversePaymentSchema = z
+  .object({
+    reason: z
+      .string(fail('required'))
+      .trim()
+      .min(3, fail('tooShort'))
+      .max(300, fail('tooLong'))
+      .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value), fail('invalid')),
+    /** A refund: the money goes back, so the request is closed instead of asking for it again. */
+    refund: z.boolean().optional(),
+  })
+  .strict();
+export type ReversePaymentInput = z.output<typeof reversePaymentSchema>;
+
+export const officePaymentSchema = z
+  .object({ amount: amount(1), paidOn: z.iso.date(fail('invalid')).optional() })
+  .strict();
+export type OfficePaymentInput = z.output<typeof officePaymentSchema>;
+
+export const rejectClaimSchema = z
+  .object({
+    ...decisionVersion,
+    reason: z
+      .string(fail('required'))
+      .trim()
+      .min(3, fail('tooShort'))
+      .max(300, fail('tooLong'))
+      .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value), fail('invalid')),
+  })
+  .strict();
+export type ClaimDecision =
+  | ({ kind: 'confirm' } & z.output<typeof confirmClaimSchema>)
+  | ({ kind: 'reject' } & z.output<typeof rejectClaimSchema>);
+
+export interface StaffPaymentClaim {
+  claim: PaymentClaim;
+  request: PaymentRequest;
+  profile: { id: string; fullName: string; memberCode: string };
+}
+
 export interface PaymentClaim {
   id: string;
   requestId: string;
   status: 'pending' | 'confirmed' | 'rejected' | 'not_found';
-  method: ClaimInput['method'];
+  method: ClaimInput['method'] | 'cash';
   amount: number;
   paidOn: string;
   txnRef: string | null;
@@ -134,6 +188,7 @@ export interface PaymentClaim {
   submissionId: string;
   submittedAt: string;
   updatedAt: string;
+  decisionNote?: string;
 }
 
 export type ClaimReceipt = { key: string; mime: InvoiceType; size: number };
@@ -174,6 +229,7 @@ export interface PaymentRow {
   voided: { at: string; reason: string | null } | null;
   /** Changes to the amount, oldest first. Only the office sees them (a client gets an empty list). */
   amountChanges: AmountChange[];
+  receipt?: { number: string; referenceCode: string };
 }
 
 export interface AmountChange {

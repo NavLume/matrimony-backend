@@ -36,6 +36,10 @@ const BY_KIND: Record<string, Record<Locale, string>> = {
     bn: 'ওয়েবসাইট থেকে একটি নতুন অনুসন্ধান আপনার কাছে এসেছে।',
     en: 'A new website enquiry is yours.',
   },
+  'payment.claim_received': {
+    bn: 'যাচাইয়ের জন্য একটি পেমেন্টের রসিদ এসেছে।',
+    en: 'A payment receipt is ready for review.',
+  },
   'lead.overdue': {
     bn: 'একটি ওয়েবসাইট অনুসন্ধানে সময়মতো কল করা হয়নি।',
     en: 'A website enquiry has not been called in time.',

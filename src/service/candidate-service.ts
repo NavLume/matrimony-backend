@@ -189,7 +189,7 @@ export class CandidateService {
     this.requireStaff(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const client = await this.lockManaged(unit, actor, profileId);
-      await this.mustBeReady(unit, actor.agencyId, client.id);
+      await this.mustBeReady(unit, actor.agencyId, client.id, true);
       const { cap } = await this.settingsOf(unit, actor.agencyId, client.id);
       const room = cap - (await unit.releasedCount(actor.agencyId, client.id));
       const ready = await unit.releasable(actor.agencyId, client.id, input.candidateIds);
@@ -339,11 +339,22 @@ export class CandidateService {
     return client;
   }
 
-  private async mustBeReady(unit: CandidateUnit, agencyId: string, clientId: string) {
+  /**
+   * Finding candidates needs the identity check (or an admin's let-through). Releasing them also needs the first
+   * instalment confirmed (owner decision, 3 December 2026), so a client who has not paid sees nobody yet.
+   */
+  private async mustBeReady(
+    unit: CandidateUnit,
+    agencyId: string,
+    clientId: string,
+    forRelease = false,
+  ) {
     const state = await unit.readiness(agencyId, clientId);
-    if (!state.ready)
+    const ok = forRelease ? state.ready : state.verified || state.override !== null;
+    if (!ok)
       throw new AppError(409, 'MATCHING_NOT_READY', {
         agreementRecorded: state.agreementRecorded,
+        feePaid: state.feePaid,
         verified: state.verified,
       });
   }

@@ -169,6 +169,7 @@ export class CandidateRepository {
       | {
           verified: boolean;
           agreed: boolean;
+          fee_paid: boolean;
           matching_override_at: Date | null;
           matching_override_reason: string | null;
           override_by: string | null;
@@ -183,9 +184,11 @@ export class CandidateRepository {
       : null;
     const verified = row?.verified === true;
     const agreementRecorded = row?.agreed === true;
+    const feePaid = row?.fee_paid === true;
     return {
-      ready: (verified && agreementRecorded) || override !== null,
+      ready: (verified && agreementRecorded && feePaid) || override !== null,
       agreementRecorded,
+      feePaid,
       verified,
       override,
     };

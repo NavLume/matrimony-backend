@@ -112,6 +112,9 @@ export const NOTIFICATION_GROUP_KINDS: Record<
     'client_update',
     'lead_new',
     'payment_claim_received',
+    'payment_claim_confirmed',
+    'payment_claim_rejected',
+    'payment_reversed',
     'lead_callback',
     'lead_overdue',
     'pass_requested',
@@ -258,6 +261,9 @@ export type NotificationKind =
   /** Staff: a website enquiry was given to them (or, with no adviser, to every admin). `what` is its reference. */
   | 'lead_new'
   | 'payment_claim_received'
+  | 'payment_claim_confirmed'
+  | 'payment_claim_rejected'
+  | 'payment_reversed'
   /** Staff: a website visitor asked their adviser to call. `what` is the reference. */
   | 'lead_callback'
   /** Staff: an enquiry nobody has tried to call within the agency's time limit. `what` is the reference. */

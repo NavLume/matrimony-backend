@@ -17,6 +17,12 @@ export interface PaymentUnit {
   claimReceipt: PaymentRepositoryBound['claimReceipt'];
   saveClaim: PaymentRepositoryBound['saveClaim'];
   markClaimed: PaymentRepositoryBound['markClaimed'];
+  pendingClaims: PaymentRepositoryBound['pendingClaims'];
+  pendingClaimCount: PaymentRepositoryBound['pendingClaimCount'];
+  claimProfileId: PaymentRepositoryBound['claimProfileId'];
+  decideClaim: PaymentRepositoryBound['decideClaim'];
+  confirmPayment: PaymentRepositoryBound['confirmPayment'];
+  notifyClaimDecision: PaymentRepositoryBound['notifyClaimDecision'];
   isClaimReceiptCurrent: PaymentRepositoryBound['isClaimReceiptCurrent'];
   notifyClaim: PaymentRepositoryBound['notifyClaim'];
   agencyAppCode: PaymentRepositoryBound['agencyAppCode'];
@@ -31,6 +37,9 @@ export interface PaymentUnit {
   insertPayment: PaymentRepositoryBound['insertPayment'];
   setInvoice: PaymentRepositoryBound['setInvoice'];
   voidPayment: PaymentRepositoryBound['voidPayment'];
+  reversePayment: PaymentRepositoryBound['reversePayment'];
+  notifyReversal: PaymentRepositoryBound['notifyReversal'];
+  confirmCash: PaymentRepositoryBound['confirmCash'];
   deletePayment: PaymentRepositoryBound['deletePayment'];
   changeAmount: PaymentRepositoryBound['changeAmount'];
   appendEvent(event: WorkflowEvent): Promise<void>;
@@ -65,6 +74,12 @@ export class PaymentDbService {
       claimReceipt: (...a) => repo.claimReceipt(tx, ...a),
       saveClaim: (...a) => repo.saveClaim(tx, ...a),
       markClaimed: (...a) => repo.markClaimed(tx, ...a),
+      pendingClaims: (...a) => repo.pendingClaims(tx, ...a),
+      pendingClaimCount: (...a) => repo.pendingClaimCount(tx, ...a),
+      claimProfileId: (...a) => repo.claimProfileId(tx, ...a),
+      decideClaim: (...a) => repo.decideClaim(tx, ...a),
+      confirmPayment: (...a) => repo.confirmPayment(tx, ...a),
+      notifyClaimDecision: (...a) => repo.notifyClaimDecision(tx, ...a),
       isClaimReceiptCurrent: (...a) => repo.isClaimReceiptCurrent(tx, ...a),
       notifyClaim: (...a) => repo.notifyClaim(tx, ...a),
       agencyAppCode: (...a) => repo.agencyAppCode(tx, ...a),
@@ -79,6 +94,9 @@ export class PaymentDbService {
       insertPayment: (...a) => repo.insertPayment(tx, ...a),
       setInvoice: (...a) => repo.setInvoice(tx, ...a),
       voidPayment: (...a) => repo.voidPayment(tx, ...a),
+      reversePayment: (...a) => repo.reversePayment(tx, ...a),
+      notifyReversal: (...a) => repo.notifyReversal(tx, ...a),
+      confirmCash: (...a) => repo.confirmCash(tx, ...a),
       deletePayment: (...a) => repo.deletePayment(tx, ...a),
       changeAmount: (...a) => repo.changeAmount(tx, ...a),
       appendEvent: (event) => this.events.append(tx, event),

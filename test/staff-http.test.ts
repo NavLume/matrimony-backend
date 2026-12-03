@@ -156,12 +156,14 @@ async function setup(role: 'admin' | 'agent' | 'member' = 'agent') {
       readiness: record('candidates.readiness', {
         ready: false,
         agreementRecorded: true,
+        feePaid: true,
         verified: false,
         override: null,
       }),
       overrideReadiness: record('candidates.overrideReadiness', {
         ready: true,
         agreementRecorded: false,
+        feePaid: true,
         verified: false,
         override: { at: '2026-10-20T00:00:00.000Z', reason: 'Known family', by: 'Admin' },
       }),

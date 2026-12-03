@@ -22,6 +22,9 @@ import {
   type PaymentRow,
   type ClaimInput,
   type ClaimReceipt,
+  type ClaimDecision,
+  type OfficePaymentInput,
+  type ReversePaymentInput,
 } from '../bo/payment.js';
 import type { PaymentProfile } from '../db/raw/repository/payment-repository.js';
 import type { PaymentDbService, PaymentUnit } from '../db/service/payment-db-service.js';
@@ -42,6 +45,10 @@ type EventType = Extract<
   | 'payment.request_created'
   | 'payment.claim_created'
   | 'payment.claim_replaced'
+  | 'payment.claim_confirmed'
+  | 'payment.claim_rejected'
+  | 'payment.office_payment'
+  | 'payment.reversed'
   | 'payment.request_amount_changed'
   | 'payment.request_cancelled'
   | 'payment.receiving_account_changed'
@@ -154,37 +161,26 @@ export class PaymentService {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
       const { agencyId, accountId } = actor;
       const previous = await unit.agreements(agencyId, profile.id);
-      const request = (await unit.requests(agencyId, profile.id)).find(
-        (row) => row.stage === 'registration' && row.status !== 'cancelled',
+      // The after-match request opens when the client is marked matched; once matched, it follows the plan too.
+      const createdBefore = await this.syncRequest(
+        unit,
+        actor,
+        profile,
+        'registration',
+        plan.beforeMatch,
+        true,
+        correlationId,
       );
-      const needsRequest = !request && plan.beforeMatch > 0;
-      if (request && request.amount !== plan.beforeMatch) {
-        if (
-          request.status !== 'open' ||
-          !(await unit.changeOpenRequest(agencyId, request.id, plan.beforeMatch, accountId))
-        )
-          throw new AppError(409, 'AMOUNT_LOCKED');
-        const type =
-          plan.beforeMatch === 0 ? 'payment.request_cancelled' : 'payment.request_amount_changed';
-        await unit.appendEvent(this.event(type, actor, request.id, correlationId));
-      } else if (needsRequest) {
-        const letters = (await unit.agencyAppCode(agencyId))?.replace(/[^A-Z]/g, '').slice(0, 2);
-        const prefix = letters?.length === 2 ? letters : 'PY';
-        let requestId: string | null = null;
-        for (let attempt = 0; attempt < 12 && !requestId; attempt++) {
-          requestId = await unit.createRequest(
-            agencyId,
-            profile.id,
-            plan.beforeMatch,
-            `${prefix}-${this.referenceDigits()}`,
-            accountId,
-          );
-        }
-        if (!requestId) throw new AppError(503, 'PAYMENT_REFERENCE_UNAVAILABLE');
-        await unit.appendEvent(
-          this.event('payment.request_created', actor, requestId, correlationId),
-        );
-      }
+      const createdAfter = await this.syncRequest(
+        unit,
+        actor,
+        profile,
+        'success',
+        plan.afterMatch,
+        profile.status === 'matched',
+        correlationId,
+      );
+      const needsRequest = createdBefore || createdAfter;
 
       const amounts = [
         ['registration', plan.beforeMatch],
@@ -198,6 +194,132 @@ export class PaymentService {
         await unit.appendEvent(
           this.event('payment.agreement_set', actor, profile.id, correlationId),
         );
+      return this.read(unit, actor, profile, true);
+    });
+  }
+
+  /**
+   * Brings a stage's request in line with the plan: an open one takes the new amount (zero closes it), a claimed or
+   * confirmed one cannot change (409 AMOUNT_LOCKED), and a missing one is opened when `create` and the amount is
+   * above zero. Returns whether a request was opened.
+   */
+  private async syncRequest(
+    unit: PaymentUnit,
+    actor: ProfileActor,
+    profile: PaymentProfile,
+    stage: 'registration' | 'success',
+    amount: number,
+    create: boolean,
+    correlationId: string,
+  ): Promise<boolean> {
+    const { agencyId, accountId } = actor;
+    const request = (await unit.requests(agencyId, profile.id)).find(
+      (row) => row.stage === stage && row.status !== 'cancelled',
+    );
+    if (request && request.amount !== amount) {
+      if (
+        request.status !== 'open' ||
+        !(await unit.changeOpenRequest(agencyId, request.id, amount, accountId))
+      )
+        throw new AppError(409, 'AMOUNT_LOCKED');
+      const type = amount === 0 ? 'payment.request_cancelled' : 'payment.request_amount_changed';
+      await unit.appendEvent(this.event(type, actor, request.id, correlationId));
+      return false;
+    }
+    if (request || amount <= 0 || !create) return false;
+    const letters = (await unit.agencyAppCode(agencyId))?.replace(/[^A-Z]/g, '').slice(0, 2);
+    const prefix = letters?.length === 2 ? letters : 'PY';
+    let requestId: string | null = null;
+    for (let attempt = 0; attempt < 12 && !requestId; attempt++) {
+      requestId = await unit.createRequest(
+        agencyId,
+        profile.id,
+        amount,
+        `${prefix}-${this.referenceDigits()}`,
+        accountId,
+        stage,
+      );
+    }
+    if (!requestId) throw new AppError(503, 'PAYMENT_REFERENCE_UNAVAILABLE');
+    await unit.appendEvent(this.event('payment.request_created', actor, requestId, correlationId));
+    return true;
+  }
+
+  /**
+   * Cash taken in the office. The client's agent (or an admin) records it and it is confirmed in the same action,
+   * with a numbered receipt; nobody else has to approve it (owner decision, 3 December 2026). It cannot be edited,
+   * only reversed with a reason.
+   */
+  async recordOfficePayment(
+    actor: ProfileActor,
+    profileId: string,
+    requestId: string,
+    input: OfficePaymentInput,
+    correlationId: string,
+  ) {
+    if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const request = (await unit.requests(actor.agencyId, profile.id)).find(
+        (row) => row.id === requestId,
+      );
+      if (!request) throw new AppError(404, 'PAYMENT_REQUEST_NOT_FOUND');
+      if (request.status === 'claimed') throw new AppError(409, 'CLAIM_PENDING');
+      if (request.status !== 'open') throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+      if (input.amount !== request.amount) throw new AppError(409, 'CLAIM_AMOUNT_MISMATCH');
+      const today = dhakaDate.format(this.now());
+      const paidOn = input.paidOn ?? today;
+      if (paidOn > today)
+        throw new AppError(400, 'INVALID_REQUEST', {
+          fields: [{ path: 'paidOn', code: 'invalid' }],
+        });
+      const done = await unit.confirmCash(
+        actor.agencyId,
+        profile.id,
+        request,
+        actor.accountId,
+        actor.role as 'agent' | 'admin',
+        paidOn,
+      );
+      if (!done) throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+      await unit.appendEvent(
+        this.event('payment.office_payment', actor, done.paymentId, correlationId),
+      );
+      await unit.notifyClaimDecision(actor.agencyId, profile, done.claimId, true);
+      return this.read(unit, actor, profile, true);
+    });
+  }
+
+  /**
+   * Corrects a payment that was confirmed by mistake, or gives money back. A reason is always required. The payment
+   * stays on record, marked cancelled; its request is open again (or closed, for a refund), the client's matching
+   * is held until it is paid again, and the client, their agent and the admins are told.
+   */
+  async reversePayment(
+    actor: ProfileActor,
+    profileId: string,
+    paymentId: string,
+    input: ReversePaymentInput,
+    correlationId: string,
+  ) {
+    if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const found = await unit.payment(actor.agencyId, profile.id, paymentId);
+      if (!found) throw new AppError(404, 'PAYMENT_NOT_FOUND');
+      if (!found.row.receipt) throw new AppError(409, 'PAYMENT_NOT_FROM_FLOW');
+      if (found.row.voided) throw new AppError(409, 'PAYMENT_ALREADY_VOIDED');
+      const reversed = await unit.reversePayment(
+        actor.agencyId,
+        profile.id,
+        paymentId,
+        actor.accountId,
+        input.reason,
+        input.refund === true,
+      );
+      if (!reversed) throw new AppError(409, 'PAYMENT_ALREADY_VOIDED');
+      await unit.appendEvent(this.event('payment.reversed', actor, paymentId, correlationId));
+      await unit.notifyReversal(actor.agencyId, profile, paymentId, actor.accountId);
       return this.read(unit, actor, profile, true);
     });
   }
@@ -288,9 +410,10 @@ export class PaymentService {
     bytes: Buffer,
     mime: string,
     correlationId: string,
+    target: PaymentTarget = { kind: 'own' },
   ) {
     const attempt = await this.db.inTransaction(actor.agencyId, (unit) =>
-      this.claimAttempt(unit, actor, requestId, input),
+      this.claimAttempt(unit, actor, target, requestId, input),
     );
     const type = INVOICE_TYPES.find((candidate) => candidate === mime.trim().toLowerCase());
     if (!bytes.length) throw new AppError(400, 'CLAIM_RECEIPT_REQUIRED');
@@ -317,6 +440,7 @@ export class PaymentService {
         const { profile, request, current } = await this.claimAttempt(
           unit,
           actor,
+          target,
           requestId,
           input,
           true,
@@ -337,6 +461,7 @@ export class PaymentService {
           actor.agencyId,
           requestId,
           actor.accountId,
+          actor.role as 'member' | 'agent' | 'admin',
           { ...input, amount: input.amount ?? request.amount, paidOn },
           receipt,
         );
@@ -380,11 +505,14 @@ export class PaymentService {
   private async claimAttempt(
     unit: PaymentUnit,
     actor: ProfileActor,
+    target: PaymentTarget,
     requestId: string,
     input: ClaimInput,
     lock = false,
   ) {
-    const profile = await this.profileOf(unit, actor, { kind: 'own' }, lock);
+    const profile = await this.profileOf(unit, actor, target, lock);
+    if (target.kind === 'client' && (profile.ownerAccountId || profile.serviceMode !== 'assisted'))
+      throw new AppError(409, 'CLAIM_MEMBER_MUST_SUBMIT');
     const request = (await unit.requests(actor.agencyId, profile.id)).find(
       (row) => row.id === requestId,
     );
@@ -404,6 +532,82 @@ export class PaymentService {
     )
       throw new AppError(409, 'CLAIM_CHANGED');
     return { profile, request, current };
+  }
+
+  async pendingClaims(actor: ProfileActor, offset: number) {
+    if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
+    const assignedTo = actor.role === 'admin' ? null : actor.accountId;
+    return this.db.inTransaction(actor.agencyId, async (unit) => ({
+      items: await unit.pendingClaims(actor.agencyId, assignedTo, offset),
+      count: await unit.pendingClaimCount(actor.agencyId, assignedTo),
+    }));
+  }
+
+  async pendingClaimCount(actor: ProfileActor) {
+    if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => ({
+      count: await unit.pendingClaimCount(
+        actor.agencyId,
+        actor.role === 'admin' ? null : actor.accountId,
+      ),
+    }));
+  }
+
+  async decideClaim(
+    actor: ProfileActor,
+    claimId: string,
+    decision: ClaimDecision,
+    correlationId: string,
+  ) {
+    if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const { agencyId, accountId } = actor;
+      const profileId = await unit.claimProfileId(agencyId, claimId);
+      if (!profileId) throw new AppError(404, 'PAYMENT_CLAIM_NOT_FOUND');
+      // Take the same lock as submission, fee changes and erasure before reading the current receipt.
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const found = await unit.claimReceipt(agencyId, profile.id, claimId);
+      if (!found) throw new AppError(404, 'PAYMENT_CLAIM_NOT_FOUND');
+      const { claim } = found;
+      if (claim.status !== 'pending') throw new AppError(409, 'CLAIM_ALREADY_DECIDED');
+      if (claim.submissionId !== decision.submissionId) throw new AppError(409, 'CLAIM_CHANGED');
+      const request = (await unit.requests(agencyId, profile.id)).find(
+        (item) => item.id === claim.requestId,
+      );
+      if (request?.status !== 'claimed') throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+
+      let paymentId: string | null = null;
+      if (decision.kind === 'confirm') {
+        if (decision.amount !== request.amount || decision.amount !== claim.amount)
+          throw new AppError(409, 'CLAIM_AMOUNT_MISMATCH');
+        if (decision.creditedOn && decision.creditedOn > dhakaDate.format(this.now()))
+          throw new AppError(400, 'INVALID_REQUEST', {
+            fields: [{ path: 'creditedOn', code: 'invalid' }],
+          });
+        paymentId = await unit.confirmPayment(
+          agencyId,
+          profile.id,
+          request,
+          claim,
+          accountId,
+          decision,
+        );
+        if (!paymentId) throw new AppError(409, 'BANK_REFERENCE_USED');
+      }
+      if (!(await unit.decideClaim(agencyId, claim, decision, accountId)))
+        throw new AppError(409, 'CLAIM_ALREADY_DECIDED');
+      const confirmed = decision.kind === 'confirm';
+      await unit.appendEvent(
+        this.event(
+          confirmed ? 'payment.claim_confirmed' : 'payment.claim_rejected',
+          actor,
+          claim.id,
+          correlationId,
+        ),
+      );
+      await unit.notifyClaimDecision(agencyId, profile, claim.id, confirmed);
+      return { paymentId };
+    });
   }
 
   async claimReceiptFile(actor: ProfileActor, target: PaymentTarget, claimId: string) {
@@ -432,37 +636,12 @@ export class PaymentService {
     input: PaymentInput,
     correlationId: string,
   ): Promise<PaymentRow> {
-    // A day ahead is allowed, for the difference between a phone's clock and the server's.
-    const latest = new Date(this.now().getTime() + 24 * 3600 * 1000).toISOString().slice(0, 10);
-    if (Number.isNaN(Date.parse(input.paidOn)) || input.paidOn > latest)
-      throw new AppError(400, 'INVALID_REQUEST', { fields: [{ path: 'paidOn', code: 'invalid' }] });
-    return this.db.inTransaction(actor.agencyId, async (unit) => {
-      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
-      const requests = await unit.requests(actor.agencyId, profile.id);
-      if (requests.some((request) => request.stage === input.stage && request.status === 'claimed'))
-        throw new AppError(409, 'CLAIM_PENDING');
-      if (
-        input.connectionId &&
-        !(await unit.acceptedFor(actor.agencyId, profile.id, input.connectionId))
-      )
-        throw new AppError(422, 'CONNECTION_NOT_ACCEPTED');
-      const id = this.newId();
-      await unit.insertPayment(actor.agencyId, {
-        id,
-        profileId: profile.id,
-        stage: input.stage,
-        amount: input.amount,
-        paidOn: input.paidOn,
-        method: input.method,
-        reference: input.reference ?? null,
-        note: input.note ?? null,
-        interestId: input.connectionId ?? null,
-        receivedBy: actor.accountId,
-      });
-      await unit.appendEvent(this.event('payment.recorded', actor, id, correlationId));
-      const found = await unit.payment(actor.agencyId, profile.id, id);
-      return found!.row;
-    });
+    // Every new payment goes through the payment flow (fee plan, request, receipt, confirmation or office cash).
+    void actor;
+    void profileId;
+    void input;
+    void correlationId;
+    throw new AppError(409, 'USE_PAYMENT_FLOW');
   }
 
   /** Attaches the invoice file to a payment, once. */
@@ -548,6 +727,7 @@ export class PaymentService {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId });
       const found = await unit.payment(actor.agencyId, profile.id, paymentId);
       if (!found) throw new AppError(404, 'PAYMENT_NOT_FOUND');
+      if (found.row.receipt) throw new AppError(409, 'PAYMENT_REVERSAL_REQUIRED');
       if (!(await unit.voidPayment(actor.agencyId, paymentId, actor.accountId, reason)))
         throw new AppError(409, 'PAYMENT_ALREADY_VOIDED');
       await unit.appendEvent(this.event('payment.voided', actor, paymentId, correlationId));
@@ -571,6 +751,9 @@ export class PaymentService {
     if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
     const { ledger, invoiceKey } = await this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId });
+      const found = await unit.payment(actor.agencyId, profile.id, paymentId);
+      if (!found) throw new AppError(404, 'PAYMENT_NOT_FOUND');
+      if (found.row.receipt) throw new AppError(409, 'PAYMENT_REVERSAL_REQUIRED');
       const deleted = await unit.deletePayment(
         actor.agencyId,
         profile.id,
@@ -613,6 +796,7 @@ export class PaymentService {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId });
       const found = await unit.payment(actor.agencyId, profile.id, paymentId);
       if (!found) throw new AppError(404, 'PAYMENT_NOT_FOUND');
+      if (found.row.receipt) throw new AppError(409, 'PAYMENT_REVERSAL_REQUIRED');
       if (found.row.voided) throw new AppError(409, 'PAYMENT_VOIDED');
       if (found.row.amount === input.amount) throw new AppError(409, 'AMOUNT_UNCHANGED');
       if (

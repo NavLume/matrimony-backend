@@ -1006,6 +1006,7 @@ paths:
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
         '404': { description: 'PAYMENT_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: A confirmed claim requires reversal (PAYMENT_REVERSAL_REQUIRED). }
   /api/v1/staff/clients/{profileId}/decline-patterns:
     get:
       tags: [Declines]
@@ -1952,6 +1953,190 @@ paths:
             image/png: { schema: { type: string, format: binary } }
         '404': { description: No accessible receipt. }
 
+  /api/v1/staff/payment-claims:
+    get:
+      tags: [Payments]
+      summary: List payments awaiting manual review
+      description: Assigned clients only for agents. All of this agency's clients for admins.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending] } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 2147483647, default: 0 } }
+      responses:
+        '200':
+          description: Up to 50 pending claims, oldest first, and their total count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, count]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/StaffPaymentClaim' } }
+                  count: { type: integer }
+
+  /api/v1/staff/payment-claims/count:
+    get:
+      tags: [Payments]
+      summary: Count the pending claims visible to the signed-in staff member
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Count of claims waiting for review.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count]
+                properties:
+                  count: { type: integer }
+
+  /api/v1/staff/payment-claims/{claimId}/confirm:
+    post:
+      tags: [Payments]
+      summary: Confirm an exact bank credit manually
+      description: Verify only the submitted version. The actual bank credit must equal the claimed and requested amounts.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: claimId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [submissionId, amount]
+              properties:
+                submissionId: { type: string, format: uuid }
+                amount: { type: integer, minimum: 1, maximum: 100000000 }
+                bankRef: { type: string, maxLength: 60 }
+                creditedOn: { type: string, format: date, description: Optional bank credit date in Asia/Dhaka. }
+      responses:
+        '200':
+          description: Confirmed and a numbered receipt is available.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/PaymentClaimDecision' } }
+        '404': { description: No accessible claim. }
+        '409': { description: Claim already decided, proof changed, amount mismatch, closed request or bank reference already used. }
+
+  /api/v1/staff/payment-claims/{claimId}/reject:
+    post:
+      tags: [Payments]
+      summary: Return a pending claim with a reason
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: claimId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [submissionId, reason]
+              properties:
+                submissionId: { type: string, format: uuid }
+                reason: { type: string, minLength: 3, maxLength: 300, description: Shown to the member. }
+      responses:
+        '200':
+          description: Returned. The request is open for a new claim.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/PaymentClaimDecision' } }
+        '404': { description: No accessible claim. }
+        '409': { description: Claim already decided, proof changed or request closed. }
+
+  /api/v1/staff/clients/{profileId}/payment-requests/{requestId}/office-payment:
+    post:
+      tags: [Payments]
+      summary: Record and confirm cash taken in the office
+      description: |
+        The client's agent or an admin records the cash and it is confirmed in the same action, with a numbered
+        receipt. Nobody else has to approve it. It cannot be edited, only reversed. The amount must equal the
+        request's amount (409 `CLAIM_AMOUNT_MISMATCH`); the request must be open (409 `CLAIM_PENDING` when a claim is
+        waiting, `CLAIM_REQUEST_CLOSED` otherwise). The date defaults to today in Dhaka and may not be in the future.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [amount]
+              properties:
+                amount: { type: integer, minimum: 1 }
+                paidOn: { type: string, format: date }
+      responses:
+        '200':
+          description: The client's ledger.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/PaymentLedger' } }
+        '404': { description: No accessible client or request. }
+        '409': { description: See the description. }
+
+  /api/v1/staff/clients/{profileId}/payments/{paymentId}/reverse:
+    post:
+      tags: [Payments]
+      summary: Reverse a payment made through the payment flow
+      description: |
+        The client's agent or an admin, with a reason. The payment stays on record, marked cancelled. Its request is
+        open again, or closed when `refund` is true. Matching is held until the first instalment is paid again. The
+        client, their agent and the admins are told. 409 `PAYMENT_NOT_FROM_FLOW` for an older payment and
+        `PAYMENT_ALREADY_VOIDED` the second time.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 300 }
+                refund: { type: boolean }
+      responses:
+        '200':
+          description: The client's ledger.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/PaymentLedger' } }
+        '404': { description: No accessible client or payment. }
+        '409': { description: See the description. }
+
+  /api/v1/staff/clients/{profileId}/payment-requests/{requestId}/claims:
+    post:
+      tags: [Payments]
+      summary: Submit a payment receipt for an assisted client without a login
+      description: Raw receipt body and X-Payment-Claim header as on the member route. Available to the assigned agent and admins.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+        - name: X-Payment-Claim
+          in: header
+          required: true
+          description: Unpadded base64url UTF-8 PaymentClaimFields. Sensitive. Exclude from logs.
+          schema: { type: string, minLength: 1, maxLength: 1024, pattern: '^[A-Za-z0-9_-]+$' }
+      requestBody:
+        required: true
+        content:
+          application/pdf: { schema: { type: string, format: binary } }
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+      responses:
+        '200':
+          description: The pending claim.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/PaymentClaim' } }
+        '404': { description: No accessible request. }
+        '409': { description: The member must submit their own claim, the request is closed or the proof changed. }
+
   /api/v1/staff/clients/{profileId}/payment-claims/{claimId}/receipt:
     get:
       tags: [Payments]
@@ -2004,9 +2189,9 @@ paths:
         '404': { $ref: '#/components/responses/TenantNotFound' }
     post:
       tags: [Payments]
-      summary: Record a payment received in the office
+      summary: Closed. Every new payment goes through the payment flow (409 `USE_PAYMENT_FLOW`)
       description: |
-        Admin or the client's agent. The amount is in whole taka. The date may not be in the future.
+        Kept only so older apps get a clear refusal. Admin or the client's agent. The amount is in whole taka. The date may not be in the future.
         For a success fee, `connectionId` may name the accepted proposal it came from (422
         `CONNECTION_NOT_ACCEPTED` otherwise). Attach the invoice with the next call.
       security:
@@ -2286,6 +2471,7 @@ paths:
       description: |
         The earlier amount stays in the change history (who, when, why) and every total follows the new
         amount. 409 `PAYMENT_VOIDED` for a cancelled payment, 409 `AMOUNT_UNCHANGED` for the same amount.
+        Payments confirmed through a claim return 409 `PAYMENT_REVERSAL_REQUIRED`.
       security:
         - bearerAuth: []
       parameters:
@@ -2339,7 +2525,7 @@ paths:
               schema: { $ref: '#/components/schemas/PaymentLedger' }
         '403': { $ref: '#/components/responses/Error403' }
         '404': { $ref: '#/components/responses/TenantNotFound' }
-        '409': { description: Already cancelled. }
+        '409': { description: Already cancelled or confirmed through a claim (PAYMENT_REVERSAL_REQUIRED). }
 
   /api/v1/admin/reports/summary:
     get:
@@ -8420,7 +8606,14 @@ components:
         stage: { type: string, enum: [registration, success] }
         amount: { type: integer, description: Whole taka. }
         paidOn: { type: string, format: date }
-        method: { type: string, enum: [cash, bank, bkash, other] }
+        method: { type: string, enum: [cash, bank, bkash, other, bangla_qr] }
+        receipt:
+          description: Numbered receipt for a payment confirmed through a claim.
+          type: object
+          required: [number, referenceCode]
+          properties:
+            number: { type: string }
+            referenceCode: { type: string }
         reference: { type: [string, 'null'] }
         note: { type: [string, 'null'] }
         connection:
@@ -9552,6 +9745,25 @@ components:
         submissionId: { type: string, format: uuid }
         submittedAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        decisionNote: { type: string, description: Reason shown to the member for a returned claim. }
+    PaymentClaimDecision:
+      type: object
+      required: [paymentId]
+      properties:
+        paymentId: { type: [string, 'null'], format: uuid }
+    StaffPaymentClaim:
+      type: object
+      required: [claim, request, profile]
+      properties:
+        claim: { $ref: '#/components/schemas/PaymentClaim' }
+        request: { $ref: '#/components/schemas/PaymentRequest' }
+        profile:
+          type: object
+          required: [id, memberCode, fullName]
+          properties:
+            id: { type: string, format: uuid }
+            memberCode: { type: string }
+            fullName: { type: string }
     ReceivingAccountDetails:
       type: object
       required: [accountName, bank, branch, accountNumber, routingNumber]
@@ -11307,9 +11519,10 @@ components:
     MatchingReadiness:
       type: object
       additionalProperties: false
-      required: [ready, agreementRecorded, verified, override]
+      required: [ready, agreementRecorded, feePaid, verified, override]
       properties:
-        ready: { type: boolean, description: 'Both steps done, or an admin let the client through.' }
+        feePaid: { type: boolean, description: 'The first instalment is confirmed, or there is none to pay. Needed to release candidates, not to find them.' }
+        ready: { type: boolean, description: 'Identity verified, a fee agreed and the first instalment paid, or an admin let the client through.' }
         agreementRecorded: { type: boolean, description: 'The agreed registration amount is recorded.' }
         verified: { type: boolean, description: 'The identity document is verified.' }
         override:
@@ -11685,6 +11898,9 @@ components:
                 client_update,
                 lead_new,
                 payment_claim_received,
+                payment_claim_confirmed,
+                payment_claim_rejected,
+                payment_reversed,
                 lead_callback,
                 lead_overdue,
                 pass_requested,
