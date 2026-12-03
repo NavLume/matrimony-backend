@@ -33,7 +33,7 @@ A **white-label, multi-tenant matrimony platform for Bangladeshi marriage agenci
 | Repo                 | GitHub                                              | Stack                                                                                                                                                                                        |
 | -------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `backend` (this one) | `shammya/matrimony-backend`                         | Node 24, TypeScript (strict), Fastify, PostgreSQL 17 with row-level security, Redis (sessions and one-time codes), MongoDB (event copy, optional), `sharp` for photos, S3-compatible storage |
-| `frontend`           | `shammya/launchpad-mvp` (branch `nextjs-migration`) | Next.js 16 (App Router), TypeScript, Tailwind 4, shadcn/ui, next-intl, TanStack Query, React Hook Form + Zod, Vitest, Playwright                                                             |
+| `frontend`           | `shammya/launchpad-mvp` (branch `main`) | Next.js 16 (App Router), TypeScript, Tailwind 4, shadcn/ui, next-intl, TanStack Query, React Hook Form + Zod, Vitest, Playwright                                                             |
 
 The two repos sit **side by side** (for example `…/matromony/backend` and `…/matromony/frontend`). The frontend generates its API types from `backend/docs/api/openapi.yaml`, so they must be next to each other.
 
