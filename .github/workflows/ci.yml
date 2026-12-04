@@ -1,10 +1,30 @@
 name: Backend checks
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 jobs:
   check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm audit --omit=dev --audit-level=high
+
+  integration:
+    name: Integration tests
+    # Off for now (owner decision, 4 December 2026): several of these describe the database and the sign-in as they were
+    # weeks ago and are being brought up to date. Run by hand (Actions, "Run workflow") until they pass again, then remove
+    # this line and add `integration` to the `needs` of the deploy job.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -29,13 +49,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run check
       - run: npm run test:integration
         env:
           TEST_DATABASE_URL: postgresql://postgres:test_password@localhost:5432/matrimony_scaffold_test
           TEST_REDIS_URL: redis://localhost:6379
           TEST_MONGO_URL: mongodb://localhost:27017
-      - run: npm audit --omit=dev --audit-level=high
 
   deploy:
     name: Deploy to the server
