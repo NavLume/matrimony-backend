@@ -1,3 +1,4 @@
+import { paidToward } from '../query/fee-share.js';
 import type { Transaction } from '../../config/database.js';
 import type { AdminStory } from '../../../bo/success-story.js';
 import { profileQueries } from '../query/profile.js';
@@ -122,15 +123,17 @@ export class CoupleMatchRepository {
   ): Promise<string | null> {
     const result = await tx.query(
       `INSERT INTO matrimony.payment_requests (agency_id, profile_id, stage, amount, reference_code, created_by)
-       SELECT $1, $2, 'success', s.amount, $3, $4
+       SELECT $1, $2, 'success', s.amount - ${paidToward('success', '$1', '$2')}, $3, $4
          FROM matrimony.client_agreements s
-        WHERE s.agency_id = $1 AND s.profile_id = $2 AND s.stage = 'success' AND s.amount > 0
+        WHERE s.agency_id = $1 AND s.profile_id = $2 AND s.stage = 'success'
+          AND s.amount > ${paidToward('success', '$1', '$2')}
           AND EXISTS (SELECT 1 FROM matrimony.client_agreements r
                        WHERE r.agency_id = $1 AND r.profile_id = $2 AND r.stage = 'registration')
           AND EXISTS (SELECT 1 FROM matrimony.client_agreements t
                        WHERE t.agency_id = $1 AND t.profile_id = $2 AND t.stage = 'total')
           AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
-                           WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.stage = 'success' AND q.status <> 'cancelled')
+                           WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.stage = 'success'
+                             AND q.status IN ('open', 'claimed'))
        ON CONFLICT DO NOTHING RETURNING id`,
       [agencyId, profileId, reference, by],
     );
@@ -144,11 +147,13 @@ export class CoupleMatchRepository {
   ): Promise<boolean> {
     const result = await tx.query(
       `SELECT 1 FROM matrimony.client_agreements s
-        WHERE s.agency_id = $1 AND s.profile_id = $2 AND s.stage = 'success' AND s.amount > 0
+        WHERE s.agency_id = $1 AND s.profile_id = $2 AND s.stage = 'success'
+          AND s.amount > ${paidToward('success', '$1', '$2')}
           AND EXISTS (SELECT 1 FROM matrimony.client_agreements r WHERE r.agency_id = $1 AND r.profile_id = $2 AND r.stage = 'registration')
           AND EXISTS (SELECT 1 FROM matrimony.client_agreements t WHERE t.agency_id = $1 AND t.profile_id = $2 AND t.stage = 'total')
           AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
-                           WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.stage = 'success' AND q.status <> 'cancelled')`,
+                           WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.stage = 'success'
+                             AND q.status IN ('open', 'claimed'))`,
       [agencyId, profileId],
     );
     return result.rows.length > 0;

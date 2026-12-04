@@ -8,9 +8,10 @@ import {
   MAX_INVOICE_BYTES,
   MAX_RECEIVING_QR_BYTES,
   PAYMENT_STAGES,
-  canReadReceivingAccount,
+  MAX_PENDING_OTHER_PAYMENTS,
   hasFeePlan,
   type AgreementStage,
+  type Allocation,
   type AmountChangeInput,
   type InvoiceType,
   type FeePlan,
@@ -24,6 +25,8 @@ import {
   type ClaimReceipt,
   type ClaimDecision,
   type OfficePaymentInput,
+  type ReceivedMoneyInput,
+  type RequestStage,
   type ReversePaymentInput,
 } from '../bo/payment.js';
 import type { PaymentProfile } from '../db/raw/repository/payment-repository.js';
@@ -51,6 +54,7 @@ type EventType = Extract<
   | 'payment.reversed'
   | 'payment.request_amount_changed'
   | 'payment.request_cancelled'
+  | 'payment.allocated'
   | 'payment.receiving_account_changed'
   | 'payment.receiving_qr_changed'
 >;
@@ -70,6 +74,14 @@ export function invoiceTypeOf(bytes: Buffer, declared: string): InvoiceType | nu
   return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) ? type : null;
 }
 
+/** How much of a payment counts for a fee: what staff placed, or the instalment it was asked for. */
+const shareOf = (payment: PaymentRow, stage: 'registration' | 'success') =>
+  payment.allocation
+    ? payment.allocation[stage === 'registration' ? 'beforeMatch' : 'afterMatch']
+    : payment.stage === stage
+      ? payment.amount
+      : 0;
+
 /** The ledger of a client: what was agreed, what was paid, and what is left, for each stage. */
 export function ledgerOf(
   profile: Pick<PaymentProfile, 'id' | 'memberCode' | 'fullName'>,
@@ -77,16 +89,16 @@ export function ledgerOf(
   payments: readonly PaymentRow[],
   showReasons: boolean,
 ): PaymentLedger {
+  const live = payments.filter((p) => !p.voided);
   const stages = {} as PaymentLedger['stages'];
   for (const stage of PAYMENT_STAGES) {
-    const paid = payments
-      .filter((p) => p.stage === stage && !p.voided)
-      .reduce((sum, p) => sum + p.amount, 0);
+    const paid = live.reduce((sum, p) => sum + shareOf(p, stage), 0);
     const agreed = agreements.get(stage) ?? null;
     stages[stage] = { agreed, paid, balance: agreed === null ? null : agreed - paid };
   }
-  const paidAll = payments.filter((p) => !p.voided).reduce((sum, p) => sum + p.amount, 0);
+  const paidAll = live.reduce((sum, p) => sum + p.amount, 0);
   const agreedTotal = agreements.get('total') ?? null;
+  const unassigned = paidAll - stages.registration.paid - stages.success.paid;
   return {
     profile: { id: profile.id, memberCode: profile.memberCode, fullName: profile.fullName },
     stages,
@@ -95,6 +107,7 @@ export function ledgerOf(
       paid: paidAll,
       balance: agreedTotal === null ? null : agreedTotal - paidAll,
     },
+    unassigned,
     // The reason a payment was cancelled is for the office; the client only sees that it was.
     // The history of changes to an amount is for the office too; the client sees the amount as it now stands.
     payments: payments.map((p) =>
@@ -161,27 +174,17 @@ export class PaymentService {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
       const { agencyId, accountId } = actor;
       const previous = await unit.agreements(agencyId, profile.id);
-      // The after-match request opens when the client is marked matched; once matched, it follows the plan too.
-      const createdBefore = await this.syncRequest(
-        unit,
-        actor,
-        profile,
-        'registration',
-        plan.beforeMatch,
-        true,
-        correlationId,
-      );
-      const createdAfter = await this.syncRequest(
-        unit,
-        actor,
-        profile,
-        'success',
-        plan.afterMatch,
-        profile.status === 'matched',
-        correlationId,
-      );
-      const needsRequest = createdBefore || createdAfter;
-
+      const requests = await unit.requests(agencyId, profile.id);
+      // A fee the client has just reported paying cannot change until that receipt is decided.
+      for (const [stage, amount] of [
+        ['registration', plan.beforeMatch],
+        ['success', plan.afterMatch],
+      ] as const)
+        if (
+          previous.get(stage) !== amount &&
+          requests.some((row) => row.stage === stage && row.status === 'claimed')
+        )
+          throw new AppError(409, 'AMOUNT_LOCKED');
       const amounts = [
         ['registration', plan.beforeMatch],
         ['success', plan.afterMatch],
@@ -190,7 +193,8 @@ export class PaymentService {
       const changes = amounts.filter(([stage, amount]) => previous.get(stage) !== amount);
       for (const [stage, amount] of changes)
         await unit.setAgreement(agencyId, profile.id, stage, amount, accountId);
-      if (changes.length || needsRequest)
+      const asked = await this.reconcile(unit, actor, profile, correlationId);
+      if (changes.length || asked)
         await unit.appendEvent(
           this.event('payment.agreement_set', actor, profile.id, correlationId),
         );
@@ -199,41 +203,141 @@ export class PaymentService {
   }
 
   /**
-   * Brings a stage's request in line with the plan: an open one takes the new amount (zero closes it), a claimed or
-   * confirmed one cannot change (409 AMOUNT_LOCKED), and a missing one is opened when `create` and the amount is
-   * above zero. Returns whether a request was opened.
+   * Where a confirmed payment goes, as the client's agent (or an admin) decides: any part to the fee before a
+   * match and any part to the fee after one, now or later. A fee never takes more than was agreed for it.
    */
-  private async syncRequest(
+  async allocatePayment(
+    actor: ProfileActor,
+    profileId: string,
+    paymentId: string,
+    input: Allocation,
+    correlationId: string,
+  ) {
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const ledger = await this.planned(unit, actor, profile);
+      const payment = ledger.payments.find((row) => row.id === paymentId && !row.voided);
+      if (!payment) throw new AppError(404, 'PAYMENT_NOT_FOUND');
+      if (input.beforeMatch + input.afterMatch > payment.amount)
+        throw new AppError(409, 'ALLOCATION_EXCEEDS_PAYMENT');
+      for (const [stage, next] of [
+        ['registration', input.beforeMatch],
+        ['success', input.afterMatch],
+      ] as const) {
+        const { agreed, paid } = ledger.stages[stage];
+        const now = shareOf(payment, stage);
+        if (next > now && paid - now + next > (agreed ?? 0))
+          throw new AppError(409, 'ALLOCATION_EXCEEDS_FEE');
+      }
+      await unit.setAllocation(
+        actor.agencyId,
+        payment.id,
+        input.beforeMatch,
+        input.afterMatch,
+        actor.accountId,
+      );
+      await unit.appendEvent(this.event('payment.allocated', actor, payment.id, correlationId));
+      await this.reconcile(unit, actor, profile, correlationId);
+      return this.read(unit, actor, profile, true);
+    });
+  }
+
+  /** "Fully paid": puts the unassigned money onto both fees at once, when it covers everything still due. */
+  async markPaidInFull(actor: ProfileActor, profileId: string, correlationId: string) {
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const ledger = await this.planned(unit, actor, profile);
+      const due = {
+        registration: Math.max(ledger.stages.registration.balance ?? 0, 0),
+        success: Math.max(ledger.stages.success.balance ?? 0, 0),
+      };
+      if (due.registration + due.success === 0) throw new AppError(409, 'ALREADY_PAID_IN_FULL');
+      if (ledger.unassigned < due.registration + due.success)
+        throw new AppError(409, 'NOT_ENOUGH_UNASSIGNED');
+      for (const payment of [...ledger.payments].reverse()) {
+        if (payment.voided) continue;
+        let free = payment.amount - shareOf(payment, 'registration') - shareOf(payment, 'success');
+        const registration = Math.min(free, due.registration);
+        free -= registration;
+        const success = Math.min(free, due.success);
+        if (!registration && !success) continue;
+        due.registration -= registration;
+        due.success -= success;
+        await unit.setAllocation(
+          actor.agencyId,
+          payment.id,
+          shareOf(payment, 'registration') + registration,
+          shareOf(payment, 'success') + success,
+          actor.accountId,
+        );
+        await unit.appendEvent(this.event('payment.allocated', actor, payment.id, correlationId));
+      }
+      await this.reconcile(unit, actor, profile, correlationId);
+      return this.read(unit, actor, profile, true);
+    });
+  }
+
+  /** The ledger of a client who has a fee plan; money cannot be placed before there is one. */
+  private async planned(unit: PaymentUnit, actor: ProfileActor, profile: PaymentProfile) {
+    const agreements = await unit.agreements(actor.agencyId, profile.id);
+    if (!hasFeePlan(agreements)) throw new AppError(409, 'FEE_PLAN_REQUIRED');
+    return ledgerOf(profile, agreements, await unit.payments(actor.agencyId, profile.id), true);
+  }
+
+  /**
+   * Brings each fee's waiting request in line with what is still due: an open one takes that amount (nothing due
+   * closes it), a claimed one is left for its decision, and a missing one is opened when `create`. The after-match
+   * fee is only asked for once the client is matched. Returns whether anything changed.
+   */
+  private async reconcile(
     unit: PaymentUnit,
     actor: ProfileActor,
     profile: PaymentProfile,
-    stage: 'registration' | 'success',
-    amount: number,
-    create: boolean,
     correlationId: string,
+    create = true,
   ): Promise<boolean> {
     const { agencyId, accountId } = actor;
-    const request = (await unit.requests(agencyId, profile.id)).find(
-      (row) => row.stage === stage && row.status !== 'cancelled',
-    );
-    if (request && request.amount !== amount) {
-      if (
-        request.status !== 'open' ||
-        !(await unit.changeOpenRequest(agencyId, request.id, amount, accountId))
-      )
-        throw new AppError(409, 'AMOUNT_LOCKED');
-      const type = amount === 0 ? 'payment.request_cancelled' : 'payment.request_amount_changed';
-      await unit.appendEvent(this.event(type, actor, request.id, correlationId));
-      return false;
+    const agreements = await unit.agreements(agencyId, profile.id);
+    if (!hasFeePlan(agreements)) return false;
+    const ledger = ledgerOf(profile, agreements, await unit.payments(agencyId, profile.id), true);
+    const requests = await unit.requests(agencyId, profile.id);
+    let changed = false;
+    for (const stage of PAYMENT_STAGES) {
+      const due = Math.max(ledger.stages[stage].balance ?? 0, 0);
+      const waiting = requests.find(
+        (row) => row.stage === stage && (row.status === 'open' || row.status === 'claimed'),
+      );
+      if (waiting?.status === 'claimed') continue;
+      if (waiting) {
+        if (waiting.amount === due) continue;
+        if (!(await unit.changeOpenRequest(agencyId, waiting.id, due, accountId))) continue;
+        const type = due === 0 ? 'payment.request_cancelled' : 'payment.request_amount_changed';
+        await unit.appendEvent(this.event(type, actor, waiting.id, correlationId));
+        changed = true;
+      } else if (create && due > 0 && (stage === 'registration' || profile.status === 'matched')) {
+        await this.openRequest(unit, actor, profile.id, stage, due, correlationId);
+        changed = true;
+      }
     }
-    if (request || amount <= 0 || !create) return false;
+    return changed;
+  }
+
+  private async openRequest(
+    unit: PaymentUnit,
+    actor: ProfileActor,
+    profileId: string,
+    stage: RequestStage,
+    amount: number,
+    correlationId: string,
+  ): Promise<string> {
+    const { agencyId, accountId } = actor;
     const letters = (await unit.agencyAppCode(agencyId))?.replace(/[^A-Z]/g, '').slice(0, 2);
     const prefix = letters?.length === 2 ? letters : 'PY';
     let requestId: string | null = null;
     for (let attempt = 0; attempt < 12 && !requestId; attempt++) {
       requestId = await unit.createRequest(
         agencyId,
-        profile.id,
+        profileId,
         amount,
         `${prefix}-${this.referenceDigits()}`,
         accountId,
@@ -242,7 +346,7 @@ export class PaymentService {
     }
     if (!requestId) throw new AppError(503, 'PAYMENT_REFERENCE_UNAVAILABLE');
     await unit.appendEvent(this.event('payment.request_created', actor, requestId, correlationId));
-    return true;
+    return requestId;
   }
 
   /**
@@ -295,6 +399,59 @@ export class PaymentService {
    * stays on record, marked cancelled; its request is open again (or closed, for a refund), the client's matching
    * is held until it is paid again, and the client, their agent and the admins are told.
    */
+  /**
+   * Money staff took in the office that nobody asked for first: before a fee is agreed, or all of it at once.
+   * It is confirmed at once with a numbered receipt, and waits for staff to place it toward a fee.
+   */
+  async recordReceivedMoney(
+    actor: ProfileActor,
+    profileId: string,
+    input: ReceivedMoneyInput,
+    correlationId: string,
+  ) {
+    if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      // The same submission sent again (a lost answer) records nothing more.
+      if (await unit.hasSubmission(actor.agencyId, profile.id, input.submissionId))
+        return this.read(unit, actor, profile, true);
+      const today = dhakaDate.format(this.now());
+      const paidOn = input.paidOn ?? today;
+      if (paidOn > today)
+        throw new AppError(400, 'INVALID_REQUEST', {
+          fields: [{ path: 'paidOn', code: 'invalid' }],
+        });
+      const id = await this.openRequest(
+        unit,
+        actor,
+        profile.id,
+        'other',
+        input.amount,
+        correlationId,
+      );
+      const request = (await unit.requests(actor.agencyId, profile.id)).find(
+        (row) => row.id === id,
+      );
+      const done =
+        request &&
+        (await unit.confirmCash(
+          actor.agencyId,
+          profile.id,
+          request,
+          actor.accountId,
+          actor.role as 'agent' | 'admin',
+          paidOn,
+          input.submissionId,
+        ));
+      if (!done) throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+      await unit.appendEvent(
+        this.event('payment.office_payment', actor, done.paymentId, correlationId),
+      );
+      await unit.notifyClaimDecision(actor.agencyId, profile, done.claimId, true);
+      return this.read(unit, actor, profile, true);
+    });
+  }
+
   async reversePayment(
     actor: ProfileActor,
     profileId: string,
@@ -320,6 +477,8 @@ export class PaymentService {
       if (!reversed) throw new AppError(409, 'PAYMENT_ALREADY_VOIDED');
       await unit.appendEvent(this.event('payment.reversed', actor, paymentId, correlationId));
       await unit.notifyReversal(actor.agencyId, profile, paymentId, actor.accountId);
+      // A refunded fee is not asked for again.
+      await this.reconcile(unit, actor, profile, correlationId, input.refund !== true);
       return this.read(unit, actor, profile, true);
     });
   }
@@ -381,8 +540,7 @@ export class PaymentService {
       throw new AppError(403, 'ROLE_FORBIDDEN');
     const key = await this.db.inTransaction(actor.agencyId, async (unit) => {
       if (actor.role === 'member') {
-        const profile = await this.profileOf(unit, actor, { kind: 'own' });
-        if (!canReadReceivingAccount(await unit.requests(actor.agencyId, profile.id))) return null;
+        await this.profileOf(unit, actor, { kind: 'own' });
       }
       const { details, qrKey } = await unit.receivingAccount(actor.agencyId);
       return actor.role === 'admin' || details ? qrKey : null;
@@ -403,9 +561,10 @@ export class PaymentService {
       );
   }
 
+  /** `requestId` null: the member's own payment, which opens its request together with the receipt. */
   async submitClaim(
     actor: ProfileActor,
-    requestId: string,
+    requestId: string | null,
     input: ClaimInput,
     bytes: Buffer,
     mime: string,
@@ -453,16 +612,24 @@ export class PaymentService {
           throw new AppError(400, 'INVALID_REQUEST', {
             fields: [{ path: 'paidOn', code: 'invalid' }],
           });
+        const amount = input.amount ?? request?.amount;
+        if (!amount) throw new AppError(400, 'CLAIM_FIELDS_INVALID');
+        const id =
+          request?.id ??
+          (await this.openRequest(unit, actor, profile.id, 'other', amount, correlationId));
         if (current)
           previousKey = (await unit.claimReceipt(actor.agencyId, profile.id, current.id))?.key;
-        else if (!(await unit.markClaimed(actor.agencyId, requestId)))
+        else if (!(await unit.markClaimed(actor.agencyId, id)))
           throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+        // The member's own payment has no agreed amount: its request follows the receipt that replaces it.
+        if (request?.stage === 'other' && amount !== request.amount)
+          await unit.setClaimedAmount(actor.agencyId, id, amount);
         const claim = await unit.saveClaim(
           actor.agencyId,
-          requestId,
+          id,
           actor.accountId,
           actor.role as 'member' | 'agent' | 'admin',
-          { ...input, amount: input.amount ?? request.amount, paidOn },
+          { ...input, amount, paidOn },
           receipt,
         );
         await unit.appendEvent(
@@ -506,13 +673,28 @@ export class PaymentService {
     unit: PaymentUnit,
     actor: ProfileActor,
     target: PaymentTarget,
-    requestId: string,
+    requestId: string | null,
     input: ClaimInput,
     lock = false,
   ) {
     const profile = await this.profileOf(unit, actor, target, lock);
     if (target.kind === 'client' && (profile.ownerAccountId || profile.serviceMode !== 'assisted'))
       throw new AppError(409, 'CLAIM_MEMBER_MUST_SUBMIT');
+    if (requestId === null) {
+      const claims = await unit.claims(actor.agencyId, profile.id);
+      // The same submission sent again (a lost answer) returns what was stored.
+      const current = claims.find((row) => row.submissionId === input.submissionId);
+      if (!current) {
+        const own = new Set(
+          (await unit.requests(actor.agencyId, profile.id))
+            .filter((row) => row.stage === 'other' && row.status === 'claimed')
+            .map((row) => row.id),
+        );
+        if (own.size >= MAX_PENDING_OTHER_PAYMENTS)
+          throw new AppError(409, 'TOO_MANY_PENDING_PAYMENTS');
+      }
+      return { profile, request: null, current };
+    }
     const request = (await unit.requests(actor.agencyId, profile.id)).find(
       (row) => row.id === requestId,
     );
@@ -606,6 +788,7 @@ export class PaymentService {
         ),
       );
       await unit.notifyClaimDecision(agencyId, profile, claim.id, confirmed);
+      await this.reconcile(unit, actor, profile, correlationId);
       return { paymentId };
     });
   }
@@ -825,10 +1008,8 @@ export class PaymentService {
     const requests = await unit.requests(actor.agencyId, profile.id);
     const claims = await unit.claims(actor.agencyId, profile.id);
     const ledger = { ...ledgerOf(profile, agreements, payments, showReasons), requests, claims };
-    const account =
-      showReasons || canReadReceivingAccount(requests)
-        ? await unit.receivingAccount(actor.agencyId)
-        : null;
+    // A member may pay at any time, so the account to pay into is always theirs to read.
+    const account = await unit.receivingAccount(actor.agencyId);
     return showReasons
       ? { ...ledger, receivingAccountConfigured: Boolean(account?.details) }
       : {

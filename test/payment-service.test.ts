@@ -69,12 +69,19 @@ function fixture() {
     requests: async () => requests.map((request) => ({ ...request })),
     claims: async () => [],
     agencyAppCode: async () => 'M2S3',
-    createRequest: async (_a: string, _id: string, amount: number, referenceCode: string) => {
+    createRequest: async (
+      _a: string,
+      _id: string,
+      amount: number,
+      referenceCode: string,
+      _by: string,
+      stage: PaymentRequest['stage'] = 'registration',
+    ) => {
       if (requests.some((request) => request.referenceCode === referenceCode)) return null;
       const id = String(requests.length + 1);
       requests.unshift({
         id,
-        stage: 'registration',
+        stage,
         status: 'open',
         amount,
         referenceCode,
@@ -117,6 +124,9 @@ function fixture() {
       stored[0]!.amount = amount;
       return true;
     },
+    setAllocation: async (_a: string, id: string, beforeMatch: number, afterMatch: number) => {
+      stored.find((payment) => payment.id === id)!.allocation = { beforeMatch, afterMatch };
+    },
     appendEvent: async (event: { type: string }) => {
       events.push(event.type);
     },
@@ -144,6 +154,7 @@ function fixture() {
     files,
     stored,
     requests,
+    unit,
     setKey: (key: string | null) => (invoiceKey = key),
   };
 }
@@ -151,7 +162,8 @@ function fixture() {
 const pdf = Buffer.from('%PDF-1.4 test');
 
 await test('fee plan creates, updates and cancels one request without reusing a reference', async () => {
-  const { service, events } = fixture();
+  const { service, events, stored } = fixture();
+  stored.length = 0;
   const save = (beforeMatch: number) =>
     service.setFeePlan(staff(), profile.id, { beforeMatch, afterMatch: 100000 }, 'test');
   const created = await save(50000);
@@ -183,10 +195,12 @@ await test('validates whole taka and the total and allows either instalment to b
 });
 
 await test('locked requests and legacy writes cannot move a fee plan; other actors cannot write it', async () => {
-  const { service, requests } = fixture();
+  const { service, requests, stored } = fixture();
+  stored.length = 0;
   const plan = { beforeMatch: 5000, afterMatch: 2000 };
   await service.setFeePlan(staff(), profile.id, plan, 'test');
-  for (const status of ['claimed', 'confirmed'] as const) {
+  // Only a payment waiting to be decided locks its fee; a confirmed one does not.
+  for (const status of ['claimed'] as const) {
     requests[0]!.status = status;
     await assert.rejects(
       service.setFeePlan(staff(), profile.id, { ...plan, beforeMatch: 0 }, 'test'),
@@ -273,12 +287,13 @@ await test('receiving information is conditional and the stored QR preserves pix
   const raw16 = (image: Buffer) =>
     sharp(image).toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer();
   assert.deepEqual(await raw16(wideQr), await raw16(wideImage));
+  // With nothing asked for, the member may still pay: the account and the QR stay readable.
   requests[0]!.status = 'confirmed';
-  assert.equal(
+  assert.deepEqual(
     ((await service.ledger(member, own)) as { receivingAccount?: unknown }).receivingAccount,
-    null,
+    { ...details, hasQr: true },
   );
-  await assert.rejects(service.receivingQrFile(member), code(404, 'RECEIVING_QR_NOT_FOUND'));
+  assert.deepEqual(await service.receivingQrFile(member), await service.receivingQrFile(admin));
   await assert.rejects(
     service.receivingQrFile({ ...member, role: 'guardian' }),
     code(403, 'ROLE_FORBIDDEN'),
@@ -478,5 +493,97 @@ await test('a new amount is whole taka within range and needs a reason of a few 
   assert.equal(
     amountChangeSchema.safeParse({ amount: 100, reason: 'Entered wrongly' }).success,
     true,
+  );
+});
+
+await test('money waits until staff put it to a fee, any way they choose', async () => {
+  const { service, stored, requests } = fixture();
+  stored.length = 0;
+  stored.push(
+    row({ stage: 'other', amount: 50000, allocation: { beforeMatch: 0, afterMatch: 0 } }),
+  );
+  const planned = await service.setFeePlan(
+    staff(),
+    profile.id,
+    { beforeMatch: 50000, afterMatch: 50000 },
+    'test',
+  );
+  // Nothing is placed by itself: the fee before a match is still asked for.
+  assert.equal(planned.unassigned, 50000);
+  assert.equal(planned.total.balance, 50000);
+  assert.equal(requests[0]?.status, 'open');
+  const after = await service.allocatePayment(
+    staff(),
+    profile.id,
+    'p1',
+    { beforeMatch: 0, afterMatch: 50000 },
+    'test',
+  );
+  assert.equal(after.stages.success.paid, 50000);
+  assert.equal(after.stages.registration.paid, 0);
+  assert.equal(after.unassigned, 0);
+  const moved = await service.allocatePayment(
+    staff(),
+    profile.id,
+    'p1',
+    { beforeMatch: 50000, afterMatch: 0 },
+    'test',
+  );
+  assert.equal(moved.stages.registration.balance, 0);
+  assert.equal(requests[0]?.status, 'cancelled');
+  await assert.rejects(
+    service.allocatePayment(
+      staff(),
+      profile.id,
+      'p1',
+      { beforeMatch: 50000, afterMatch: 1 },
+      'test',
+    ),
+    code(409, 'ALLOCATION_EXCEEDS_PAYMENT'),
+  );
+  await assert.rejects(
+    service.markPaidInFull(staff(), profile.id, 'test'),
+    code(409, 'NOT_ENOUGH_UNASSIGNED'),
+  );
+  stored.push(
+    row({ id: 'p2', stage: 'other', amount: 60000, allocation: { beforeMatch: 0, afterMatch: 0 } }),
+  );
+  const full = await service.markPaidInFull(staff(), profile.id, 'test');
+  assert.equal(full.stages.success.balance, 0);
+  assert.equal(full.unassigned, 10000);
+});
+
+await test('money taken in the office without a request is recorded once and left to be placed', async () => {
+  const { service, events, requests, unit } = fixture();
+  const taken: { amount: number; submissionId?: string }[] = [];
+  Object.assign(unit, {
+    hasSubmission: async (...a: unknown[]) => taken.some((row) => row.submissionId === a[2]),
+    confirmCash: async (...a: unknown[]) => {
+      const request = a[2] as PaymentRequest;
+      taken.push({ amount: request.amount, submissionId: a[6] as string });
+      return { paymentId: 'p2', claimId: 'c1' };
+    },
+    notifyClaimDecision: async () => {},
+  });
+  const input = { amount: 50000, submissionId: '33333333-3333-4333-8333-333333333333' };
+  await service.recordReceivedMoney(staff(), profile.id, input, 'test');
+  await service.recordReceivedMoney(staff(), profile.id, input, 'test');
+  assert.equal(taken.length, 1);
+  assert.equal(taken[0]!.amount, 50000);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]!.stage, 'other');
+  assert.ok(events.includes('payment.office_payment'));
+  await assert.rejects(
+    service.recordReceivedMoney(
+      staff(),
+      profile.id,
+      { ...input, submissionId: '44444444-4444-4444-8444-444444444444', paidOn: '2026-10-18' },
+      'test',
+    ),
+    code(400, 'INVALID_REQUEST'),
+  );
+  await assert.rejects(
+    service.recordReceivedMoney({ ...staff(), role: 'member' }, profile.id, input, 'test'),
+    code(403, 'ROLE_FORBIDDEN'),
   );
 });

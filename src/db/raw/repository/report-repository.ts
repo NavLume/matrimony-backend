@@ -1,3 +1,4 @@
+import { paidToward } from '../query/fee-share.js';
 import type {
   AgentReport,
   CancelledPayment,
@@ -188,7 +189,7 @@ export class ReportRepository {
     );
     return (result.rows as Row[]).map((r) => ({
       month: r.month as string,
-      stage: r.stage as 'registration' | 'success',
+      stage: r.stage as 'registration' | 'success' | 'other',
       total: num(r.total),
     }));
   }
@@ -376,7 +377,7 @@ export class ReportRepository {
         fullName: r.full_name as string,
       },
       agentName: (r.agent_name as string | null) ?? null,
-      stage: r.stage as 'registration' | 'success',
+      stage: r.stage as 'registration' | 'success' | 'other',
       amount: num(r.amount),
       paidOn: r.paid_on as string,
       method: r.method as string,
@@ -406,13 +407,11 @@ export class ReportRepository {
     filter: { text: string | null; matched: boolean | null },
     page: { limit: number; after: { createdAt: string; id: string } | null },
   ): Promise<(SuccessfulConnection & { position: string })[]> {
-    const money = (alias: string, stage: string, kind: 'agreed' | 'paid') =>
+    const money = (alias: string, stage: 'registration' | 'success', kind: 'agreed' | 'paid') =>
       kind === 'agreed'
         ? `coalesce((SELECT sum(g.amount) FROM matrimony.client_agreements g
                       WHERE g.agency_id = i.agency_id AND g.profile_id = ${alias}.id AND g.stage = '${stage}'), 0)::bigint`
-        : `coalesce((SELECT sum(c.amount) FROM matrimony.client_payments c
-                      WHERE c.agency_id = i.agency_id AND c.profile_id = ${alias}.id AND c.stage = '${stage}'
-                        AND c.voided_at IS NULL), 0)::bigint`;
+        : `${paidToward(stage, 'i.agency_id', `${alias}.id`)}::bigint`;
     const result = await tx.query(
       `SELECT i.id, i.created_at, i.responded_at, ${POSITION('i.responded_at')} AS position,
               (i.sender_contact_consent_at IS NOT NULL) AS a_shared, (i.recipient_contact_consent_at IS NOT NULL) AS b_shared,

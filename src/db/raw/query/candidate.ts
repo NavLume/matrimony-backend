@@ -1,3 +1,4 @@
+import { paidToward } from './fee-share.js';
 import { PREFERENCE_COLUMNS, PROFILE_COLUMNS } from './profile-columns.js';
 
 // A profile with its partner preferences in one row, so a candidate can be scored without a second
@@ -20,13 +21,11 @@ const WITH_PREFERENCES = `SELECT m.id, m.member_code, m.status, m.version, m.ser
 // A person is suggested to someone else only when they are themselves ready for matching: identity
 // verified and a total fee recorded, or an admin let them through (the migration did that for the
 // clients who existed before the rule). Same two steps as `readiness` below, for the candidate.
-// The first instalment: nothing to pay (no registration amount above zero, as with agreements made before the
-// payment flow) or a confirmed request. A reversed or refunded payment is not confirmed any more.
+// The fee before a match: nothing to pay (none agreed), or the confirmed money staff put toward it covers it. A
+// reversed or refunded payment no longer counts.
 const FEE_PAID = `(NOT EXISTS (SELECT 1 FROM matrimony.client_agreements fa
-                    WHERE fa.agency_id = m.agency_id AND fa.profile_id = m.id AND fa.stage = 'registration' AND fa.amount > 0)
-     OR EXISTS (SELECT 1 FROM matrimony.payment_requests fr
-                 WHERE fr.agency_id = m.agency_id AND fr.profile_id = m.id AND fr.stage = 'registration'
-                   AND fr.status = 'confirmed'))`;
+                    WHERE fa.agency_id = m.agency_id AND fa.profile_id = m.id AND fa.stage = 'registration'
+                      AND fa.amount > ${paidToward('registration', 'm.agency_id', 'm.id')}))`;
 
 const CANDIDATE_READY = `(m.matching_override_at IS NOT NULL
      OR (m.verified_at IS NOT NULL AND ${FEE_PAID}

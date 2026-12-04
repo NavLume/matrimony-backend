@@ -91,6 +91,7 @@ await test('payment foundation routes validate and authorize writes and keep ban
       record: unused,
       reversePayment: unused,
       recordOfficePayment: unused,
+      recordReceivedMoney: unused,
       attachInvoice: unused,
       invoiceFile: unused,
       voidPayment: unused,
@@ -117,6 +118,8 @@ await test('payment foundation routes validate and authorize writes and keep ban
         assert.equal(actor.role, 'agent');
         return { count: 0 };
       },
+      allocatePayment: unused,
+      markPaidInFull: unused,
       decideClaim: async (actor, id, decision) => {
         assert.equal(actor.role, 'agent');
         assert.equal(id, accountId);

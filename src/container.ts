@@ -434,6 +434,10 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
     );
     const consultations = new ConsultationService(
       new ConsultationDbService(db, new ConsultationRepository(), new EventRepository()),
+      undefined,
+      undefined,
+      undefined,
+      { knownNumberDemoNotice: config.KNOWN_NUMBER_DEMO_NOTICE },
     );
     // A registration by email is a lead from the moment the form is sent, even if the link is never opened.
     access.afterRegistrationStarted = async (context, input) => {
@@ -511,6 +515,7 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
         consultations,
         phone,
         new LeadEmailCodes(new PhoneCodeRepository(redis), throttle, box, mailer, logger),
+        { throttle, box, service: consultations },
       ),
       leadReports: new LeadReportService(new LeadReportDbService(db, new LeadReportRepository())),
       campaignLinks: new CampaignLinkService(

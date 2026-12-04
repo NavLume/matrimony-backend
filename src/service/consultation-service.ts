@@ -10,11 +10,12 @@ import {
   typedReference,
   type ConsultationAction,
   type LeadMatch,
-  type ConsultationResult,
+  type ConsultationOutcome,
   type StaffLead,
   type StaffLeadQuery,
   type StartMode,
   type UnverifiedInput,
+  type WhatsappEnquiryInput,
 } from '../bo/consultation.js';
 import { followUpState, type LeadCallInput } from '../bo/lead-follow-up.js';
 import { normalizePhone } from '../bo/phone-number.js';
@@ -71,6 +72,8 @@ export class ConsultationService {
     private readonly now: () => Date = () => new Date(),
     private readonly newId: () => string = randomUUID,
     private readonly random: (size: number) => Uint8Array = (size) => randomBytes(size),
+    /** For a local demonstration only (the configuration refuses it in production): say that a number is known. */
+    private readonly options: { knownNumberDemoNotice?: boolean } = {},
   ) {}
 
   // ---- the visitor -------------------------------------------------------------------------------
@@ -82,7 +85,7 @@ export class ConsultationService {
     ownHost: string | null,
     /** What the code proved: the mobile number (Bangladesh) or the email (a visitor abroad). */
     proof: 'phone' | 'email' = 'phone',
-  ): Promise<ConsultationResult> {
+  ): Promise<ConsultationOutcome> {
     const ticket = Buffer.from(this.random(32)).toString('base64url');
     return this.db.inTransaction(agencyId, async (unit) => {
       const { manual, officePhone, officeName, oldSiteHosts } = await this.agency(
@@ -91,14 +94,48 @@ export class ConsultationService {
         input.office,
       );
 
+      if (await this.known(unit, agencyId, input.phone)) {
+        return proof === 'phone' || this.options.knownNumberDemoNotice
+          ? { status: 'already_registered' }
+          : {
+              status: 'received',
+              officePhone: (await this.agency(unit, agencyId, undefined)).officePhone,
+            };
+      }
       const open = await unit.openByPhone(agencyId, input.phone, REPEAT_WINDOW_DAYS);
+      if (proof === 'email') {
+        if (open) {
+          // The first proof of the email on an enquiry saved when the code was asked for: staff are told now.
+          const first = await unit.markEmailVerified(agencyId, open.id, input.email);
+          if (first && !open.verified) {
+            if (!open.callbackRequested)
+              await this.tellStaff(unit, agencyId, open.agentId, 'lead.new', open.reference);
+            await unit.appendEvent(this.event(agencyId, null, open.id, 'lead.verified'));
+          }
+        } else {
+          const agentId = manual ? null : await unit.chooseAdviser(agencyId);
+          const { id, reference } = await this.insert(unit, agencyId, input, ownHost, {
+            agentId,
+            officeName,
+            oldSiteHosts,
+            mode: 'email',
+            ticketHash: null,
+          });
+          await unit.markEmailVerified(agencyId, id, input.email);
+          await this.tellStaff(unit, agencyId, agentId, 'lead.new', reference);
+          await unit.appendEvent(this.event(agencyId, null, id, 'lead.created'));
+        }
+        return {
+          status: 'received',
+          officePhone: (await this.agency(unit, agencyId, undefined)).officePhone,
+        };
+      }
       if (open) {
         const keep = open.agentId && (await unit.isActiveStaff(agencyId, open.agentId));
         const agentId = keep || manual ? null : await unit.chooseAdviser(agencyId);
         await unit.revisit(agencyId, open.id, hash(ticket), agentId);
         if (input.email) await unit.setEmail(agencyId, open.id, input.email);
         if (input.whatsapp) await unit.setWhatsapp(agencyId, open.id, input.whatsapp);
-        if (proof === 'email') await unit.markEmailVerified(agencyId, open.id);
         if (!open.verified) {
           // The first proof of an enquiry saved when the code was asked for: a new enquiry for staff (unless they
           // were already told of it as a call request) and, for the visitor, not a return.
@@ -132,7 +169,6 @@ export class ConsultationService {
         mode: 'verified',
         ticketHash: hash(ticket),
       });
-      if (proof === 'email') await unit.markEmailVerified(agencyId, id);
       await this.tellStaff(unit, agencyId, agentId, 'lead.new', reference);
       await unit.appendEvent(this.event(agencyId, null, id, 'lead.created'));
       return {
@@ -151,9 +187,81 @@ export class ConsultationService {
    * request reveals nothing (not even whether the number asked before); an open enquiry for the number is reused.
    */
   async requestUnverified(agencyId: string, input: ConsultationDetails, ownHost: string | null) {
-    await this.db.inTransaction(agencyId, (unit) =>
-      this.keepCallRequest(unit, agencyId, input, ownHost),
-    );
+    return this.db.inTransaction(agencyId, async (unit) => {
+      const id = await this.keepCallRequest(unit, agencyId, input, ownHost);
+      if (!id && this.options.knownNumberDemoNotice)
+        return { status: 'already_registered' as const };
+      return { officePhone: (await this.agency(unit, agencyId, undefined)).officePhone };
+    });
+  }
+
+  /** The decision and the notification claim run with the enquiry write in the same transaction. */
+  private async known(unit: ConsultationUnit, agencyId: string, phone: string) {
+    await unit.lockPhone(agencyId, phone);
+    const match = await unit.knownPhone(agencyId, phone);
+    if (!match) return false;
+    const key = match.identityId ?? hash(`shared-phone:${agencyId}:${phone}`);
+    if (await unit.claimRepeatNotice(agencyId, key)) {
+      const agentId =
+        match.agentId && (await unit.isActiveStaff(agencyId, match.agentId)) ? match.agentId : null;
+      await this.tellStaff(unit, agencyId, agentId, 'lead.known_number', match.memberCode ?? '');
+    }
+    return true;
+  }
+
+  async requestWhatsapp(agencyId: string, input: WhatsappEnquiryInput, ownHost: string | null) {
+    const alias = referenceFrom(this.random(8));
+    return this.db.inTransaction(agencyId, async (unit) => {
+      const agency = await this.agency(unit, agencyId, input.office);
+      if (!agency.whatsappPhone) throw new AppError(404, 'NOT_FOUND');
+      const reply = {
+        reference: alias,
+        whatsappPhone: agency.whatsappPhone,
+        officePhone: agency.mainPhone,
+      };
+      if (await this.known(unit, agencyId, input.phone)) {
+        if (this.options.knownNumberDemoNotice) return { status: 'already_registered' as const };
+        return { ...reply, leadId: null };
+      }
+      const open = await unit.openByPhone(agencyId, input.phone, REPEAT_WINDOW_DAYS);
+      if (open) return { ...reply, leadId: open.id };
+      const agentId = agency.manual ? null : await unit.chooseAdviser(agencyId);
+      const { id, reference } = await this.insert(
+        unit,
+        agencyId,
+        { ...input, intent: 'whatsapp', whatsapp: input.phone },
+        ownHost,
+        {
+          agentId,
+          officeName: agency.officeName,
+          oldSiteHosts: agency.oldSiteHosts,
+          mode: 'whatsapp',
+          ticketHash: null,
+        },
+      );
+      await this.tellStaff(unit, agencyId, agentId, 'lead.new', reference);
+      await unit.appendEvent(this.event(agencyId, null, id, 'lead.created'));
+      return { ...reply, reference, leadId: id };
+    });
+  }
+
+  async whatsappOpened(agencyId: string, leadId: string | null) {
+    await this.db.inTransaction(agencyId, async (unit) => {
+      if (leadId) await unit.markWhatsapp(agencyId, leadId);
+    });
+  }
+
+  async confirmWhatsapp(actor: ProfileActor, id: string): Promise<StaffLead> {
+    const agentId = this.scope(actor);
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const lead = await this.find(unit, actor, id);
+      if (lead.intent !== 'whatsapp' || !lead.whatsapp) throw new AppError(404, 'NOT_FOUND');
+      if (await unit.confirmWhatsapp(actor.agencyId, id, actor.accountId, agentId))
+        await unit.appendEvent(
+          this.event(actor.agencyId, actor.accountId, id, 'lead.whatsapp_confirmed'),
+        );
+      return this.decorate(unit, actor.agencyId, await this.find(unit, actor, id));
+    });
   }
 
   /** A call request without a proved number: the open enquiry for the number, or a new one. Returns its id. */
@@ -162,11 +270,11 @@ export class ConsultationService {
     agencyId: string,
     input: ConsultationDetails,
     ownHost: string | null,
-  ): Promise<string> {
+  ): Promise<string | null> {
+    if (await this.known(unit, agencyId, input.phone)) return null;
     const open = await unit.openByPhone(agencyId, input.phone, REPEAT_WINDOW_DAYS);
     if (open) {
       await unit.requestAgain(agencyId, open.id);
-      if (input.email) await unit.setEmail(agencyId, open.id, input.email);
       if (!open.callbackRequested)
         await this.tellStaff(unit, agencyId, open.agentId, 'lead.callback', open.reference);
       await unit.appendEvent(this.event(agencyId, null, open.id, 'lead.callback_requested'));
@@ -194,7 +302,7 @@ export class ConsultationService {
   async registrationStarted(agencyId: string, input: ConsultationDetails, ownHost: string | null) {
     await this.db.inTransaction(agencyId, async (unit) => {
       const id = await this.keepCallRequest(unit, agencyId, input, ownHost);
-      await unit.markRegistration(agencyId, id);
+      if (id) await unit.markRegistration(agencyId, id);
     });
   }
 
@@ -203,14 +311,19 @@ export class ConsultationService {
    * marked), before the code is typed. Nothing is returned and nobody is told yet.
    */
   async codeAsked(agencyId: string, input: ConsultationDetails, ownHost: string | null) {
-    await this.db.inTransaction(agencyId, async (unit) => {
+    return this.db.inTransaction(agencyId, async (unit) => {
+      const { manual, officeName, oldSiteHosts, mainPhone } = await this.agency(
+        unit,
+        agencyId,
+        input.office,
+      );
+      const answer = { officePhone: mainPhone };
+      if (await this.known(unit, agencyId, input.phone)) return answer;
       const open = await unit.openByPhone(agencyId, input.phone, REPEAT_WINDOW_DAYS);
       if (open) {
         await unit.markCodeSent(agencyId, open.id);
-        if (input.email) await unit.setEmail(agencyId, open.id, input.email);
-        return;
+        return answer;
       }
-      const { manual, officeName, oldSiteHosts } = await this.agency(unit, agencyId, input.office);
       const agentId = manual ? null : await unit.chooseAdviser(agencyId);
       const { id } = await this.insert(unit, agencyId, input, ownHost, {
         agentId,
@@ -220,6 +333,7 @@ export class ConsultationService {
         ticketHash: null,
       });
       await unit.appendEvent(this.event(agencyId, null, id, 'lead.created'));
+      return answer;
     });
   }
 
@@ -403,6 +517,8 @@ export class ConsultationService {
       oldSiteHosts: settings.leads.oldSiteHosts,
       followUpHours: settings.leads.followUpHours,
       officePhone: branch?.phone ?? config.contact?.phone ?? null,
+      mainPhone: config.contact?.phone ?? null,
+      whatsappPhone: config.contact?.whatsapp ?? null,
       officeName: branch ? (branch.name.en ?? branch.name.bn ?? null) : null,
     };
   }
@@ -553,7 +669,7 @@ export class ConsultationService {
     unit: ConsultationUnit,
     agencyId: string,
     agentId: string | null,
-    template: 'lead.new' | 'lead.callback' | 'lead.overdue',
+    template: 'lead.new' | 'lead.callback' | 'lead.overdue' | 'lead.known_number',
     reference: string,
   ) {
     const recipients = agentId ? [agentId] : await unit.adminIds(agencyId);

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_BRANCHES, MAX_SLUG_LENGTH, assignSlugs, isBranchSlug } from './branch-slug.js';
+import { normalizePhone } from './phone-number.js';
 
 /**
  * An agency's `public_config`: the non-secret content of its public site. See PublicConfig
@@ -149,6 +150,10 @@ const publicConfigSchema = z
     contact: z
       .object({
         phone: phone.optional().catch(undefined),
+        whatsapp: phone
+          .optional()
+          .transform((value) => (value ? (normalizePhone(value) ?? undefined) : undefined))
+          .catch(undefined),
         email: z.string().max(200).optional().catch(undefined),
         /** When the agency answers the phone, as the admin writes it; shown in a member's Call sheet. */
         hours: localizedText.optional(),

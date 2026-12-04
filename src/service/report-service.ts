@@ -110,9 +110,12 @@ export class ReportService {
         clientsTotal += row.n;
         if (row.serviceMode === 'assisted') assisted += row.n;
       }
-      const monthlyByKey = new Map<string, { registration: number; success: number }>();
+      const monthlyByKey = new Map<
+        string,
+        { registration: number; success: number; other: number }
+      >();
       for (const row of monthly) {
-        const entry = monthlyByKey.get(row.month) ?? { registration: 0, success: 0 };
+        const entry = monthlyByKey.get(row.month) ?? { registration: 0, success: 0, other: 0 };
         entry[row.stage] += row.total;
         monthlyByKey.set(row.month, entry);
       }
@@ -120,6 +123,7 @@ export class ReportService {
         month,
         registration: monthlyByKey.get(month)?.registration ?? 0,
         success: monthlyByKey.get(month)?.success ?? 0,
+        other: monthlyByKey.get(month)?.other ?? 0,
       }));
       // The years offered include this one and the chosen one even when nothing was paid in them.
       const years = [
@@ -154,6 +158,7 @@ export class ReportService {
           yearTotals: {
             registration: monthlyFilled.reduce((s, m) => s + m.registration, 0),
             success: monthlyFilled.reduce((s, m) => s + m.success, 0),
+            other: monthlyFilled.reduce((s, m) => s + m.other, 0),
           },
           agreedTotal: totals.agreed,
           paidTotal: totals.paid,

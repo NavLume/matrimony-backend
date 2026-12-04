@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BRANCH_SLUG, MAX_BRANCHES, MAX_SLUG_LENGTH } from './branch-slug.js';
+import { phoneSchema } from './phone-number.js';
 import {
   HOME_SECTION_IDS,
   IMAGE_FOCUS,
@@ -127,7 +128,12 @@ const homeSectionInput = z
 export const siteContentSchema = z
   .object({
     contact: z
-      .object({ phone: clean(40), email, hours: localized(160) })
+      .object({
+        phone: clean(40),
+        whatsapp: clean(40).pipe(phoneSchema.optional()),
+        email,
+        hours: localized(160),
+      })
       .strict()
       .optional(),
     home: z
@@ -181,7 +187,12 @@ export type SiteContentInput = z.output<typeof siteContentSchema>;
 
 /** What the dashboard edits: the same four parts, as stored. */
 export interface SiteContent {
-  contact: { phone?: string; email?: string; hours?: { bn?: string; en?: string } };
+  contact: {
+    phone?: string;
+    whatsapp?: string;
+    email?: string;
+    hours?: { bn?: string; en?: string };
+  };
   home: {
     title?: { bn?: string; en?: string };
     subtitle?: { bn?: string; en?: string };

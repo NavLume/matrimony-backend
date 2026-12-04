@@ -62,7 +62,7 @@ export type Action = (typeof ACTIONS)[number];
  * How a new enquiry starts: the number proved by a code (it gets a ticket), a call request without a proved number,
  * or only a code asked for (the code may never be typed).
  */
-export type StartMode = 'verified' | 'callback' | 'code';
+export type StartMode = 'verified' | 'email' | 'callback' | 'code' | 'whatsapp';
 
 /** An open enquiry with the same number found within this many days is the same enquiry. */
 export const REPEAT_WINDOW_DAYS = 90;
@@ -141,6 +141,22 @@ export type ConsultationInput = z.output<typeof consultationInputSchema>;
 /** The code never arrived: the same details without a code, kept as an unverified call request. */
 export const unverifiedInputSchema = z.object(detailsShape).strict();
 export type UnverifiedInput = z.output<typeof unverifiedInputSchema>;
+
+export const whatsappEnquirySchema = z
+  .object({
+    name: detailsShape.name,
+    phone: detailsShape.phone,
+    country: detailsShape.country,
+    office: detailsShape.office,
+    ref: detailsShape.ref,
+    origin: detailsShape.origin,
+  })
+  .strict();
+export type WhatsappEnquiryInput = z.output<typeof whatsappEnquirySchema>;
+
+export const whatsappOpenedSchema = z
+  .object({ reference: z.string().regex(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/), ticket: z.string().max(300) })
+  .strict();
 
 /** The place step's country (profile codes) as two letters, for the enquiry a registration leaves. */
 const ISO_OF: Record<string, string> = {
@@ -304,6 +320,11 @@ export interface ConsultationResult {
   visitRequested: boolean;
 }
 
+export type ConsultationOutcome =
+  | ConsultationResult
+  | { status: 'already_registered' }
+  | { status: 'received'; officePhone: string | null };
+
 // ---- staff ------------------------------------------------------------------------------------------
 
 export const staffLeadQuerySchema = z
@@ -392,6 +413,8 @@ export interface StaffLead {
   visitRequestedAt: string | null;
   visitTime: (typeof VISIT_TIMES)[number] | null;
   whatsappOpenedAt: string | null;
+  whatsappConfirmedAt: string | null;
+  whatsappConfirmedBy: string | null;
   adviser: { id: string; name: string } | null;
   handledBy: string | null;
   handledAt: string | null;
