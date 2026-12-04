@@ -40,7 +40,9 @@ export class LocalFileStorage implements FileStorage {
     try {
       return await readFile(this.pathOf(key));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      // A missing file, or a path whose folder is really a file (Linux says ENOTDIR where Windows says ENOENT).
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return null;
       throw error;
     }
   }
