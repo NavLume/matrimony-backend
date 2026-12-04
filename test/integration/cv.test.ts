@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { pino } from 'pino';
 import { Pool } from 'pg';
+import sharp from 'sharp';
 import { migrate } from '../../scripts/migrate.js';
 import { clientInputSchema } from '../../src/bo/client.js';
 import { profileInputSchema } from '../../src/bo/profile.js';
@@ -306,18 +307,29 @@ await test('a profile CV on real PostgreSQL', async (t) => {
     'staff send a file for a member who runs their own profile, who is told',
     async () => {
       const theirs = { kind: 'client', profileId: m3.profileId } as const;
-      const sent = await cvs.upload(boss.actor, theirs, pdf('for-them'), 'family.pdf', 'c');
-      assert.equal(sent.current?.fileName, 'family.pdf');
+      const image = await sharp({
+        create: { width: 120, height: 160, channels: 3, background: '#fafafa' },
+      })
+        .png()
+        .toBuffer();
+      const sent = await cvs.upload(boss.actor, theirs, image, 'family.png', 'c', 'image/png');
+      assert.equal(sent.current?.fileName, 'family.png');
       assert.equal(sent.current?.uploadedByStaff, true);
-      const told = await pool.query(
-        `SELECT n.payload->>'what' AS what FROM matrimony.notifications n
-         JOIN matrimony.member_profiles p ON p.owner_account_id = n.recipient_account_id
-        WHERE p.id = $1 AND n.template_key = 'client.update'`,
-        [m3.profileId],
+      const told = await db.transaction(agencyId, (tx) =>
+        tx.query(
+          `SELECT payload->>'what' AS what FROM matrimony.notifications
+          WHERE agency_id = $1 AND recipient_account_id = $2 AND payload->>'forProfileId' = $3
+            AND template_key = 'client.update'`,
+          [agencyId, m3.actor.accountId, m3.profileId],
+        ),
       );
-      assert.ok(told.rows.some((row) => row.what === 'cv_added'));
+      assert.equal(told.rows.filter((row) => row.what === 'cv_added').length, 1);
       // The member sees it as their own file, and staff may take back what staff sent.
-      assert.equal((await cvs.state(m3.actor, own)).current?.fileName, 'family.pdf');
+      assert.equal((await cvs.state(m3.actor, own)).current?.fileName, 'family.png');
+      const memberFile = await cvs.file(m3.actor, own, 'current');
+      assert.equal(memberFile.mimeType, 'image/png');
+      const { format, width, height } = await sharp(memberFile.bytes).metadata();
+      assert.deepEqual({ format, width, height }, { format: 'png', width: 120, height: 160 });
       assert.equal((await cvs.remove(boss.actor, theirs, 'c')).current, null);
     },
   );

@@ -13,15 +13,18 @@ import { SessionRepository } from '../../src/cache/repository/session-repository
 import { ThrottleRepository } from '../../src/cache/repository/throttle-repository.js';
 import { Database } from '../../src/db/config/database.js';
 import { CredentialRepository } from '../../src/db/raw/repository/credential-repository.js';
+import { ClientLoginRepository } from '../../src/db/raw/repository/client-login-repository.js';
 import { EventRepository } from '../../src/db/raw/repository/event-repository.js';
 import { IdentityRepository } from '../../src/db/raw/repository/identity-repository.js';
 import { RegistrationRepository } from '../../src/db/raw/repository/registration-repository.js';
 import { CredentialDbService } from '../../src/db/service/credential-db-service.js';
+import { ClientLoginDbService } from '../../src/db/service/client-login-db-service.js';
 import { EventDbService } from '../../src/db/service/event-db-service.js';
 import { IdentityDbService } from '../../src/db/service/identity-db-service.js';
 import { RegistrationDbService } from '../../src/db/service/registration-db-service.js';
 import type { MailMessage } from '../../src/mail/mailer.js';
 import { AccountAccessProcess } from '../../src/process/account-access-process.js';
+import { ClientLoginProcess } from '../../src/process/client-login-process.js';
 import { GoogleAuthProcess } from '../../src/process/google-auth-process.js';
 import { PhoneAuthProcess } from '../../src/process/phone-auth-process.js';
 import { PhoneCodeRepository } from '../../src/cache/repository/phone-code-repository.js';
@@ -32,12 +35,11 @@ import { AccessTokens, parseSigningKey } from '../../src/security/access-token.j
 import { PasswordHasher } from '../../src/security/password-hasher.js';
 import { SecretBox, digest } from '../../src/security/secret-box.js';
 import { CredentialService } from '../../src/service/credential-service.js';
+import { ClientLoginService } from '../../src/service/client-login-service.js';
 import { IdentityService } from '../../src/service/identity-service.js';
 import { RegistrationService } from '../../src/service/registration-service.js';
 import {
-  agency,
   env,
-  otherAgency,
   unusedClients,
   unusedCandidates,
   unusedMatches,
@@ -65,9 +67,17 @@ await test('the whole email and password journey over HTTP', async (t) => {
   await admin.query(`DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='scaffold_test_app') THEN
  CREATE ROLE scaffold_test_app LOGIN PASSWORD 'test-only' NOSUPERUSER NOBYPASSRLS; END IF; END $$;
  GRANT matrimony_runtime TO scaffold_test_app;`);
+  const run = Date.now().toString(36) + randomUUID().slice(0, 4);
+  const agency = randomUUID();
+  const otherAgency = randomUUID();
+  const slug = `auth-${run}`;
+  const otherSlug = `auth-other-${run}`;
+  const hostname = `${slug}.localhost`;
+  const otherHostname = `${otherSlug}.localhost`;
   await admin.query(
-    `INSERT INTO matrimony.agencies(id,slug,hostname,name) VALUES ($1,'test-one','localhost','Test one'),($2,'test-two','other.localhost','Test two') ON CONFLICT(id) DO NOTHING`,
-    [agency, otherAgency],
+    `INSERT INTO matrimony.agencies(id,slug,hostname,name)
+     VALUES ($1,$2,$3,'Test one'),($4,$5,$6,'Test two')`,
+    [agency, slug, hostname, otherAgency, otherSlug, otherHostname],
   );
   const runtimeUrl = new URL(databaseUrl);
   runtimeUrl.username = 'scaffold_test_app';
@@ -91,8 +101,8 @@ await test('the whole email and password journey over HTTP', async (t) => {
     pino({ level: 'silent' }),
   );
   const identities = new IdentityService(new IdentityDbService(db, new IdentityRepository()), {
-    localhost: agency,
-    'other.localhost': otherAgency,
+    [hostname]: agency,
+    [otherHostname]: otherAgency,
   });
   const auth = new AuthProcess(
     credentials,
@@ -170,6 +180,27 @@ await test('the whole email and password journey over HTTP', async (t) => {
     pino({ level: 'silent' }),
     phone,
   );
+  const clientLogins = new ClientLoginProcess(
+    new ClientLoginService(
+      new ClientLoginDbService(
+        db,
+        new ClientLoginRepository(),
+        new RegistrationRepository(),
+        new EventRepository(),
+      ),
+    ),
+    credentials,
+    auth,
+    throttle,
+    {
+      send: async (message) => {
+        mails.push(message);
+      },
+    },
+    undefined,
+    pino({ level: 'silent' }),
+    registrations,
+  );
   const app = await buildApp({
     config,
     logger: pino({ level: 'silent' }),
@@ -181,6 +212,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
     live: unusedLive,
     reviews: unusedReviews,
     clients: unusedClients,
+    clientLogins,
     candidates: unusedCandidates,
     matches: unusedMatches,
     connections: unusedConnections,
@@ -199,15 +231,14 @@ await test('the whole email and password journey over HTTP', async (t) => {
     redis.disconnect();
   });
 
-  const run = Date.now().toString(36) + randomUUID().slice(0, 4);
   const email = (name: string) => `${name}.${run}@example.com`;
   // A random start, because the address limits live in Redis and outlast a test run.
   let visitor = 10 + Math.floor(Math.random() * 3_000_000);
   /** Each call is a visitor from its own address, so the per-address limits do not mix tests up. */
-  const as = (host = 'localhost') => {
+  const as = (host = hostname) => {
     const remoteAddress = `10.${Math.floor(visitor / 65536) % 256}.${Math.floor(visitor / 256) % 256}.${visitor++ % 256}`;
     return (
-      method: 'GET' | 'POST',
+      method: 'GET' | 'POST' | 'PUT',
       url: string,
       options: { body?: unknown; headers?: Record<string, string> } = {},
     ) =>
@@ -371,7 +402,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
     const visit = as();
     await register(visit, 'onelink');
     const token = tokenIn(lastMail(email('onelink')));
-    const elsewhere = await as('other.localhost')('POST', '/api/v1/auth/verify-email', {
+    const elsewhere = await as(otherHostname)('POST', '/api/v1/auth/verify-email', {
       body: { token },
     });
     assert.equal(elsewhere.statusCode, 400);
@@ -474,7 +505,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
 
   await t.test('another agency has its own accounts, even for the same email', async () => {
     await signUp('tenant');
-    const other = as('other.localhost');
+    const other = as(otherHostname);
     const attempt = await other('POST', '/api/v1/auth/login', {
       body: { email: email('tenant'), password: strongPassword },
     });
@@ -692,7 +723,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
       );
       const signup = cookieFrom(response, 'matrimony-signup');
       const cookie = { cookie: `matrimony-signup=${signup}` };
-      const elsewhere = await as('other.localhost')('POST', '/api/v1/auth/google/signup', {
+      const elsewhere = await as(otherHostname)('POST', '/api/v1/auth/google/signup', {
         body: { acceptTerms: true, acceptPrivacy: true },
         headers: cookie,
       });
@@ -934,7 +965,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
         body: { intent: 'register', locale: 'bn', acceptTerms: true, acceptPrivacy: true },
       });
       const cookie = `matrimony-challenge=${cookieFrom(started, 'matrimony-challenge')}`;
-      const elsewhere = await as('other.localhost')(
+      const elsewhere = await as(otherHostname)(
         'GET',
         '/api/v1/auth/google/callback?code=c&state=s',
         { headers: { cookie } },
@@ -1022,9 +1053,11 @@ await test('the whole email and password journey over HTTP', async (t) => {
   // What registering with a phone asks for besides the name: the password, and the agreements.
   const phonePassword = 'a strong phone password';
   const agree = { acceptTerms: true, acceptPrivacy: true, password: phonePassword };
+  const phoneLogin = (visit: ReturnType<typeof as>, name: string, password: string) =>
+    visit('POST', '/api/v1/auth/login', { body: { phone: phoneOf(name), password } });
 
   await t.test(
-    'Phone: the sign-in methods on offer include the phone when texts can be sent',
+    'Phone: the auth capabilities include phone registration when texts can be sent',
     async () => {
       const methods = await as()('GET', '/api/v1/auth/methods');
       assert.deepEqual(methods.json(), {
@@ -1032,6 +1065,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
         google: true,
         phone: true,
         phoneCountries: ['880'],
+        turnstileSiteKey: null,
       });
     },
   );
@@ -1043,7 +1077,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
       const asked = await askCode(visit, 'pnew');
       assert.equal(asked.statusCode, 202);
       assert.deepEqual(asked.json(), { status: 'code_sent', resendAfter: 60, expiresIn: 300 });
-      assert.match(texts.at(-1)!.text, /your code is \d{6}/);
+      assert.match(texts.at(-1)!.text, /OTP Code is \d{6}\. Valid for 5 minutes\./);
       assert.equal(texts.at(-1)!.to, phoneOf('pnew'));
 
       // A right code for a number with no account signs nobody in and creates nothing.
@@ -1078,7 +1112,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
       assert.equal(profile.json().role, 'member');
       assert.equal(profile.json().displayName, 'Nina Phone');
 
-      // A member with a proven number, and no email and no password.
+      // A member with a verified number and a password, without an email.
       const rows = await accountOfPhone('pnew');
       assert.equal(rows.length, 1);
       assert.equal(rows[0].email, null);
@@ -1103,11 +1137,9 @@ await test('the whole email and password journey over HTTP', async (t) => {
       assert.equal(again.statusCode, 400);
       assert.equal((await accountOfPhone('pnew')).length, 1);
 
-      // From now on the number signs in, as the same account.
+      // From now on the number and password sign in as the same account.
       const second = as();
-      await skipTheWait('pnew');
-      await askCode(second, 'pnew');
-      const back = await checkCode(second, 'pnew');
+      const back = await phoneLogin(second, 'pnew', phonePassword);
       assert.equal(back.statusCode, 200);
       const same = await me(second, back.json().accessToken);
       assert.equal(same.json().id, rows[0].id);
@@ -1122,9 +1154,10 @@ await test('the whole email and password journey over HTTP', async (t) => {
       const code = lastCodeTo('pcode');
       assert.match(code, /^\d{6}$/);
       // Nothing in Redis can be used to read the code or the number back.
-      const keys = await redis.keys('matrimony:phone-code:*');
-      const stored = await Promise.all(keys.map((k) => redis.hgetall(k)));
-      const everything = JSON.stringify([keys, stored]);
+      const key = `matrimony:phone-code:${agency}:register:${digest(phoneOf('pcode'))}`;
+      const stored = await redis.hgetall(key);
+      assert.match(stored.h!, /^[a-f0-9]{64}$/);
+      const everything = JSON.stringify([key, stored]);
       assert.equal(everything.includes(code), false);
       assert.equal(everything.includes(phoneOf('pcode')), false);
       assert.equal((await checkCode(visit, 'pcode', code)).statusCode, 202);
@@ -1202,55 +1235,72 @@ await test('the whole email and password journey over HTTP', async (t) => {
     },
   );
 
-  await t.test(
-    'Phone: the owner of a number signs in with a code, as their own account',
-    async () => {
-      const id = await accountWithPhone('powns');
-      const visit = as();
-      await askCode(visit, 'powns');
-      const back = await checkCode(visit, 'powns');
-      assert.equal(back.statusCode, 200);
-      assert.equal((await me(visit, back.json().accessToken)).json().id, id);
-    },
-  );
+  await t.test('Phone: a registration code for a registered number cannot sign in', async () => {
+    const id = await accountWithPhone('powns');
+    const visit = as();
+    assert.equal((await askCode(visit, 'powns')).statusCode, 202);
+    const back = await checkCode(visit, 'powns');
+    assert.equal(back.statusCode, 409);
+    assert.equal(back.json().error.code, 'PHONE_ALREADY_REGISTERED');
+    assert.equal(cookieFrom(back, 'matrimony-session'), '');
+    assert.equal(cookieFrom(back, 'matrimony-signup'), '');
+    assert.deepEqual(
+      (await accountOfPhone('powns')).map((row) => row.id),
+      [id],
+    );
+  });
+
+  await t.test('Phone: a disabled account also keeps its number reserved', async () => {
+    const id = await accountWithPhone('pdisabled');
+    await admin.query(
+      `UPDATE matrimony.accounts SET status='disabled' WHERE agency_id=$1 AND id=$2`,
+      [agency, id],
+    );
+    const visit = as();
+    assert.equal((await askCode(visit, 'pdisabled')).statusCode, 202);
+    const refused = await checkCode(visit, 'pdisabled');
+    assert.equal(refused.statusCode, 409);
+    assert.equal(refused.json().error.code, 'PHONE_ALREADY_REGISTERED');
+    assert.equal(cookieFrom(refused, 'matrimony-session'), '');
+    assert.equal(cookieFrom(refused, 'matrimony-signup'), '');
+  });
+
+  const emailAccountProfile = async (name: string) => {
+    await signUp(name);
+    const visit = as();
+    const signedIn = await logIn(visit, name);
+    assert.equal(signedIn.statusCode, 200);
+    const token = signedIn.json().accessToken;
+    const { id } = (await me(visit, token)).json();
+    const profileId = randomUUID();
+    await admin.query(
+      `INSERT INTO matrimony.member_profiles
+        (agency_id,id,owner_account_id,created_by_account_id,member_code,full_name)
+       VALUES ($1,$2::uuid,$3,$3,'T-' || ($2::uuid)::text,$4)`,
+      [agency, profileId, id, `Member ${name}`],
+    );
+    return { visit, bearer: { authorization: `Bearer ${token}` }, id, profileId };
+  };
+  const adminBearer = async (name: string) => {
+    await signUp(name);
+    await admin.query(
+      `UPDATE matrimony.accounts SET role='admin' WHERE agency_id=$1 AND email=$2`,
+      [agency, email(name)],
+    );
+    const signedIn = await logIn(as(), name);
+    assert.equal(signedIn.statusCode, 200);
+    return { authorization: `Bearer ${signedIn.json().accessToken}` };
+  };
+  const setLoginPhone = (profileId: string, name: string, headers: Record<string, string>) =>
+    as()('PUT', `/api/v1/staff/clients/${profileId}/login-phone`, {
+      body: { phone: phoneOf(name) },
+      headers,
+    });
 
   await t.test(
-    'Phone: a number that has an account signs in with its code, and a disabled one does not',
+    'Phone: an admin sets the login number, which is masked and works with the password',
     async () => {
-      await signUp('pdisabled');
-      const visit = as();
-      const token = (await logIn(visit, 'pdisabled')).json().accessToken;
-      const start = await visit('POST', '/api/v1/me/phone/start', {
-        body: { phone: phoneOf('pdisabled'), locale: 'en' },
-        headers: { authorization: `Bearer ${token}` },
-      });
-      assert.equal(start.statusCode, 202);
-      const done = await visit('POST', '/api/v1/me/phone/verify', {
-        body: { phone: phoneOf('pdisabled'), code: lastCodeTo('pdisabled') },
-        headers: { authorization: `Bearer ${token}` },
-      });
-      assert.equal(done.statusCode, 200);
-
-      await admin.query(
-        `UPDATE matrimony.accounts SET status='disabled' WHERE agency_id=$1 AND phone_e164=$2`,
-        [agency, phoneOf('pdisabled')],
-      );
-      const other = as();
-      await skipTheWait('pdisabled');
-      await askCode(other, 'pdisabled');
-      const refused = await checkCode(other, 'pdisabled');
-      assert.equal(refused.statusCode, 403);
-      assert.equal(refused.json().error.code, 'ACCOUNT_NOT_ACTIVE');
-      assert.equal(cookieFrom(refused, 'matrimony-session'), '');
-    },
-  );
-
-  await t.test(
-    'Phone: adding a number to an email account, signing in with it, and seeing it hidden',
-    async () => {
-      await signUp('padd');
-      const visit = as();
-      const bearer = { authorization: `Bearer ${(await logIn(visit, 'padd')).json().accessToken}` };
+      const { visit, bearer, id, profileId } = await emailAccountProfile('padd');
       const before = await visit('GET', '/api/v1/me/sign-in-methods', { headers: bearer });
       assert.deepEqual(before.json(), {
         email: email('padd'),
@@ -1259,30 +1309,27 @@ await test('the whole email and password journey over HTTP', async (t) => {
         hasPassword: true,
         google: false,
       });
-
-      assert.equal(
-        (
-          await visit('POST', '/api/v1/me/phone/start', {
-            body: { phone: phoneOf('padd'), locale: 'en' },
-            headers: bearer,
-          })
-        ).statusCode,
-        202,
-      );
-      // A wrong code adds nothing.
-      const wrong = await visit('POST', '/api/v1/me/phone/verify', {
-        body: { phone: phoneOf('padd'), code: wrongCode('padd') },
-        headers: bearer,
-      });
-      assert.equal(wrong.statusCode, 400);
+      for (const [path, body] of [
+        ['start', { phone: phoneOf('padd'), locale: 'en' }],
+        ['verify', { phone: phoneOf('padd'), code: '123456' }],
+      ] as const) {
+        const refused = await visit('POST', `/api/v1/me/phone/${path}`, { body, headers: bearer });
+        assert.equal(refused.statusCode, 403);
+        assert.equal(refused.json().error.code, 'PHONE_CHANGE_ADMIN_ONLY');
+      }
+      assert.equal((await setLoginPhone(profileId, 'padd', bearer)).statusCode, 403);
       assert.equal((await accountOfPhone('padd')).length, 0);
-      const added = await visit('POST', '/api/v1/me/phone/verify', {
-        body: { phone: phoneOf('padd'), code: lastCodeTo('padd') },
-        headers: bearer,
-      });
-      assert.equal(added.statusCode, 200);
-      assert.deepEqual(added.json(), { status: 'phone_added' });
+      assert.equal(
+        texts.some((m) => m.to === phoneOf('padd')),
+        false,
+      );
 
+      const added = await setLoginPhone(profileId, 'padd', await adminBearer('paddadmin'));
+      assert.equal(added.statusCode, 200, added.body);
+      const rows = await accountOfPhone('padd');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].id, id);
+      assert.notEqual(rows[0].phone_verified_at, null);
       const after = (await visit('GET', '/api/v1/me/sign-in-methods', { headers: bearer })).json();
       assert.notEqual(after.phone, null);
       assert.equal(after.phone.includes(phoneOf('padd')), false);
@@ -1291,19 +1338,15 @@ await test('the whole email and password journey over HTTP', async (t) => {
           after.phone.endsWith(phoneOf('padd').slice(-3)),
       );
       const events = await admin.query(
-        `SELECT count(*)::int AS n FROM matrimony.event_outbox WHERE event->>'type'='auth.phone_added' AND event->>'subjectId'=$1`,
-        [(await accountOfPhone('padd'))[0].id],
+        `SELECT count(*)::int AS n FROM matrimony.event_outbox WHERE agency_id=$1 AND event->>'type'='auth.phone_added' AND event->>'subjectId'=$2`,
+        [agency, id],
       );
       assert.equal(events.rows[0].n, 1);
-
-      // Now the number signs in, as the very same account that has the email and the password.
       const login = as();
-      await skipTheWait('padd');
-      await askCode(login, 'padd');
-      const back = await checkCode(login, 'padd');
+      const back = await phoneLogin(login, 'padd', strongPassword);
       assert.equal(back.statusCode, 200);
       const same = await me(login, back.json().accessToken);
-      assert.equal(same.json().id, (await accountOfPhone('padd'))[0].id);
+      assert.equal(same.json().id, id);
       assert.equal(same.json().displayName, 'Member padd');
     },
   );
@@ -1311,32 +1354,41 @@ await test('the whole email and password journey over HTTP', async (t) => {
   await t.test(
     'Phone: a number that belongs to another account is never added to a second one',
     async () => {
-      await signUp('pthief');
+      const member = await emailAccountProfile('pthief');
       const owner = await accountWithPhone('powner');
-      // Someone signed in as another account, who holds the number's text, is still refused.
-      numbers.set('pthief', phoneOf('powner'));
-      const thief = as();
-      const bearer = {
-        authorization: `Bearer ${(await logIn(thief, 'pthief')).json().accessToken}`,
-      };
-      assert.equal(
-        (
-          await thief('POST', '/api/v1/me/phone/start', {
-            body: { phone: phoneOf('powner'), locale: 'en' },
-            headers: bearer,
-          })
-        ).statusCode,
-        202,
+      const refused = await setLoginPhone(
+        member.profileId,
+        'powner',
+        await adminBearer('powneradmin'),
       );
-      const refused = await thief('POST', '/api/v1/me/phone/verify', {
-        body: { phone: phoneOf('powner'), code: lastCodeTo('powner') },
-        headers: bearer,
-      });
       assert.equal(refused.statusCode, 409);
       assert.equal(refused.json().error.code, 'PHONE_IN_USE');
       const rows = await accountOfPhone('powner');
       assert.equal(rows.length, 1);
       assert.equal(rows[0].id, owner);
+      const methods = await member.visit('GET', '/api/v1/me/sign-in-methods', {
+        headers: member.bearer,
+      });
+      assert.equal(methods.json().phone, null);
+    },
+  );
+
+  await t.test(
+    'Phone: a number used as an email member’s contact is already registered',
+    async () => {
+      const { profileId } = await emailAccountProfile('pcontact');
+      await admin.query(
+        'INSERT INTO matrimony.profile_contacts (agency_id,profile_id,phone_e164) VALUES ($1,$2,$3)',
+        [agency, profileId, phoneOf('pcontact')],
+      );
+      const visit = as();
+      assert.equal((await askCode(visit, 'pcontact')).statusCode, 202);
+      const refused = await checkCode(visit, 'pcontact');
+      assert.equal(refused.statusCode, 409);
+      assert.equal(refused.json().error.code, 'PHONE_ALREADY_REGISTERED');
+      assert.equal(cookieFrom(refused, 'matrimony-session'), '');
+      assert.equal(cookieFrom(refused, 'matrimony-signup'), '');
+      assert.equal((await accountOfPhone('pcontact')).length, 0);
     },
   );
 
@@ -1365,7 +1417,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
       await askCode(visit, 'pscope');
       const right = lastCodeTo('pscope');
       // The code does nothing at another agency.
-      const elsewhere = await as('other.localhost')('POST', '/api/v1/auth/phone/verify', {
+      const elsewhere = await as(otherHostname)('POST', '/api/v1/auth/phone/verify', {
         body: { phone: phoneOf('pscope'), code: right, locale: 'en', purpose: 'register' },
       });
       assert.equal(elsewhere.statusCode, 400);
@@ -1373,7 +1425,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
 
       const proven = await checkCode(visit, 'pscope', right);
       const cookie = { cookie: `matrimony-signup=${cookieFrom(proven, 'matrimony-signup')}` };
-      const stolen = await as('other.localhost')('POST', '/api/v1/auth/phone/signup', {
+      const stolen = await as(otherHostname)('POST', '/api/v1/auth/phone/signup', {
         body: { displayName: 'X', ...agree },
         headers: cookie,
       });
@@ -1382,7 +1434,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
       assert.equal((await accountOfPhone('pscope')).length, 0);
 
       // The same number can have its own account at the other agency.
-      const there = as('other.localhost');
+      const there = as(otherHostname);
       await there('POST', '/api/v1/auth/phone/start', {
         body: { phone: phoneOf('pscope'), locale: 'en', purpose: 'register' },
       });
@@ -1426,7 +1478,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
   );
 
   // ---- adding an email to a phone-only account ----
-  /** A member who registered with a phone number alone: no email, no password. */
+  /** A member who registered with a phone number and password, without an email. */
   const phoneMember = async (name: string) => {
     const visit = as();
     await askCode(visit, name);
@@ -1442,57 +1494,66 @@ await test('the whole email and password journey over HTTP', async (t) => {
       id: (await accountOfPhone(name))[0].id as string,
     };
   };
-  const startEmail = async (
-    member: Awaited<ReturnType<typeof phoneMember>>,
-    name: string,
-    address: string,
-    code?: string,
-  ) => {
-    await skipTheWait(name);
-    assert.equal(
-      (
-        await member.visit('POST', '/api/v1/me/reauth/start', {
-          body: { locale: 'en' },
-          headers: member.bearer,
-        })
-      ).statusCode,
-      202,
-    );
-    return member.visit('POST', '/api/v1/me/email/start', {
-      body: { email: address, code: code ?? lastCodeTo(name), locale: 'en' },
+  type SignedIn = Pick<Awaited<ReturnType<typeof phoneMember>>, 'visit' | 'bearer'>;
+  const codeIn = (message: MailMessage) => {
+    const match = /^(\d{6})$/m.exec(message.text);
+    assert.ok(match, 'expected a six-digit code on its own line');
+    return match[1]!;
+  };
+  const startEmail = async (member: SignedIn, address: string, password = phonePassword) => {
+    const response = await member.visit('POST', '/api/v1/me/email/start', {
+      body: { email: address, password, locale: 'en' },
       headers: member.bearer,
     });
+    await settle();
+    return response;
+  };
+  const confirmEmail = (member: SignedIn, code: string) =>
+    member.visit('POST', '/api/v1/me/email/verify', { body: { code }, headers: member.bearer });
+  const addEmail = async (member: SignedIn, address: string) => {
+    assert.equal((await startEmail(member, address)).statusCode, 202);
+    const confirmed = await confirmEmail(member, codeIn(lastMail(address)));
+    assert.equal(confirmed.statusCode, 200);
+    return confirmed;
+  };
+  const askReauth = async (member: SignedIn) => {
+    const response = await member.visit('POST', '/api/v1/me/reauth/start', {
+      body: { locale: 'en' },
+      headers: member.bearer,
+    });
+    await settle();
+    return response;
   };
   const accountRow = async (id: string) =>
     (
       await admin.query(
         `SELECT email, email_verified_at, status,
                 (SELECT count(*)::int FROM matrimony.account_credentials c WHERE c.account_id=a.id) AS passwords
-         FROM matrimony.accounts a WHERE a.id=$1`,
-        [id],
+         FROM matrimony.accounts a WHERE a.agency_id=$1 AND a.id=$2`,
+        [agency, id],
       )
     ).rows[0];
 
   await t.test(
-    'Email: a phone-only member proves it is them, confirms the address by its link, and has an email',
+    'Email: a phone-only member proves ownership with their password and confirms the new address by code',
     async () => {
       const member = await phoneMember('eadd');
       const address = email('eadd');
-      const started = await startEmail(member, 'eadd', address);
+      const before = texts.length;
+      const refused = await askReauth(member);
+      assert.equal(refused.statusCode, 409);
+      assert.equal(refused.json().error.code, 'EMAIL_REQUIRED');
+      const started = await startEmail(member, address);
       assert.equal(started.statusCode, 202);
       assert.deepEqual(started.json(), { status: 'email_sent' });
-      await settle();
-      // Only the link is sent, to the new address, and nothing is added until it is opened.
-      const link = lastMail(address);
-      assert.match(link.text, /\/en\/confirm-email\?token=[A-Za-z0-9_-]{43}/);
+      const code = codeIn(lastMail(address));
+      assert.equal(texts.length, before);
       assert.equal((await accountRow(member.id)).email, null);
 
-      const confirmed = await as()('POST', '/api/v1/auth/email/confirm', {
-        body: { token: tokenIn(link) },
-      });
+      const confirmed = await confirmEmail(member, code);
       assert.equal(confirmed.statusCode, 200);
       assert.deepEqual(confirmed.json(), { status: 'email_added' });
-      // Opening a link signs nobody in.
+      // Confirming the new address does not create a second session.
       assert.equal(cookieFrom(confirmed, 'matrimony-session'), '');
       const row = await accountRow(member.id);
       assert.equal(row.email, address);
@@ -1523,11 +1584,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
     async () => {
       const member = await phoneMember('eforgot');
       const address = email('eforgot');
-      await startEmail(member, 'eforgot', address);
-      await settle();
-      await as()('POST', '/api/v1/auth/email/confirm', {
-        body: { token: tokenIn(lastMail(address)) },
-      });
+      await addEmail(member, address);
 
       // The password chosen at registration works with the email at once.
       assert.equal((await logIn(as(), 'eforgot', phonePassword)).statusCode, 200);
@@ -1550,64 +1607,41 @@ await test('the whole email and password journey over HTTP', async (t) => {
     },
   );
 
-  await t.test(
-    'Email: a wrong code sends nothing and adds nothing, and five wrong ones cancel the code',
-    async () => {
-      const member = await phoneMember('ewrong');
-      const address = email('ewrong');
-      await skipTheWait('ewrong');
-      await member.visit('POST', '/api/v1/me/reauth/start', {
-        body: { locale: 'en' },
-        headers: member.bearer,
-      });
-      const wrong = wrongCode('ewrong');
-      const right = lastCodeTo('ewrong');
-      const body = (code: string) => ({ email: address, code, locale: 'en' });
-      for (let i = 0; i < 4; i++) {
-        const refused = await member.visit('POST', '/api/v1/me/email/start', {
-          body: body(wrong),
-          headers: member.bearer,
-        });
-        assert.equal(refused.statusCode, 400);
-        assert.equal(refused.json().error.code, 'CODE_INVALID');
-      }
-      const last = await member.visit('POST', '/api/v1/me/email/start', {
-        body: body(wrong),
-        headers: member.bearer,
-      });
-      assert.equal(last.json().error.code, 'CODE_EXPIRED');
-      const late = await member.visit('POST', '/api/v1/me/email/start', {
-        body: body(right),
-        headers: member.bearer,
-      });
-      assert.equal(late.json().error.code, 'CODE_EXPIRED');
-      await settle();
-      assert.equal(
-        mails.some((m) => m.to === address),
-        false,
-      );
-      assert.equal((await accountRow(member.id)).email, null);
-    },
-  );
+  await t.test('Email: five wrong codes are rejected and further guesses are paused', async () => {
+    const member = await phoneMember('ewrong');
+    const address = email('ewrong');
+    assert.equal((await startEmail(member, address)).statusCode, 202);
+    const right = codeIn(lastMail(address));
+    const wrong = right === '000000' ? '000001' : '000000';
+    for (let i = 0; i < 5; i++) {
+      const refused = await confirmEmail(member, wrong);
+      assert.equal(refused.statusCode, 400);
+      assert.equal(refused.json().error.code, 'CODE_INVALID');
+    }
+    const late = await confirmEmail(member, right);
+    assert.equal(late.statusCode, 429);
+    assert.equal(late.json().error.code, 'CODE_RATE_LIMITED');
+    assert.ok(Number(late.headers['retry-after']) > 0);
+    assert.equal(mails.filter((m) => m.to === address).length, 1);
+    assert.equal((await accountRow(member.id)).email, null);
+  });
 
   await t.test(
-    'Email: a sign-in code cannot be used to add an email, so a stolen session alone is not enough',
+    'Email: a registration code cannot replace the password or verify an address',
     async () => {
       const member = await phoneMember('escope');
-      // The thief holds the session but not the phone: they can ask for the sign-in kind of code
-      // only by asking the real number, and that code belongs to signing in, not to this step.
+      const address = email('escope');
       await skipTheWait('escope');
-      await askCode(as(), 'escope');
-      const signInCode = lastCodeTo('escope');
-      const refused = await member.visit('POST', '/api/v1/me/email/start', {
-        body: { email: email('escope'), code: signInCode, locale: 'en' },
-        headers: member.bearer,
-      });
-      assert.equal(refused.statusCode, 400);
-      assert.equal(refused.json().error.code, 'CODE_EXPIRED');
-      await settle();
+      assert.equal((await askCode(as(), 'escope')).statusCode, 202);
+      const registrationCode = lastCodeTo('escope');
+      const refused = await startEmail(member, address, registrationCode);
+      assert.equal(refused.statusCode, 401);
+      assert.equal(refused.json().error.code, 'INVALID_CREDENTIALS');
+      const crossed = await confirmEmail(member, registrationCode);
+      assert.equal(crossed.statusCode, 400);
+      assert.equal(crossed.json().error.code, 'CODE_INVALID');
       assert.equal(
-        mails.some((m) => m.to === email('escope')),
+        mails.some((m) => m.to === address),
         false,
       );
       assert.equal((await accountRow(member.id)).email, null);
@@ -1619,29 +1653,30 @@ await test('the whole email and password journey over HTTP', async (t) => {
     async () => {
       await signUp('eowner');
       const member = await phoneMember('etaken');
-      const started = await startEmail(member, 'etaken', email('eowner'));
+      const started = await startEmail(member, email('eowner'));
       assert.equal(started.statusCode, 202);
       assert.deepEqual(started.json(), { status: 'email_sent' });
       await settle();
       const notice = lastMail(email('eowner'));
       assert.match(notice.text, /already belongs to an account/);
       assert.equal(tokenIn(notice), '');
+      assert.doesNotMatch(notice.text, /^\d{6}$/m);
+      const available = await startEmail(member, email('etaken-free'));
+      assert.equal(available.statusCode, started.statusCode);
+      assert.deepEqual(available.json(), started.json());
       assert.equal((await accountRow(member.id)).email, null);
     },
   );
 
   await t.test(
-    'Email: an address that another account took while the link was out is refused when the link is opened',
+    'Email: an address another account took while the code was out is refused at confirmation',
     async () => {
       const member = await phoneMember('erace');
       const address = email('erace');
-      await startEmail(member, 'erace', address);
-      await settle();
-      const link = lastMail(address);
+      assert.equal((await startEmail(member, address)).statusCode, 202);
+      const code = codeIn(lastMail(address));
       await signUp('erace');
-      const confirmed = await as()('POST', '/api/v1/auth/email/confirm', {
-        body: { token: tokenIn(link) },
-      });
+      const confirmed = await confirmEmail(member, code);
       assert.equal(confirmed.statusCode, 409);
       assert.equal(confirmed.json().error.code, 'EMAIL_IN_USE');
       assert.equal((await accountRow(member.id)).email, null);
@@ -1649,32 +1684,33 @@ await test('the whole email and password journey over HTTP', async (t) => {
   );
 
   await t.test(
-    'Email: the link works once, only at its agency, and a newer link cancels an older one',
+    'Email: the code is account- and agency-bound, single-use, and replaced by a newer one',
     async () => {
       const member = await phoneMember('elink');
-      await startEmail(member, 'elink', email('elink-first'));
-      await settle();
-      const first = tokenIn(lastMail(email('elink-first')));
-      await startEmail(member, 'elink', email('elink'));
-      await settle();
-      const second = tokenIn(lastMail(email('elink')));
-
-      const cancelled = await as()('POST', '/api/v1/auth/email/confirm', {
-        body: { token: first },
-      });
+      const other = await phoneMember('elink-other');
+      assert.equal((await startEmail(member, email('elink-first'))).statusCode, 202);
+      const first = codeIn(lastMail(email('elink-first')));
+      let second = first;
+      // Six-digit codes may coincide. Get a distinguishable replacement before checking the older value.
+      for (let i = 0; i < 3 && second === first; i++) {
+        assert.equal((await startEmail(member, email('elink'))).statusCode, 202);
+        second = codeIn(lastMail(email('elink')));
+      }
+      assert.notEqual(second, first);
+      const cancelled = await confirmEmail(member, first);
       assert.equal(cancelled.statusCode, 400);
-      const elsewhere = await as('other.localhost')('POST', '/api/v1/auth/email/confirm', {
-        body: { token: second },
-      });
-      assert.equal(elsewhere.statusCode, 400);
+      assert.equal(cancelled.json().error.code, 'CODE_INVALID');
+      const elsewhere = await confirmEmail({ ...member, visit: as(otherHostname) }, second);
+      assert.equal(elsewhere.statusCode, 401);
+      const wrongAccount = await confirmEmail(other, second);
+      assert.equal(wrongAccount.statusCode, 400);
+      assert.equal(wrongAccount.json().error.code, 'CODE_INVALID');
+      assert.equal((await accountRow(other.id)).email, null);
       assert.equal((await accountRow(member.id)).email, null);
-      assert.equal(
-        (await as()('POST', '/api/v1/auth/email/confirm', { body: { token: second } })).statusCode,
-        200,
-      );
-      const reused = await as()('POST', '/api/v1/auth/email/confirm', { body: { token: second } });
+      assert.equal((await confirmEmail(member, second)).statusCode, 200);
+      const reused = await confirmEmail(member, second);
       assert.equal(reused.statusCode, 400);
-      assert.equal(reused.json().error.code, 'LINK_INVALID_OR_EXPIRED');
+      assert.equal(reused.json().error.code, 'CODE_INVALID');
       assert.equal((await accountRow(member.id)).email, email('elink'));
     },
   );
@@ -1685,30 +1721,25 @@ await test('the whole email and password journey over HTTP', async (t) => {
       await signUp('ehas');
       const visit = as();
       const bearer = { authorization: `Bearer ${(await logIn(visit, 'ehas')).json().accessToken}` };
-      const reauth = await visit('POST', '/api/v1/me/reauth/start', {
-        body: { locale: 'en' },
-        headers: bearer,
-      });
-      assert.equal(reauth.statusCode, 409);
-      assert.equal(reauth.json().error.code, 'PHONE_REQUIRED');
-      const start = await visit('POST', '/api/v1/me/email/start', {
-        body: { email: email('ehas-other'), code: '123456', locale: 'en' },
-        headers: bearer,
-      });
+      const before = texts.length;
+      const reauth = await askReauth({ visit, bearer });
+      assert.equal(reauth.statusCode, 202);
+      assert.match(codeIn(lastMail(email('ehas'))), /^\d{6}$/);
+      assert.equal(texts.length, before);
+      const start = await startEmail({ visit, bearer }, email('ehas-other'), strongPassword);
       assert.equal(start.statusCode, 409);
       assert.equal(start.json().error.code, 'EMAIL_ALREADY_SET');
 
       for (const [url, body] of [
         ['/api/v1/me/reauth/start', { locale: 'en' }],
-        ['/api/v1/me/email/start', { email: email('x'), code: '123456', locale: 'en' }],
+        ['/api/v1/me/email/start', { email: email('x'), password: strongPassword, locale: 'en' }],
+        ['/api/v1/me/email/verify', { code: '123456' }],
       ] as const)
         assert.equal((await as()('POST', url, { body })).statusCode, 401);
     },
   );
 
   // ---- phone number and password ----
-  const phoneLogin = (visit: ReturnType<typeof as>, name: string, password: string) =>
-    visit('POST', '/api/v1/auth/login', { body: { phone: phoneOf(name), password } });
 
   await t.test(
     'Phone and password: registering needs a password, and the member then logs in with the number and it, with no text',
@@ -1815,7 +1846,7 @@ await test('the whole email and password journey over HTTP', async (t) => {
     'Phone and password: the number belongs to its agency, and an email and a number cannot be sent together',
     async () => {
       await phoneMember('pagency');
-      const elsewhere = await as('other.localhost')('POST', '/api/v1/auth/login', {
+      const elsewhere = await as(otherHostname)('POST', '/api/v1/auth/login', {
         body: { phone: phoneOf('pagency'), password: phonePassword },
       });
       assert.equal(elsewhere.statusCode, 401);
@@ -1830,68 +1861,102 @@ await test('the whole email and password journey over HTTP', async (t) => {
     },
   );
 
+  const changePassword = (member: SignedIn, code: string, password: string) =>
+    member.visit('POST', '/api/v1/me/password', {
+      body: { code, password },
+      headers: member.bearer,
+    });
+
   await t.test(
-    "Change password: a code to the account's own phone sets a new one, ends every session, and the old one stops working",
+    'Change password: a code to the account email sets the password and ends every session',
     async () => {
       const member = await phoneMember('pchg');
-      await skipTheWait('pchg');
-      const asked = await member.visit('POST', '/api/v1/me/reauth/start', {
-        body: { locale: 'en' },
-        headers: member.bearer,
-      });
-      assert.equal(asked.statusCode, 202);
+      const address = email('pchg');
+      await addEmail(member, address);
+      const textCount = texts.length;
+      assert.equal((await askReauth(member)).statusCode, 202);
+      const code = codeIn(lastMail(address));
+      assert.equal(texts.length, textCount);
       const newPassword = 'a brand new strong password';
-      const refused = await member.visit('POST', '/api/v1/me/password', {
-        body: { code: wrongCode('pchg'), password: newPassword },
-        headers: member.bearer,
-      });
+      const refused = await changePassword(
+        member,
+        code === '000000' ? '000001' : '000000',
+        newPassword,
+      );
       assert.equal(refused.statusCode, 400);
       assert.equal(refused.json().error.code, 'CODE_INVALID');
-      // Nothing changed: the old password still works.
-      assert.equal((await phoneLogin(as(), 'pchg', phonePassword)).statusCode, 200);
+      const oldSession = await phoneLogin(as(), 'pchg', phonePassword);
+      assert.equal(oldSession.statusCode, 200);
 
-      const changed = await member.visit('POST', '/api/v1/me/password', {
-        body: { code: lastCodeTo('pchg'), password: newPassword },
-        headers: member.bearer,
-      });
+      const changed = await changePassword(member, code, newPassword);
       assert.equal(changed.statusCode, 200);
       assert.deepEqual(changed.json(), { status: 'password_changed' });
-      // Every session ended, this one too.
       assert.equal((await me(member.visit, member.bearer.authorization.slice(7))).statusCode, 401);
+      assert.equal((await me(as(), oldSession.json().accessToken)).statusCode, 401);
       assert.equal((await phoneLogin(as(), 'pchg', phonePassword)).statusCode, 401);
-      assert.equal((await phoneLogin(as(), 'pchg', newPassword)).statusCode, 200);
-      // The code was used up.
-      const again = await member.visit('POST', '/api/v1/me/password', {
-        body: { code: lastCodeTo('pchg'), password: 'yet another strong password' },
-        headers: member.bearer,
-      });
-      assert.equal(again.statusCode, 401);
+      const newSession = await phoneLogin(as(), 'pchg', newPassword);
+      assert.equal(newSession.statusCode, 200);
+      assert.equal(
+        (await changePassword(member, code, 'yet another strong password')).statusCode,
+        401,
+      );
+      const replay = await changePassword(
+        { visit: as(), bearer: { authorization: `Bearer ${newSession.json().accessToken}` } },
+        code,
+        'yet another strong password',
+      );
+      assert.equal(replay.statusCode, 400);
+      assert.equal(replay.json().error.code, 'CODE_INVALID');
     },
   );
 
+  const askPhoneReset = (name: string) =>
+    as()('POST', '/api/v1/auth/password/phone/start', {
+      body: { phone: phoneOf(name), locale: 'en' },
+    });
+  const resetByPhone = (name: string, code: string, password: string) =>
+    as()('POST', '/api/v1/auth/password/phone/reset', {
+      body: { phone: phoneOf(name), code, password },
+    });
+
   await t.test(
-    'Change password: a sign-in code cannot be used, and a stolen session without the phone is not enough',
+    'Change password: a phone-only member uses forgotten password, and codes stay in their own flow',
     async () => {
       const member = await phoneMember('pstolen');
-      await skipTheWait('pstolen');
-      await askCode(as(), 'pstolen');
-      const signInCode = lastCodeTo('pstolen');
-      const refused = await member.visit('POST', '/api/v1/me/password', {
-        body: { code: signInCode, password: 'a brand new strong password' },
-        headers: member.bearer,
-      });
-      assert.equal(refused.statusCode, 400);
-      assert.equal(refused.json().error.code, 'CODE_EXPIRED');
+      const registrationCode = lastCodeTo('pstolen');
+      const newPassword = 'a brand new strong password';
+      const noEmail = await askReauth(member);
+      assert.equal(noEmail.statusCode, 409);
+      assert.equal(noEmail.json().error.code, 'EMAIL_REQUIRED');
+      const refused = await changePassword(member, registrationCode, newPassword);
+      assert.equal(refused.statusCode, 409);
+      assert.equal(refused.json().error.code, 'EMAIL_REQUIRED');
       assert.equal((await phoneLogin(as(), 'pstolen', phonePassword)).statusCode, 200);
-      // No session at all: nothing happens.
       assert.equal(
-        (
-          await as()('POST', '/api/v1/me/password', {
-            body: { code: signInCode, password: 'a brand new strong password' },
-          })
-        ).statusCode,
+      (await as()('POST', '/api/v1/me/password', {
+        body: { code: registrationCode, password: newPassword },
+      })).statusCode,
         401,
       );
+      const crossed = await resetByPhone('pstolen', registrationCode, newPassword);
+      assert.equal(crossed.statusCode, 400);
+      assert.equal(crossed.json().error.code, 'CODE_EXPIRED');
+
+      await skipTheWait('pstolen');
+      const asked = await askPhoneReset('pstolen');
+      assert.equal(asked.statusCode, 202);
+      assert.deepEqual(asked.json(), { status: 'code_sent', resendAfter: 60, expiresIn: 300 });
+      const code = lastCodeTo('pstolen');
+      const reset = await resetByPhone('pstolen', code, newPassword);
+      assert.equal(reset.statusCode, 200);
+      assert.deepEqual(reset.json(), { status: 'password_reset' });
+      assert.equal(cookieFrom(reset, 'matrimony-session'), '');
+      assert.equal((await me(member.visit, member.bearer.authorization.slice(7))).statusCode, 401);
+      assert.equal((await phoneLogin(as(), 'pstolen', phonePassword)).statusCode, 401);
+      assert.equal((await phoneLogin(as(), 'pstolen', newPassword)).statusCode, 200);
+      const replay = await resetByPhone('pstolen', code, newPassword);
+      assert.equal(replay.statusCode, 400);
+      assert.equal(replay.json().error.code, 'CODE_EXPIRED');
     },
   );
 
@@ -1899,172 +1964,185 @@ await test('the whole email and password journey over HTTP', async (t) => {
     'Change password: a password that is the number or the email is refused without spending the code',
     async () => {
       const member = await phoneMember('psame');
-      await skipTheWait('psame');
-      await member.visit('POST', '/api/v1/me/reauth/start', {
-        body: { locale: 'en' },
-        headers: member.bearer,
-      });
-      const code = lastCodeTo('psame');
-      const refused = await member.visit('POST', '/api/v1/me/password', {
-        body: { code, password: phoneOf('psame') },
-        headers: member.bearer,
-      });
-      assert.equal(refused.statusCode, 400);
-      assert.deepEqual(refused.json().error.details.fields, [
-        { path: 'password', code: 'sameAsPhone' },
-      ]);
-      // The same code still works for a good password.
-      const changed = await member.visit('POST', '/api/v1/me/password', {
-        body: { code, password: 'a brand new strong password' },
-        headers: member.bearer,
-      });
-      assert.equal(changed.statusCode, 200);
+      const address = email('psame');
+      await addEmail(member, address);
+      assert.equal((await askReauth(member)).statusCode, 202);
+      const code = codeIn(lastMail(address));
+      for (const [password, reason] of [
+        [phoneOf('psame'), 'sameAsPhone'],
+        [address, 'sameAsEmail'],
+      ] as const) {
+        const refused = await changePassword(member, code, password);
+        assert.equal(refused.statusCode, 400);
+        assert.deepEqual(refused.json().error.details.fields, [{ path: 'password', code: reason }]);
+      }
+      assert.equal(
+        (await changePassword(member, code, 'a brand new strong password')).statusCode,
+        200,
+      );
     },
   );
 
-  // ---- who may be sent a code: only registered numbers to log in, only some countries ----
   const dayCount = async () =>
     Number((await redis.get(`matrimony:throttle:phone-day:${agency}`)) ?? 0);
-  /** A code to log in is sent in the background, so wait for the text before reading it. */
-  const askLoginCode = async (visit: ReturnType<typeof as>, name: string) => {
-    const response = await askCode(visit, name, 'login');
-    await phone.idle();
-    return response;
-  };
 
   await t.test(
-    'Login by code: a registered number gets a code and logs in as its own account',
+    'Login by code: a registered number cannot request or verify a sign-in code',
     async () => {
-      const id = await accountWithPhone('lcode');
+      const member = await phoneMember('lcode');
       const visit = as();
-      const asked = await askLoginCode(visit, 'lcode');
-      assert.equal(asked.statusCode, 202);
-      assert.deepEqual(asked.json(), { status: 'code_sent', resendAfter: 60, expiresIn: 300 });
-      assert.equal(texts.filter((m) => m.to === phoneOf('lcode')).length, 1);
+      const before = texts.length;
+      const asked = await askCode(visit, 'lcode', 'login');
+      assert.equal(asked.statusCode, 403);
+      assert.equal(asked.json().error.code, 'PHONE_CODE_LOGIN_OFF');
+      assert.equal(texts.length, before);
       const back = await checkCode(visit, 'lcode', lastCodeTo('lcode'), 'login');
-      assert.equal(back.statusCode, 200);
-      assert.equal((await me(visit, back.json().accessToken)).json().id, id);
+      assert.equal(back.statusCode, 403);
+      assert.equal(back.json().error.code, 'PHONE_CODE_LOGIN_OFF');
+      assert.equal(cookieFrom(back, 'matrimony-session'), '');
+      const signedIn = await phoneLogin(visit, 'lcode', phonePassword);
+      assert.equal(signedIn.statusCode, 200);
+      assert.equal((await me(visit, signedIn.json().accessToken)).json().id, member.id);
     },
   );
 
   await t.test(
-    'Login by code: an unknown number is told it is not registered, and no text is sent or paid for',
+    'Login by code: unknown and registered numbers get the same refusal without spending texts',
     async () => {
       await accountWithPhone('lknown');
-      const before = await dayCount();
-      const known = await askLoginCode(as(), 'lknown');
-      assert.equal(await dayCount(), before + 1);
-      const sentToKnown = texts.length;
-
-      assert.equal(known.statusCode, 202);
-      const unknown = await askLoginCode(as(), 'lunknown');
-      // The page is told, so it can offer registration instead of waiting for a text.
-      assert.equal(unknown.statusCode, 404);
-      assert.equal(unknown.json().error.code, 'PHONE_NOT_REGISTERED');
-      assert.equal(texts.length, sentToKnown);
-      assert.equal(
-        texts.some((m) => m.to === phoneOf('lunknown')),
-        false,
-      );
-      // The agency's daily count was not used for a text that was never sent.
-      assert.equal(await dayCount(), before + 1);
-      // And nothing was stored for a code that was never sent, so no guess can ever succeed.
-      for (const purpose of ['login', 'register'] as const) {
-        const refused = await checkCode(as(), 'lunknown', '123456', purpose);
-        assert.equal(refused.statusCode, 400);
-        assert.equal(refused.json().error.code, 'CODE_EXPIRED');
+      const day = await dayCount();
+      const before = texts.length;
+      for (const name of ['lknown', 'lunknown']) {
+        const refused = await askCode(as(), name, 'login');
+        assert.equal(refused.statusCode, 403);
+        assert.equal(refused.json().error.code, 'PHONE_CODE_LOGIN_OFF');
+        const guessed = await checkCode(as(), name, '123456', 'login');
+        assert.equal(guessed.statusCode, 403);
+        assert.equal(guessed.json().error.code, 'PHONE_CODE_LOGIN_OFF');
+        assert.equal(cookieFrom(guessed, 'matrimony-session'), '');
       }
+      assert.equal(texts.length, before);
+      assert.equal(await dayCount(), day);
+      const noRegistrationCode = await checkCode(as(), 'lunknown', '123456');
+      assert.equal(noRegistrationCode.statusCode, 400);
+      assert.equal(noRegistrationCode.json().error.code, 'CODE_EXPIRED');
       assert.equal((await accountOfPhone('lunknown')).length, 0);
     },
   );
 
-  await t.test('Login by code: the same limits apply to every number, known or not', async () => {
-    await accountWithPhone('llimit');
-    for (const [name, first] of [
-      ['llimit', 202],
-      ['llimitnone', 404],
-    ] as const) {
-      assert.equal((await askLoginCode(as(), name)).statusCode, first);
-      // Asking again within the minute is refused before the account is looked at.
-      const again = await askLoginCode(as(), name);
-      assert.equal(again.statusCode, 429, name);
-      assert.equal(again.json().error.code, 'CODE_RATE_LIMITED', name);
-    }
-  });
-
-  await t.test('Login by code: a disabled account is not sent a text', async () => {
-    await accountWithPhone('ldis');
-    await admin.query(
-      `UPDATE matrimony.accounts SET status='disabled' WHERE agency_id=$1 AND phone_e164=$2`,
-      [agency, phoneOf('ldis')],
-    );
-    // A disabled account looks like an unregistered number.
-    const refused = await askLoginCode(as(), 'ldis');
-    assert.equal(refused.statusCode, 404);
-    assert.equal(refused.json().error.code, 'PHONE_NOT_REGISTERED');
-    assert.equal(
-      texts.some((m) => m.to === phoneOf('ldis')),
-      false,
-    );
-  });
-
   await t.test(
-    'A code to log in cannot register, and a code to register is a different code',
+    'Registration codes have the same limits for registered and unknown numbers',
     async () => {
-      await accountWithPhone('lscope');
-      const visit = as();
-      await askLoginCode(visit, 'lscope');
-      const loginCode = lastCodeTo('lscope');
-      const crossed = await checkCode(visit, 'lscope', loginCode, 'register');
-      assert.equal(crossed.statusCode, 400);
-      assert.equal(crossed.json().error.code, 'CODE_EXPIRED');
-      // Its own purpose still works.
-      assert.equal((await checkCode(visit, 'lscope', loginCode, 'login')).statusCode, 200);
+      await accountWithPhone('llimit');
+      for (const name of ['llimit', 'llimitnone']) {
+        assert.equal((await askCode(as(), name)).statusCode, 202);
+        const again = await askCode(as(), name);
+        assert.equal(again.statusCode, 429, name);
+        assert.equal(again.json().error.code, 'CODE_RATE_LIMITED', name);
+        assert.ok(Number(again.headers['retry-after']) > 0);
+        assert.equal(texts.filter((m) => m.to === phoneOf(name)).length, 1);
+      }
     },
   );
 
+  await t.test('A disabled account is not sent a sign-in or forgotten-password text', async () => {
+    const id = await accountWithPhone('ldis');
+    await admin.query(
+      `UPDATE matrimony.accounts SET status='disabled' WHERE agency_id=$1 AND id=$2`,
+      [agency, id],
+    );
+    const refused = await askCode(as(), 'ldis', 'login');
+    assert.equal(refused.statusCode, 403);
+    assert.equal(refused.json().error.code, 'PHONE_CODE_LOGIN_OFF');
+    for (const name of ['ldis', 'lresetunknown']) {
+      const reset = await askPhoneReset(name);
+      assert.equal(reset.statusCode, 404);
+      assert.equal(reset.json().error.code, 'PHONE_NOT_REGISTERED');
+      assert.equal(
+        texts.some((m) => m.to === phoneOf(name)),
+        false,
+      );
+    }
+  });
+
+  await t.test('A forgotten-password code cannot be used to register or sign in', async () => {
+    await accountWithPhone('lscope');
+    const visit = as();
+    assert.equal((await askPhoneReset('lscope')).statusCode, 202);
+    const resetCode = lastCodeTo('lscope');
+    const crossed = await checkCode(visit, 'lscope', resetCode, 'register');
+    assert.equal(crossed.statusCode, 400);
+    assert.equal(crossed.json().error.code, 'CODE_EXPIRED');
+    const login = await checkCode(visit, 'lscope', resetCode, 'login');
+    assert.equal(login.statusCode, 403);
+    assert.equal(login.json().error.code, 'PHONE_CODE_LOGIN_OFF');
+    assert.equal(cookieFrom(login, 'matrimony-session'), '');
+    assert.equal((await resetByPhone('lscope', resetCode, phonePassword)).statusCode, 200);
+  });
+
   await t.test(
-    'Register: a new number is sent a code, and the member then has an account to log in to by code',
+    'Register: a new number gets a code and the new account cannot request a sign-in text',
     async () => {
       const visit = as();
-      assert.equal((await askCode(visit, 'lnew', 'register')).statusCode, 202);
+      assert.equal((await askCode(visit, 'lnew')).statusCode, 202);
       assert.equal(texts.filter((m) => m.to === phoneOf('lnew')).length, 1);
-      const proven = await checkCode(visit, 'lnew', lastCodeTo('lnew'), 'register');
+      const proven = await checkCode(visit, 'lnew');
       assert.equal(proven.statusCode, 202);
       const created = await visit('POST', '/api/v1/auth/phone/signup', {
         body: { displayName: 'Member lnew', ...agree },
         headers: { cookie: `matrimony-signup=${cookieFrom(proven, 'matrimony-signup')}` },
       });
       assert.equal(created.statusCode, 200);
-      // From now on the number is registered, so a code to log in is sent to it.
-      await skipTheWait('lnew');
-      await askLoginCode(as(), 'lnew');
-      assert.equal(texts.filter((m) => m.to === phoneOf('lnew')).length, 2);
+      const refused = await askCode(as(), 'lnew', 'login');
+      assert.equal(refused.statusCode, 403);
+      assert.equal(refused.json().error.code, 'PHONE_CODE_LOGIN_OFF');
+      assert.equal(texts.filter((m) => m.to === phoneOf('lnew')).length, 1);
+      const signedIn = await phoneLogin(visit, 'lnew', phonePassword);
+      assert.equal(signedIn.statusCode, 200);
+      assert.equal(
+        (await me(visit, signedIn.json().accessToken)).json().id,
+        (await accountOfPhone('lnew'))[0].id,
+      );
     },
   );
 
   await t.test(
-    'Countries: only Bangladeshi numbers are sent a code, for every kind of code, and nothing is counted or sent',
+    'Countries: unsupported countries are refused without sending or counting texts',
     async () => {
       const member = await phoneMember('lcountry');
       const before = texts.length;
       const day = await dayCount();
-      for (const foreign of ['+14155552671', '+447911123456', '+971501234567']) {
-        for (const purpose of ['register', 'login'] as const) {
-          const refused = await as()('POST', '/api/v1/auth/phone/start', {
-            body: { phone: foreign, locale: 'en', purpose },
-          });
-          assert.equal(refused.statusCode, 400, foreign + ' ' + purpose);
-          assert.equal(refused.json().error.code, 'PHONE_COUNTRY_NOT_SUPPORTED');
+      for (const [name, foreign] of [
+        ['us', '+14155552671'],
+        ['uk', '+447911123456'],
+        ['ae', '+971501234567'],
+      ] as const) {
+        numbers.set(name, foreign);
+        const countryDenied = await askCode(as(), name);
+        assert.equal(countryDenied.statusCode, 400, foreign);
+        assert.equal(countryDenied.json().error.code, 'PHONE_COUNTRY_NOT_SUPPORTED');
+        const loginOff = await askCode(as(), name, 'login');
+        assert.equal(loginOff.statusCode, 403, foreign);
+        assert.equal(loginOff.json().error.code, 'PHONE_CODE_LOGIN_OFF');
+        // An active phone-only account reaches the reset's country check.
+        const id = await accountWithPhone(name);
+        try {
+          const reset = await askPhoneReset(name);
+          assert.equal(reset.statusCode, 400, foreign);
+          assert.equal(reset.json().error.code, 'PHONE_COUNTRY_NOT_SUPPORTED');
+        } finally {
+          await admin.query('DELETE FROM matrimony.accounts WHERE agency_id=$1 AND id=$2', [
+            agency,
+            id,
+          ]);
         }
       }
-      // Adding a number to an account follows the same rule.
       const refused = await member.visit('POST', '/api/v1/me/phone/start', {
         body: { phone: '+14155552671', locale: 'en' },
         headers: member.bearer,
       });
-      assert.equal(refused.statusCode, 400);
-      assert.equal(refused.json().error.code, 'PHONE_COUNTRY_NOT_SUPPORTED');
+      assert.equal(refused.statusCode, 403);
+      assert.equal(refused.json().error.code, 'PHONE_CHANGE_ADMIN_ONLY');
       assert.equal(texts.length, before);
       assert.equal(await dayCount(), day);
     },

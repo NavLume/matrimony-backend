@@ -183,6 +183,19 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
     await candidates.generate(boss.actor, of);
     await candidates.release(boss.actor, of, { candidateIds: [other] }, 'c');
   };
+  const showNames = async (profileId: string) => {
+    const current = await candidates.settings(boss.actor, profileId);
+    await candidates.saveSettings(
+      boss.actor,
+      profileId,
+      {
+        cap: current.cap,
+        visibleFields: ['fullName', ...current.visibleFields],
+        allowCodeSearch: current.allowCodeSearch,
+      },
+      'c',
+    );
+  };
   const connectionRows = async (a: string, b: string) =>
     (
       await admin.query(
@@ -206,6 +219,8 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
   };
   const m1 = await member('Mahir One', 'male');
   const m2 = await member('Nila Two', 'female');
+  await showNames(m1.profileId);
+  await showNames(m2.profileId);
   const z = await assisted('Zara Client', 'female', abir);
   const orphan = await assisted('Olive Client', 'female', null);
   // A request now waits for review. Most of what these tests check begins once an admin has approved it,
@@ -855,18 +870,16 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
     const b = await member('Hidden Hana', 'female');
     await release(a.profileId, b.profileId);
     await ask(a.actor, b.profileId);
-    assert.equal((await interestLines(b.actor, inbox())).items[0]!.about?.fullName, 'Hidden Hal');
-    await candidates.saveSettings(
-      boss.actor,
-      b.profileId,
-      { cap: 50, visibleFields: ['age'], allowCodeSearch: false },
-      'c',
-    );
     const item = (await interestLines(b.actor, inbox())).items[0]!;
     assert.equal(item.about?.fullName, null);
     assert.ok(item.about?.memberCode);
     // And the profile they may open shows no name either.
     assert.equal((await matches.detail(b.actor, a.profileId)).profile.fullName, undefined);
+    await showNames(b.profileId);
+    const shown = (await interestLines(b.actor, inbox())).items[0]!;
+    assert.equal(shown.id, item.id);
+    assert.equal(shown.about?.fullName, 'Hidden Hal');
+    assert.equal((await matches.detail(b.actor, a.profileId)).profile.fullName, 'Hidden Hal');
   });
 
   await t.test(

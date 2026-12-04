@@ -11,37 +11,39 @@ import { EventRepository } from '../../src/db/raw/repository/event-repository.js
 import { EventDbService } from '../../src/db/service/event-db-service.js';
 import { MongoEventRepository } from '../../src/mongo/repository/event-repository.js';
 import type { EventDocument } from '../../src/mongo/entity/workflow-event.js';
-import { agency, otherAgency } from '../fixtures.js';
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const redisUrl = process.env.TEST_REDIS_URL;
 const mongoUrl = process.env.TEST_MONGO_URL;
-if (
-  !databaseUrl ||
-  !redisUrl ||
-  !mongoUrl ||
-  new URL(databaseUrl).pathname !== '/matrimony_scaffold_test'
-)
+// MongoDB is optional (the event copy is off unless MONGO_URL is set): its part of this file runs only when
+// TEST_MONGO_URL names an isolated instance.
+if (!databaseUrl || !redisUrl || new URL(databaseUrl).pathname !== '/matrimony_scaffold_test')
   throw new Error(
-    'Set TEST_DATABASE_URL (database matrimony_scaffold_test), TEST_REDIS_URL and TEST_MONGO_URL to isolated test instances',
+    'Set TEST_DATABASE_URL (database matrimony_scaffold_test) and TEST_REDIS_URL to isolated test instances',
   );
-await test('real PostgreSQL, Redis and MongoDB infrastructure', async (t) => {
+await test('real PostgreSQL and Redis infrastructure (MongoDB when TEST_MONGO_URL is set)', async (t) => {
   await migrate(databaseUrl, false);
   await migrate(databaseUrl, false);
   const admin = new Pool({ connectionString: databaseUrl, max: 1 });
   const redis = new Redis(redisUrl, { connectTimeout: 5000, commandTimeout: 5000 });
-  const mongo = new MongoClient(mongoUrl, { serverSelectionTimeoutMS: 5000 });
-  await mongo.connect();
+  const mongo = mongoUrl ? new MongoClient(mongoUrl, { serverSelectionTimeoutMS: 5000 }) : null;
+  await mongo?.connect();
   t.after(async () => {
     redis.disconnect();
-    await mongo.close();
+    await mongo?.close();
     await admin.end();
   });
   await admin.query(`DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='scaffold_test_app') THEN
  CREATE ROLE scaffold_test_app LOGIN PASSWORD 'test-only' NOSUPERUSER NOBYPASSRLS; END IF; END $$;
  GRANT matrimony_runtime TO scaffold_test_app;`);
+  // Claiming is agency-wide. Only events from this run may compete for the lease.
+  const agency = randomUUID();
+  const otherAgency = randomUUID();
+  const slug = `resources-${agency}`;
+  const otherSlug = `resources-${otherAgency}`;
   await admin.query(
-    `INSERT INTO matrimony.agencies(id,slug,hostname,name) VALUES ($1,'test-one','localhost','Test one'),($2,'test-two','other.localhost','Test two') ON CONFLICT(id) DO NOTHING`,
-    [agency, otherAgency],
+    `INSERT INTO matrimony.agencies(id,slug,hostname,name)
+     VALUES ($1,$2,$3,'Resources one'),($4,$5,$6,'Resources two')`,
+    [agency, slug, `${slug}.localhost`, otherAgency, otherSlug, `${otherSlug}.localhost`],
   );
   const runtimeUrl = new URL(databaseUrl);
   runtimeUrl.username = 'scaffold_test_app';
@@ -95,17 +97,19 @@ await test('real PostgreSQL, Redis and MongoDB infrastructure', async (t) => {
     assert.equal(result.rowCount, 0);
     await assert.rejects(() => db.transaction(otherAgency, (tx) => events.append(tx, event)));
   });
-  await t.test('leases fence stale acknowledgement and Mongo delivery is idempotent', async () => {
+  await t.test('leases fence stale acknowledgement and delivery is idempotent', async () => {
     await events.record(event);
     const first = await events.claim(agency, 12);
     assert.ok(first);
+    assert.deepEqual(first.event, event);
     assert.equal(await events.claim(agency, 12), null);
     await admin.query(
-      "UPDATE matrimony.event_outbox SET lease_until=now()-interval '1 second' WHERE id=$1",
-      [event.id],
+      "UPDATE matrimony.event_outbox SET lease_until=now()-interval '1 second' WHERE agency_id=$1 AND id=$2",
+      [agency, event.id],
     );
     const second = await events.claim(agency, 12);
     assert.ok(second);
+    assert.deepEqual(second.event, event);
     assert.notEqual(first.leaseToken, second.leaseToken);
     await events.acknowledge(first);
     const stale = await admin.query('SELECT delivered_at FROM matrimony.event_outbox WHERE id=$1', [
@@ -113,16 +117,23 @@ await test('real PostgreSQL, Redis and MongoDB infrastructure', async (t) => {
     ]);
     assert.equal(stale.rows[0].delivered_at, null);
     const collection = mongo
-      .db('matrimony_scaffold_test')
+      ?.db('matrimony_scaffold_test')
       .collection<EventDocument>('workflow_events');
-    const repository = new MongoEventRepository(collection);
-    await repository.ready();
-    await repository.store(event);
-    await repository.store(event);
-    assert.equal(await collection.countDocuments({ _id: event.id }), 1);
+    if (collection) {
+      const repository = new MongoEventRepository(collection);
+      await repository.ready();
+      await repository.store(event);
+      await repository.store(event);
+      assert.equal(await collection.countDocuments({ _id: event.id }), 1);
+    }
     await events.acknowledge(second);
+    const delivered = await admin.query(
+      'SELECT delivered_at FROM matrimony.event_outbox WHERE agency_id=$1 AND id=$2',
+      [agency, event.id],
+    );
+    assert.ok(delivered.rows[0].delivered_at);
     assert.equal(await events.claim(agency, 12), null);
-    await collection.deleteOne({ _id: event.id });
+    await collection?.deleteOne({ _id: event.id });
   });
   await t.test(
     'Redis refresh claims are atomic and logout defeats stale finalization',

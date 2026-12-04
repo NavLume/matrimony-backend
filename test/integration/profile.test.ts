@@ -222,15 +222,21 @@ await test('member profiles on real PostgreSQL', async (t) => {
     for (const hidden of [false, true, true, false])
       await showcase.setHidden(admin as never, agency, before.id, hidden);
     await admin.query(
-      "UPDATE matrimony.member_profiles SET verified_checks = ARRAY['identity'] WHERE id = $1",
-      [before.id],
+      `UPDATE matrimony.member_profiles
+          SET verified_checks = ARRAY['identity'], verified_at = now(), verified_by = $3
+        WHERE agency_id = $1 AND id = $2`,
+      [agency, before.id, two],
     );
     const waiting = await admin.query(
-      `SELECT p.version, r.base_profile_version FROM matrimony.member_profiles p
-         JOIN matrimony.profile_reviews r ON r.profile_id = p.id AND r.status = 'pending'
-        WHERE p.id = $1`,
-      [before.id],
+      `SELECT p.version, r.base_profile_version, p.verified_checks, p.verified_at, p.verified_by
+         FROM matrimony.member_profiles p
+         JOIN matrimony.profile_reviews r ON r.agency_id = p.agency_id AND r.profile_id = p.id AND r.status = 'pending'
+        WHERE p.agency_id = $1 AND p.id = $2`,
+      [agency, before.id],
     );
+    assert.deepEqual(waiting.rows[0].verified_checks, ['identity']);
+    assert.ok(waiting.rows[0].verified_at);
+    assert.equal(waiting.rows[0].verified_by, two);
     assert.equal(waiting.rows[0].version, before.version);
     assert.equal(waiting.rows[0].base_profile_version, before.version);
   });

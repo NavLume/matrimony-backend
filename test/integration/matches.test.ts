@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pino } from 'pino';
 import { Pool } from 'pg';
+import sharp from 'sharp';
 import { migrate } from '../../scripts/migrate.js';
 import { clientInputSchema } from '../../src/bo/client.js';
 import { matchQuerySchema } from '../../src/bo/matches.js';
@@ -38,7 +39,7 @@ const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl || new URL(databaseUrl).pathname !== '/matrimony_scaffold_test')
   throw new Error('Set TEST_DATABASE_URL to the isolated database matrimony_scaffold_test');
 
-const NOW = new Date();
+const NOW = new Date('2026-12-04T00:00:00.000Z');
 const refused = (status: number, name: string) => (error: unknown) =>
   error instanceof AppError && error.status === status && error.code === name;
 const query = (over: Record<string, unknown> = {}) => matchQuerySchema.parse(over);
@@ -91,13 +92,11 @@ await test("a member's matches on real PostgreSQL", async (t) => {
     pino({ level: 'silent' }),
   );
   const storage = new LocalFileStorage(directory);
-  const matches = new MatchProcess(
-    new MatchService(new MatchDbService(db, new MatchRepository(), new CandidateRepository())),
-    storage,
-  );
   const service = new MatchService(
     new MatchDbService(db, new MatchRepository(), new CandidateRepository()),
+    () => NOW,
   );
+  const matches = new MatchProcess(service, storage);
 
   const account = async (role: ProfileActor['role'], name: string, inAgency = agencyId) => {
     const id = randomUUID();
@@ -212,12 +211,14 @@ await test("a member's matches on real PostgreSQL", async (t) => {
   }
   const names = async (actor: ProfileActor, over: Record<string, unknown> = {}) =>
     (await service.page(actor, query(over))).items.map((item) => item.fullName);
+  const candidateIds = async (actor: ProfileActor, over: Record<string, unknown> = {}) =>
+    (await service.page(actor, query(over))).items.map((item) => item.candidateId);
 
   await t.test('a member sees only what was released to them, newest first', async () => {
     const page = await service.page(me.actor, query());
     assert.deepEqual(
-      page.items.map((i) => i.fullName),
-      ['Chitra', 'Bushra', 'Ayesha'],
+      page.items.map((i) => i.candidateId),
+      [C, B, A],
     );
     assert.equal(page.profileStatus, 'active');
     assert.equal(page.releasedTotal, 3);
@@ -234,15 +235,19 @@ await test("a member's matches on real PostgreSQL", async (t) => {
         'candidateId',
         'connection',
         'currentDistrictCode',
-        'fullName',
         'hasPhoto',
+        'managedBy',
         'memberCode',
+        'photoBlurred',
         'position',
         'professionCode',
         'religionCode',
+        'seenAt',
         'verified',
+        'verifiedChecks',
       ]);
-      assert.equal(ayesha.fullName, 'Ayesha');
+      assert.equal(ayesha.candidateId, A);
+      assert.equal(ayesha.fullName, undefined);
       assert.equal(ayesha.age, 28);
       assert.equal(ayesha.connection, null);
       assert.equal(JSON.stringify(ayesha).includes('SECRET'), false);
@@ -253,6 +258,18 @@ await test("a member's matches on real PostgreSQL", async (t) => {
   await t.test(
     'the full view carries every field staff allowed, and never a contact or an address',
     async () => {
+      const defaults = await candidates.settings(boss.actor, me.profileId);
+      assert.equal((await service.detail(me.actor, A)).profile.fullName, undefined);
+      await candidates.saveSettings(
+        boss.actor,
+        me.profileId,
+        {
+          cap: defaults.cap,
+          visibleFields: ['fullName', ...defaults.visibleFields],
+          allowCodeSearch: false,
+        },
+        'c',
+      );
       const detail = await service.detail(me.actor, A);
       assert.equal(detail.profile.fullName, 'Ayesha');
       assert.equal(detail.profile.aboutMe, 'About Ayesha');
@@ -273,6 +290,7 @@ await test("a member's matches on real PostgreSQL", async (t) => {
         refused(404, 'PROFILE_NOT_FOUND'),
       );
       await assert.rejects(service.detail(boss.actor, A), refused(403, 'ROLE_FORBIDDEN'));
+      await candidates.saveSettings(boss.actor, me.profileId, defaults, 'c');
     },
   );
 
@@ -290,7 +308,7 @@ await test("a member's matches on real PostgreSQL", async (t) => {
         .memberCode;
       // The member code field is there only once staff turn it on for this member.
       await assert.rejects(
-        names(me.actor, { q: code.toLowerCase() }),
+        candidateIds(me.actor, { q: code.toLowerCase() }),
         (e) => e instanceof AppError && e.code === 'FILTER_NOT_AVAILABLE',
       );
       const current = await candidates.settings(boss.actor, me.profileId);
@@ -300,21 +318,21 @@ await test("a member's matches on real PostgreSQL", async (t) => {
         { cap: current.cap, visibleFields: current.visibleFields, allowCodeSearch: true },
         'c',
       );
-      assert.deepEqual(await names(me.actor, { q: code.toLowerCase() }), ['Bushra']);
-      assert.deepEqual(await names(me.actor, { q: 'M0000000' }), []);
+      assert.deepEqual(await candidateIds(me.actor, { q: code.toLowerCase() }), [B]);
+      assert.deepEqual(await candidateIds(me.actor, { q: 'M0000000' }), []);
       await candidates.saveSettings(
         boss.actor,
         me.profileId,
         { cap: current.cap, visibleFields: current.visibleFields, allowCodeSearch: false },
         'c',
       );
-      assert.deepEqual(await names(me.actor, { district: 'dhaka' }), ['Chitra', 'Ayesha']);
-      assert.deepEqual(await names(me.actor, { religion: 'hinduism' }), ['Chitra']);
-      assert.deepEqual(await names(me.actor, { profession: 'doctor' }), ['Ayesha']);
-      assert.deepEqual(await names(me.actor, { ageMin: 25, ageMax: 30 }), ['Ayesha']);
-      assert.deepEqual(await names(me.actor, { ageMax: 24 }), ['Bushra']);
-      assert.deepEqual(await names(me.actor, { ageMin: 40 }), []);
-      assert.deepEqual(await names(me.actor, { district: 'dhaka', religion: 'islam' }), ['Ayesha']);
+      assert.deepEqual(await candidateIds(me.actor, { district: 'dhaka' }), [C, A]);
+      assert.deepEqual(await candidateIds(me.actor, { religion: 'hinduism' }), [C]);
+      assert.deepEqual(await candidateIds(me.actor, { profession: 'doctor' }), [A]);
+      assert.deepEqual(await candidateIds(me.actor, { ageMin: 25, ageMax: 30 }), [A]);
+      assert.deepEqual(await candidateIds(me.actor, { ageMax: 24 }), [B]);
+      assert.deepEqual(await candidateIds(me.actor, { ageMin: 40 }), []);
+      assert.deepEqual(await candidateIds(me.actor, { district: 'dhaka', religion: 'islam' }), [A]);
     },
   );
 
@@ -514,34 +532,47 @@ await test("a member's matches on real PostgreSQL", async (t) => {
   await t.test(
     'a photo is streamed only for a released profile, when photos are shown',
     async () => {
-      const key = `${agencyId}/${A}/ayesha`;
-      await admin.query(
-        `INSERT INTO matrimony.profile_photos (agency_id, profile_id, storage_key, mime_type, byte_size, uploaded_by_account_id, status, is_primary)
-       VALUES ($1, $2, $3, 'image/webp', 3, $4, 'published', true)`,
-        [agencyId, A, key, boss.id],
-      );
-      await storage.put(variantKey(key, 'thumb'), Buffer.from([7, 7, 7]));
+      const photo = await sharp({
+        create: { width: 160, height: 180, channels: 3, background: '#987050' },
+      })
+        .webp()
+        .toBuffer();
+      for (const profileId of [A, D]) {
+        const key = `${agencyId}/${profileId}/portrait`;
+        await admin.query(
+          `INSERT INTO matrimony.profile_photos (agency_id, profile_id, storage_key, mime_type, byte_size, uploaded_by_account_id, status, is_primary)
+           VALUES ($1, $2, $3, 'image/webp', $4, $5, 'published', true)`,
+          [agencyId, profileId, key, photo.length, boss.id],
+        );
+        await storage.put(variantKey(key, 'thumb'), photo);
+      }
 
       const page = await service.page(me.actor, query());
       assert.equal(page.items.find((i) => i.candidateId === A)?.hasPhoto, true);
       assert.equal(page.items.find((i) => i.candidateId === B)?.hasPhoto, false);
 
-      assert.deepEqual(await matches.photo(me.actor, A, 'thumb'), Buffer.from([7, 7, 7]));
+      const viewed = await matches.photo(me.actor, A, 'thumb');
+      const { format, width, height } = await sharp(viewed).metadata();
+      assert.deepEqual({ format, width, height }, { format: 'webp', width: 160, height: 180 });
+      // The original is a solid colour. A visible watermark introduces pixel variation.
+      assert.ok((await sharp(viewed).stats()).channels.some((channel) => channel.stdev > 2));
       // B has no photo; D was never released; another member has no window.
       await assert.rejects(matches.photo(me.actor, B, 'thumb'), refused(404, 'PHOTO_NOT_FOUND'));
       await assert.rejects(matches.photo(me.actor, D, 'thumb'), refused(404, 'PHOTO_NOT_FOUND'));
       await assert.rejects(matches.photo(other.actor, A, 'thumb'), refused(404, 'PHOTO_NOT_FOUND'));
-      // A removed profile's photo is gone with it.
-      await candidates.remove(boss.actor, me.profileId, { candidateIds: [A] }, 'c');
-      await assert.rejects(matches.photo(me.actor, A, 'thumb'), refused(404, 'PHOTO_NOT_FOUND'));
       // Staff switch photos off: nothing is streamed even for a released profile.
+      const before = await candidates.settings(boss.actor, me.profileId);
       await candidates.saveSettings(
         boss.actor,
         me.profileId,
         { cap: 50, visibleFields: ['fullName'], allowCodeSearch: false },
         'c',
       );
-      await assert.rejects(matches.photo(me.actor, B, 'thumb'), refused(404, 'PHOTO_NOT_FOUND'));
+      await assert.rejects(matches.photo(me.actor, A, 'thumb'), refused(404, 'PHOTO_NOT_FOUND'));
+      await candidates.saveSettings(boss.actor, me.profileId, before, 'c');
+      // A removed profile's photo is gone with it even after photos are switched back on.
+      await candidates.remove(boss.actor, me.profileId, { candidateIds: [A] }, 'c');
+      await assert.rejects(matches.photo(me.actor, A, 'thumb'), refused(404, 'PHOTO_NOT_FOUND'));
     },
   );
 
