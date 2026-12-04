@@ -15,10 +15,6 @@ const fail = (key: string) => ({ error: key });
 
 export const PAYMENT_STAGES = ['registration', 'success'] as const;
 export type PaymentStage = (typeof PAYMENT_STAGES)[number];
-/** What a request or a payment is for: a fee stage, or `other` — a payment the member sends without being asked. */
-export type RequestStage = PaymentStage | 'other';
-/** How many of a member's own payments may wait for the office at the same time. */
-export const MAX_PENDING_OTHER_PAYMENTS = 3;
 /** What an agreement can be for: the whole fee (`total`), or, in older records, one stage. */
 export const AGREEMENT_STAGES = ['registration', 'success', 'total'] as const;
 export type AgreementStage = (typeof AGREEMENT_STAGES)[number];
@@ -103,7 +99,7 @@ export type ReceivingAccount = ReceivingAccountDetails & { hasQr: boolean };
 
 export interface PaymentRequest {
   id: string;
-  stage: RequestStage;
+  stage: PaymentStage;
   amount: number;
   status: 'open' | 'claimed' | 'confirmed' | 'cancelled';
   referenceCode: string;
@@ -125,10 +121,6 @@ export const claimInputSchema = z
   })
   .strict();
 export type ClaimInput = z.output<typeof claimInputSchema>;
-/** A payment the member sends on their own: there is no request to take the amount from, so it must be given. */
-export const ownPaymentClaimSchema = claimInputSchema
-  .omit({ previousSubmissionId: true })
-  .extend({ amount: amount(1) });
 
 const decisionVersion = { submissionId: z.uuid(fail('invalid')) };
 export const confirmClaimSchema = z
@@ -162,18 +154,6 @@ export const officePaymentSchema = z
   .object({ amount: amount(1), paidOn: z.iso.date(fail('invalid')).optional() })
   .strict();
 export type OfficePaymentInput = z.output<typeof officePaymentSchema>;
-
-/** Money staff took in the office without asking for it first: any amount. The ID makes a resend harmless. */
-export const receivedMoneySchema = officePaymentSchema.extend({
-  submissionId: z.uuid(fail('invalid')),
-});
-export type ReceivedMoneyInput = z.output<typeof receivedMoneySchema>;
-
-/** Where staff put a confirmed payment: any part to each fee. What is left stays unassigned. */
-export const allocationSchema = z
-  .object({ beforeMatch: amount(0), afterMatch: amount(0) })
-  .strict();
-export type Allocation = z.output<typeof allocationSchema>;
 
 export const rejectClaimSchema = z
   .object({
@@ -213,6 +193,9 @@ export interface PaymentClaim {
 
 export type ClaimReceipt = { key: string; mime: InvoiceType; size: number };
 
+export const canReadReceivingAccount = (requests: readonly PaymentRequest[]) =>
+  requests.some(({ status }) => status === 'open' || status === 'claimed');
+
 export const voidInputSchema = z
   .object({
     reason: z.string(fail('required')).trim().min(3, fail('tooShort')).max(300, fail('tooLong')),
@@ -230,10 +213,8 @@ export const deletePaymentSchema = z
   .strict();
 
 export interface PaymentRow {
-  /** How much of it counts toward each fee. Set by staff; before that, the instalment it was asked for. */
-  allocation?: Allocation;
   id: string;
-  stage: RequestStage;
+  stage: PaymentStage;
   amount: number;
   paidOn: string;
   method: PaymentMethod;
@@ -271,8 +252,6 @@ export interface PaymentLedger {
   stages: Record<PaymentStage, StageSummary>;
   /** The whole fee: the agreed total, everything paid (both stages) and what is left. */
   total: StageSummary;
-  /** Money received that staff have not put to either fee yet. */
-  unassigned: number;
   payments: PaymentRow[];
 }
 

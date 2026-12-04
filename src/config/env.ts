@@ -151,12 +151,6 @@ const schema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((value) => value === 'true'),
-    // For a demonstration on one's own computer: the pages that do not prove a number then say outright that a known
-    // number is already registered. It would let anyone test a stranger's number, so production refuses to start with it.
-    KNOWN_NUMBER_DEMO_NOTICE: z
-      .enum(['0', '1', 'true', 'false'])
-      .default('0')
-      .transform((value) => value === '1' || value === 'true'),
     SESSION_ENCRYPTION_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/),
     SESSION_TTL_SECONDS: integer(28800, 300, 86400),
     // How long a mobile app stays signed in without signing in again (default 30 days).
@@ -243,12 +237,6 @@ const schema = z
         message: 'Configure TLS with DB_SSL, not URL flags',
       });
     if (c.NODE_ENV === 'production') {
-      if (c.KNOWN_NUMBER_DEMO_NOTICE)
-        ctx.addIssue({
-          code: 'custom',
-          path: ['KNOWN_NUMBER_DEMO_NOTICE'],
-          message: 'The demonstration notice must never be on in production',
-        });
       if (c.PUSH_DRIVER === 'console')
         ctx.addIssue({
           code: 'custom',

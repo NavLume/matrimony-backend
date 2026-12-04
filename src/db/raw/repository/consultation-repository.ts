@@ -57,7 +57,6 @@ const STAFF_SELECT = `SELECT l.id, l.kind, l.reference, l.name, l.phone_e164, l.
        l.last_verified_at, l.visits, l.office, l.callback_requested_at, l.call_clicked_at,
        l.assigned_agent_id, ag.display_name AS agent_name, hb.display_name AS handled_by_name, l.handled_at,
        l.intent, l.for_whom, l.heard_from, l.verified_at, l.visit_requested_at, l.visit_time, l.whatsapp_opened_at,
-       l.whatsapp_confirmed_at, wc.display_name AS whatsapp_confirmed_by_name,
        l.source, l.utm_source, l.utm_medium, l.utm_campaign, l.utm_content, l.referrer_host, l.landing_path,
        l.first_seen_at, l.click_id, l.code_sent_at, l.registration_started_at, l.profile_id, m.member_code,
        l.client_profile_id, l.linked_at, l.link_method, cp.member_code AS client_code,
@@ -83,8 +82,7 @@ const STAFF_SELECT = `SELECT l.id, l.kind, l.reference, l.name, l.phone_e164, l.
   LEFT JOIN matrimony.accounts hb ON hb.agency_id = l.agency_id AND hb.id = l.handled_by
   LEFT JOIN matrimony.member_profiles m ON m.agency_id = l.agency_id AND m.id = l.profile_id
   LEFT JOIN matrimony.member_profiles cp ON cp.agency_id = l.agency_id AND cp.id = l.client_profile_id
-  LEFT JOIN matrimony.accounts lb ON lb.agency_id = l.agency_id AND lb.id = l.linked_by
-  LEFT JOIN matrimony.accounts wc ON wc.agency_id = l.agency_id AND wc.id = l.whatsapp_confirmed_by`;
+  LEFT JOIN matrimony.accounts lb ON lb.agency_id = l.agency_id AND lb.id = l.linked_by`;
 
 /**
  * Every number a client can be reached on, for the agency in $1: the client's own login number and the contact number
@@ -141,8 +139,6 @@ const staffLead = (row: Row): StaffLead => ({
   visitRequestedAt: iso(row.visit_requested_at),
   visitTime: text(row.visit_time) as StaffLead['visitTime'],
   whatsappOpenedAt: iso(row.whatsapp_opened_at),
-  whatsappConfirmedAt: iso(row.whatsapp_confirmed_at),
-  whatsappConfirmedBy: text(row.whatsapp_confirmed_by_name),
   adviser: row.assigned_agent_id
     ? { id: row.assigned_agent_id as string, name: (row.agent_name as string | null) ?? '' }
     : null,
@@ -232,57 +228,11 @@ export class ConsultationRepository {
     return ((result.rows[0] as Row | undefined)?.profile_id as string | undefined) ?? null;
   }
 
-  /** Serializes public writes even when the enquiry for the number does not exist yet. */
-  async lockPhone(tx: Transaction, agencyId: string, phone: string) {
-    await tx.query(
-      "SELECT pg_advisory_xact_lock(hashtextextended('consultation:' || $1::text || ':' || $2::text, 0))",
-      [agencyId, phone],
-    );
-  }
-
-  /** Client contacts use exactly the same phones as linkPending, plus members without profiles. */
-  async knownPhone(tx: Transaction, agencyId: string, phone: string) {
-    const result = await tx.query(
-      `WITH phones AS (${PROFILE_PHONES}),
-       profiles AS (
-         SELECT p.id, p.assigned_agent_id, p.member_code
-           FROM phones f
-           JOIN matrimony.member_profiles p ON p.agency_id = $1 AND p.id = f.profile_id
-          WHERE f.phone = $2
-       ),
-       member AS (
-         SELECT id FROM matrimony.accounts WHERE agency_id = $1 AND phone_e164 = $2 AND role = 'member'
-       )
-       SELECT (SELECT count(*)::int FROM profiles) AS matches,
-              (SELECT id FROM profiles LIMIT 1) AS profile_id,
-              (SELECT assigned_agent_id FROM profiles LIMIT 1) AS agent_id,
-              (SELECT member_code FROM profiles LIMIT 1) AS member_code,
-              (SELECT id FROM member LIMIT 1) AS account_id`,
-      [agencyId, phone],
-    );
-    const row = result.rows[0] as Row;
-    const matches = Number(row.matches);
-    const accountId = text(row.account_id);
-    if (!matches && !accountId) return null;
-    return {
-      identityId: matches === 1 ? text(row.profile_id) : matches === 0 ? accountId : null,
-      agentId: matches === 1 ? text(row.agent_id) : null,
-      memberCode: matches === 1 ? text(row.member_code) : null,
-    };
-  }
-
-  async claimRepeatNotice(tx: Transaction, agencyId: string, identityKey: string) {
-    const result = await tx.query(
-      `INSERT INTO matrimony.consultation_repeat_notices AS n (agency_id, identity_key, notified_at)
-       VALUES ($1, $2, now())
-       ON CONFLICT (agency_id, identity_key) DO UPDATE SET notified_at = excluded.notified_at
-       WHERE n.notified_at <= excluded.notified_at - interval '1 day'`,
-      [agencyId, identityKey],
-    );
-    return result.rowCount === 1;
-  }
-
-  /** The newest recent open enquiry for the number. */
+  /**
+   * The newest open enquiry for this number in the last `days` days, locked so two quick submissions from one
+   * person cannot both create a new one. Two submissions that both find none can still race; the second then
+   * only adds a second row, which staff see as two visits by the same number.
+   */
   async openByPhone(
     tx: Transaction,
     agencyId: string,
@@ -425,15 +375,13 @@ export class ConsultationRepository {
     );
   }
 
-  /** The emailed code was typed: the email is proved (the first time is kept). True only that first time. */
-  async markEmailVerified(tx: Transaction, agencyId: string, id: string, email?: string) {
-    const result = await tx.query(
-      `UPDATE matrimony.website_leads SET email_verified_at = now()
-        WHERE agency_id = $1 AND id = $2 AND email_verified_at IS NULL
-          AND email IS NOT NULL AND ($3::text IS NULL OR email = $3)`,
-      [agencyId, id, email ?? null],
+  /** The emailed code was typed: the email is proved (the first time is kept). */
+  async markEmailVerified(tx: Transaction, agencyId: string, id: string) {
+    await tx.query(
+      `UPDATE matrimony.website_leads SET email_verified_at = coalesce(email_verified_at, now())
+        WHERE agency_id = $1 AND id = $2 AND email IS NOT NULL`,
+      [agencyId, id],
     );
-    return result.rowCount === 1;
   }
 
   async markCodeSent(tx: Transaction, agencyId: string, id: string) {
@@ -524,24 +472,6 @@ export class ConsultationRepository {
     );
   }
 
-  async confirmWhatsapp(
-    tx: Transaction,
-    agencyId: string,
-    id: string,
-    actorId: string,
-    agentId: string | null,
-  ) {
-    const result = await tx.query(
-      `UPDATE matrimony.website_leads
-          SET whatsapp_confirmed_at = now(), whatsapp_confirmed_by = $3
-        WHERE agency_id = $1 AND id = $2
-          AND ($4::uuid IS NULL OR assigned_agent_id = $4)
-          AND intent = 'whatsapp' AND whatsapp_e164 IS NOT NULL AND whatsapp_confirmed_at IS NULL`,
-      [agencyId, id, actorId, agentId],
-    );
-    return result.rowCount === 1;
-  }
-
   async setForWhom(tx: Transaction, agencyId: string, id: string, forWhom: string) {
     await tx.query(
       `UPDATE matrimony.website_leads SET for_whom = $3 WHERE agency_id = $1 AND id = $2`,
@@ -571,7 +501,7 @@ export class ConsultationRepository {
     tx: Transaction,
     agencyId: string,
     recipientId: string,
-    template: 'lead.new' | 'lead.callback' | 'lead.overdue' | 'lead.known_number',
+    template: 'lead.new' | 'lead.callback' | 'lead.overdue',
     reference: string,
   ) {
     await tx.query(

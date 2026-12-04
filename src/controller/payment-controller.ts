@@ -5,12 +5,9 @@ import {
   MAX_RECEIVING_QR_BYTES,
   CLAIM_HEADER,
   MAX_CLAIM_HEADER_BYTES,
-  allocationSchema,
   claimInputSchema,
-  ownPaymentClaimSchema,
   confirmClaimSchema,
   officePaymentSchema,
-  receivedMoneySchema,
   reversePaymentSchema,
   rejectClaimSchema,
   agreementInputSchema,
@@ -96,9 +93,6 @@ export function registerPaymentController(
     | 'decideClaim'
     | 'recordOfficePayment'
     | 'reversePayment'
-    | 'allocatePayment'
-    | 'markPaidInFull'
-    | 'recordReceivedMoney'
   >,
 ) {
   const actor = (req: {
@@ -112,14 +106,13 @@ export function registerPaymentController(
   const submit = (
     req: FastifyRequest,
     reply: FastifyReply,
-    requestId: string | null,
+    requestId: string,
     target: PaymentTarget,
   ) => {
     if (req.body === undefined || req.body === null)
       throw new AppError(400, 'CLAIM_RECEIPT_REQUIRED');
     if (!Buffer.isBuffer(req.body)) throw new AppError(415, 'CLAIM_RECEIPT_INVALID');
-    const schema = requestId === null ? ownPaymentClaimSchema : claimInputSchema;
-    const input = schema.parse(claimFields(req.headers[CLAIM_HEADER]));
+    const input = claimInputSchema.parse(claimFields(req.headers[CLAIM_HEADER]));
     reply.header('cache-control', 'private, no-store');
     return payments.submitClaim(
       actor(req),
@@ -151,12 +144,6 @@ export function registerPaymentController(
     { config: { ...memberOnly, ...upload }, bodyLimit: MAX_INVOICE_BYTES },
     async (req, reply) =>
       submit(req, reply, requestParams.parse(req.params).requestId, { kind: 'own' }),
-  );
-  // A payment the member makes without being asked: it goes to the same check as any other.
-  app.post(
-    '/api/v1/me/payment-claims',
-    { config: { ...memberOnly, ...upload }, bodyLimit: MAX_INVOICE_BYTES },
-    async (req, reply) => submit(req, reply, null, { kind: 'own' }),
   );
   app.get(
     '/api/v1/me/payment-claims/:claimId/receipt',
@@ -249,14 +236,6 @@ export function registerPaymentController(
       );
     },
   );
-  app.post('/api/v1/staff/clients/:profileId/office-payments', { config: staffOnly }, async (req) =>
-    payments.recordReceivedMoney(
-      actor(req),
-      clientParams.parse(req.params).profileId,
-      receivedMoneySchema.parse(req.body),
-      req.id,
-    ),
-  );
   app.post(
     '/api/v1/staff/clients/:profileId/payments/:paymentId/reverse',
     { config: staffOnly },
@@ -270,24 +249,6 @@ export function registerPaymentController(
         req.id,
       );
     },
-  );
-  // Where a confirmed payment goes is the client's agent's decision (or an admin's).
-  app.put(
-    '/api/v1/staff/clients/:profileId/payments/:paymentId/allocation',
-    { config: staffOnly },
-    async (req) => {
-      const { profileId, paymentId } = paymentParams.parse(req.params);
-      return payments.allocatePayment(
-        actor(req),
-        profileId,
-        paymentId,
-        allocationSchema.parse(req.body),
-        req.id,
-      );
-    },
-  );
-  app.post('/api/v1/staff/clients/:profileId/paid-in-full', { config: staffOnly }, async (req) =>
-    payments.markPaidInFull(actor(req), clientParams.parse(req.params).profileId, req.id),
   );
   app.post('/api/v1/staff/payment-claims/:claimId/reject', { config: staffOnly }, async (req) =>
     payments.decideClaim(

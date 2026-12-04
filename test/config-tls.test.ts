@@ -133,15 +133,3 @@ await test('a MONGO_URL that is set is still checked in production', () => {
     /MONGO_URL/,
   );
 });
-
-await test('the demonstration notice about known numbers never runs in production', () => {
-  assert.equal(loadConfig({ ...production, ...managed }).KNOWN_NUMBER_DEMO_NOTICE, false);
-  assert.equal(
-    loadConfig({ ...env, KNOWN_NUMBER_DEMO_NOTICE: '1' }).KNOWN_NUMBER_DEMO_NOTICE,
-    true,
-  );
-  assert.throws(
-    () => loadConfig({ ...production, ...managed, KNOWN_NUMBER_DEMO_NOTICE: '1' }),
-    /KNOWN_NUMBER_DEMO_NOTICE/,
-  );
-});

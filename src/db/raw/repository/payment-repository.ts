@@ -5,7 +5,6 @@ import type {
   PaymentRow,
   AgreementStage,
   PaymentStage,
-  RequestStage,
   PaymentRequest,
   PaymentClaim,
   ClaimInput,
@@ -32,14 +31,11 @@ type Row = Record<string, unknown>;
 const PAYMENT_COLUMNS = `p.id, p.stage, p.amount::bigint AS amount, to_char(p.paid_on, 'YYYY-MM-DD') AS paid_on,
        p.method, p.reference, p.note, p.created_at, p.invoice_name, p.invoice_mime, p.invoice_size,
        p.voided_at, p.void_reason, p.interest_id, a.display_name AS received_by_name,
-       o.member_code AS other_code, o.full_name AS other_name, p.receipt_no, r.reference_code,
-       COALESCE(al.to_registration, CASE WHEN p.stage = 'registration' THEN p.amount ELSE 0 END)::bigint AS to_registration,
-       COALESCE(al.to_success, CASE WHEN p.stage = 'success' THEN p.amount ELSE 0 END)::bigint AS to_success`;
+       o.member_code AS other_code, o.full_name AS other_name, p.receipt_no, r.reference_code`;
 
 const PAYMENT_JOINS = `FROM matrimony.client_payments p
   JOIN matrimony.accounts a ON a.agency_id = p.agency_id AND a.id = p.received_by
   LEFT JOIN matrimony.payment_requests r ON (r.agency_id, r.id) = (p.agency_id, p.request_id)
-  LEFT JOIN matrimony.payment_allocations al ON (al.agency_id, al.payment_id) = (p.agency_id, p.id)
   LEFT JOIN matrimony.interests i ON i.agency_id = p.agency_id AND i.id = p.interest_id
   LEFT JOIN matrimony.member_profiles o ON o.agency_id = p.agency_id
         AND o.id = CASE WHEN i.sender_profile_id = p.profile_id THEN i.recipient_profile_id ELSE i.sender_profile_id END`;
@@ -62,15 +58,9 @@ const claimRow = (row: Row): PaymentClaim => ({
   ...(row.decision_note ? { decisionNote: row.decision_note as string } : {}),
 });
 
-/** An admin may have lowered the amount since it was placed: it never counts for more than it is. */
-const shares = (amount: number, registration: number, success: number) => {
-  const beforeMatch = Math.min(registration, amount);
-  return { beforeMatch, afterMatch: Math.min(success, amount - beforeMatch) };
-};
-
 const paymentRow = (row: Row): PaymentRow => ({
   id: row.id as string,
-  stage: row.stage as RequestStage,
+  stage: row.stage as PaymentStage,
   amount: Number(row.amount),
   paidOn: row.paid_on as string,
   method: row.method as PaymentMethod,
@@ -96,7 +86,6 @@ const paymentRow = (row: Row): PaymentRow => ({
     ? { at: (row.voided_at as Date).toISOString(), reason: row.void_reason as string }
     : null,
   amountChanges: [],
-  allocation: shares(Number(row.amount), Number(row.to_registration), Number(row.to_success)),
   ...(row.receipt_no
     ? {
         receipt: {
@@ -185,7 +174,7 @@ export class PaymentRepository {
     );
     return result.rows.map((row) => ({
       id: row.id as string,
-      stage: row.stage as RequestStage,
+      stage: row.stage as PaymentStage,
       amount: Number(row.amount),
       status: row.status as PaymentRequest['status'],
       referenceCode: row.reference_code as string,
@@ -202,17 +191,6 @@ export class PaymentRepository {
       [agencyId, profileId],
     );
     return result.rows.map(claimRow);
-  }
-
-  /** Whether this client already has a claim with this ID, office money included (`claims` leaves cash out). */
-  async hasSubmission(tx: Transaction, agencyId: string, profileId: string, submissionId: string) {
-    const result = await tx.query(
-      `SELECT 1 FROM matrimony.payment_claims c
-        JOIN matrimony.payment_requests r ON (r.agency_id, r.id) = (c.agency_id, c.request_id)
-       WHERE r.agency_id = $1 AND r.profile_id = $2 AND c.submission_id = $3 LIMIT 1`,
-      [agencyId, profileId, submissionId],
-    );
-    return result.rows.length > 0;
   }
 
   async claimReceipt(tx: Transaction, agencyId: string, profileId: string, claimId: string) {
@@ -243,7 +221,7 @@ export class PaymentRepository {
       claim: claimRow(row),
       request: {
         id: row.request_id as string,
-        stage: row.stage as RequestStage,
+        stage: row.stage as PaymentStage,
         status: 'claimed',
         amount: Number(row.requested_amount),
         referenceCode: row.reference_code as string,
@@ -295,15 +273,10 @@ export class PaymentRepository {
       ],
     );
     if (!result.rows.length) return false;
-    // A returned fee request is asked for again. A returned payment of the member's own is simply closed: nothing
-    // was asked, and they may send it again from the same form.
     const request = await tx.query(
-      `UPDATE matrimony.payment_requests
-          SET status = CASE WHEN $3 = 'confirmed' THEN 'confirmed' WHEN stage = 'other' THEN 'cancelled' ELSE 'open' END,
-              cancelled_by = CASE WHEN $3 <> 'confirmed' AND stage = 'other' THEN $4::uuid ELSE NULL END,
-              cancel_reason = CASE WHEN $3 <> 'confirmed' AND stage = 'other' THEN 'returned' ELSE NULL END
+      `UPDATE matrimony.payment_requests SET status = $3
         WHERE agency_id = $1 AND id = $2 AND status = 'claimed' RETURNING id`,
-      [agencyId, claim.requestId, decision.kind === 'confirm' ? 'confirmed' : 'open', by],
+      [agencyId, claim.requestId, decision.kind === 'confirm' ? 'confirmed' : 'open'],
     );
     return request.rows.length > 0;
   }
@@ -467,7 +440,7 @@ export class PaymentRepository {
     amount: number,
     reference: string,
     by: string,
-    stage: RequestStage = 'registration',
+    stage: PaymentStage = 'registration',
   ) {
     const result = await tx.query(
       `INSERT INTO matrimony.payment_requests (agency_id, profile_id, stage, amount, reference_code, created_by)
@@ -476,15 +449,6 @@ export class PaymentRepository {
       [agencyId, profileId, amount, reference, by, stage],
     );
     return (result.rows[0]?.id as string | undefined) ?? null;
-  }
-
-  /** Only a member's own payment: its amount is whatever the receipt being checked says. */
-  async setClaimedAmount(tx: Transaction, agencyId: string, requestId: string, amount: number) {
-    await tx.query(
-      `UPDATE matrimony.payment_requests SET amount = $3
-        WHERE agency_id = $1 AND id = $2 AND stage = 'other' AND status = 'claimed'`,
-      [agencyId, requestId, amount],
-    );
   }
 
   /** The status predicate also protects against a claim arriving while the amount is being changed. */
@@ -632,24 +596,6 @@ export class PaymentRepository {
     );
   }
 
-  async setAllocation(
-    tx: Transaction,
-    agencyId: string,
-    paymentId: string,
-    beforeMatch: number,
-    afterMatch: number,
-    by: string,
-  ) {
-    await tx.query(
-      `INSERT INTO matrimony.payment_allocations (agency_id, payment_id, to_registration, to_success, set_by)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (agency_id, payment_id) DO UPDATE
-         SET to_registration = EXCLUDED.to_registration, to_success = EXCLUDED.to_success,
-             set_by = EXCLUDED.set_by, updated_at = now()`,
-      [agencyId, paymentId, beforeMatch, afterMatch, by],
-    );
-  }
-
   /** Attaches the file, once. False when the payment already has one. */
   async setInvoice(
     tx: Transaction,
@@ -711,23 +657,12 @@ export class PaymentRepository {
     );
     const requestId = result.rows[0]?.request_id as string | undefined;
     if (!requestId) return null;
-    // It is not asked for again when it was refunded, was the member's own payment, or the stage already has a
-    // request waiting (the fee was raised since).
     const request = await tx.query(
-      `WITH target AS (
-         SELECT q.id, $3::boolean OR q.stage = 'other' OR EXISTS (
-                  SELECT 1 FROM matrimony.payment_requests w
-                   WHERE w.agency_id = q.agency_id AND w.profile_id = q.profile_id AND w.stage = q.stage
-                     AND w.id <> q.id AND w.status IN ('open', 'claimed')) AS close
-           FROM matrimony.payment_requests q
-          WHERE q.agency_id = $1 AND q.id = $2
-       )
-       UPDATE matrimony.payment_requests r
-          SET status = CASE WHEN t.close THEN 'cancelled' ELSE 'open' END,
-              cancelled_by = CASE WHEN t.close THEN $4::uuid ELSE NULL END,
-              cancel_reason = CASE WHEN $3::boolean THEN 'refund' WHEN t.close THEN 'reversed' ELSE NULL END
-         FROM target t
-        WHERE r.agency_id = $1 AND r.id = t.id AND r.status = 'confirmed' RETURNING r.id`,
+      `UPDATE matrimony.payment_requests
+          SET status = CASE WHEN $3::boolean THEN 'cancelled' ELSE 'open' END,
+              cancelled_by = CASE WHEN $3::boolean THEN $4::uuid ELSE NULL END,
+              cancel_reason = CASE WHEN $3::boolean THEN 'refund' ELSE NULL END
+        WHERE agency_id = $1 AND id = $2 AND status = 'confirmed' RETURNING id`,
       [agencyId, requestId, refund, by],
     );
     return request.rows.length > 0 ? requestId : null;
@@ -763,7 +698,6 @@ export class PaymentRepository {
     by: string,
     role: 'agent' | 'admin',
     paidOn: string,
-    submissionId?: string,
   ) {
     const open = await tx.query(
       `UPDATE matrimony.payment_requests SET status = 'confirmed'
@@ -773,10 +707,9 @@ export class PaymentRepository {
     if (!open.rows.length) return null;
     const claim = await tx.query(
       `INSERT INTO matrimony.payment_claims
-         (agency_id, request_id, method, claimed_amount, paid_on, status, submitted_by, submitted_role, decided_by, decided_at,
-          submission_id)
-       VALUES ($1, $2, 'cash', $3, $4, 'confirmed', $5, $6, $5, now(), $7) RETURNING id`,
-      [agencyId, request.id, request.amount, paidOn, by, role, submissionId ?? null],
+         (agency_id, request_id, method, claimed_amount, paid_on, status, submitted_by, submitted_role, decided_by, decided_at)
+       VALUES ($1, $2, 'cash', $3, $4, 'confirmed', $5, $6, $5, now()) RETURNING id`,
+      [agencyId, request.id, request.amount, paidOn, by, role],
     );
     const credit = await tx.query(
       `INSERT INTO matrimony.bank_credits (agency_id, source, credited_at, amount) VALUES ($1, 'cash', $2, $3) RETURNING id`,

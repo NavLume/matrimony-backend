@@ -40,7 +40,6 @@ const TEMPLATE_OF: Record<NotificationKind, string> = {
   payment_reversed: 'payment.reversed',
   lead_callback: 'lead.callback',
   lead_overdue: 'lead.overdue',
-  lead_known_number: 'lead.known_number',
   pass_requested: 'candidates.pass_requested',
   client_update: 'client.update',
   concern_reported: 'concern.reported',

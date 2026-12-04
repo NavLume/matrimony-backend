@@ -1871,7 +1871,7 @@ paths:
       description: |
         The signed-in member's own ledger: what was agreed for each stage, what was paid, what is left,
         and every payment with its invoice. A cancelled payment is listed, flagged, without the reason.
-        Includes own requests and claims, and the receiving account (null if unset).
+        Includes own requests and claims, and the receiving account only while a request is open or claimed (null otherwise or if unset).
         A member with no profile yet gets 404 `PROFILE_NOT_FOUND`.
       security:
         - bearerAuth: []
@@ -1886,7 +1886,7 @@ paths:
   /api/v1/me/payments/receiving-account/qr:
     get:
       tags: [Payments]
-      summary: Read the agency's private Bangla QR
+      summary: Read the private Bangla QR for an open or claimed request of my own
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -1932,125 +1932,6 @@ paths:
         '403': { $ref: '#/components/responses/Error403' }
         '404': { description: No request of this member with that ID. }
         '409': { description: Request closed (CLAIM_REQUEST_CLOSED) or a different submission is current (CLAIM_CHANGED). }
-        '413': { description: Receipt too large. }
-        '415': { description: Unsupported file type. }
-        '422': { description: Invalid or active file content. }
-        '429': { description: Upload rate limit reached. }
-
-  /api/v1/staff/clients/{profileId}/payments/{paymentId}/allocation:
-    put:
-      tags: [Payments]
-      summary: Put a confirmed payment toward the fees
-      description: |
-        The client's agent or an admin decides how much of a payment counts toward the fee before a match and how
-        much toward the fee after one. The rest stays unassigned. May be changed later. Waiting requests then follow
-        what is still due.
-      security: [{ bearerAuth: [] }]
-      parameters:
-        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [beforeMatch, afterMatch]
-              properties:
-                beforeMatch: { type: integer, minimum: 0, maximum: 100000000 }
-                afterMatch: { type: integer, minimum: 0, maximum: 100000000 }
-      responses:
-        '200':
-          description: The client's ledger.
-          content:
-            application/json: { schema: { $ref: '#/components/schemas/PaymentLedger' } }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: No such client or payment, or not yours. }
-        '409': { description: FEE_PLAN_REQUIRED, ALLOCATION_EXCEEDS_PAYMENT or ALLOCATION_EXCEEDS_FEE. }
-
-  /api/v1/staff/clients/{profileId}/office-payments:
-    post:
-      tags: [Payments]
-      summary: Record money received in the office that no request asked for
-      description: |
-        Any amount, confirmed at once with a numbered receipt (stage `other`). It stays unassigned until staff put it
-        toward a fee. Sending the same `submissionId` again records nothing more.
-      security: [{ bearerAuth: [] }]
-      parameters:
-        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [amount, submissionId]
-              properties:
-                amount: { type: integer, minimum: 1, maximum: 100000000 }
-                paidOn: { type: string, format: date }
-                submissionId: { type: string, format: uuid }
-      responses:
-        '200':
-          description: The client's ledger.
-          content:
-            application/json: { schema: { $ref: '#/components/schemas/PaymentLedger' } }
-        '400': { description: INVALID_REQUEST. }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: No such client, or not yours. }
-
-  /api/v1/staff/clients/{profileId}/paid-in-full:
-    post:
-      tags: [Payments]
-      summary: Mark a client's fee as fully paid from the unassigned money
-      security: [{ bearerAuth: [] }]
-      parameters:
-        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        '200':
-          description: The client's ledger.
-          content:
-            application/json: { schema: { $ref: '#/components/schemas/PaymentLedger' } }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: No such client, or not yours. }
-        '409': { description: FEE_PLAN_REQUIRED, ALREADY_PAID_IN_FULL or NOT_ENOUGH_UNASSIGNED. }
-
-  /api/v1/me/payment-claims:
-    post:
-      tags: [Payments]
-      summary: Send a payment of my own, without a request from the office
-      description: |
-        Body and X-Payment-Claim as for a payment request, but `amount` is required and `previousSubmissionId` is
-        not accepted. Opens a request of stage `other` together with its claim. It is confirmed or returned like any
-        other; a returned one is closed. At most three may await review at once.
-        Replace the receipt while it is pending through the request's own claims path.
-      security: [{ bearerAuth: [] }]
-      parameters:
-        - name: X-Payment-Claim
-          in: header
-          required: true
-          schema: { type: string, minLength: 1, maxLength: 1024, pattern: '^[A-Za-z0-9_-]+$' }
-          description: Encoded PaymentClaimFields. Sensitive. Exclude it from logs.
-      requestBody:
-        required: true
-        content:
-          application/pdf: { schema: { type: string, format: binary } }
-          image/jpeg: { schema: { type: string, format: binary } }
-          image/png: { schema: { type: string, format: binary } }
-      responses:
-        '200':
-          description: The claim, awaiting manual review. The ledger has no new payment.
-          content:
-            application/json: { schema: { $ref: '#/components/schemas/PaymentClaim' } }
-        '400': { description: Invalid fields or missing receipt. }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: This member has no profile yet. }
-        '409': { description: Three payments of my own already await review (TOO_MANY_PENDING_PAYMENTS). }
         '413': { description: Receipt too large. }
         '415': { description: Unsupported file type. }
         '422': { description: Invalid or active file content. }
@@ -2504,7 +2385,7 @@ paths:
         '400': { $ref: '#/components/responses/Error400' }
         '403': { $ref: '#/components/responses/Error403' }
         '404': { $ref: '#/components/responses/TenantNotFound' }
-        '409': { description: AMOUNT_LOCKED when changing a fee whose payment the client has reported and nobody has decided yet. }
+        '409': { description: AMOUNT_LOCKED when changing a claimed or confirmed amount. }
         '503': { description: PAYMENT_REFERENCE_UNAVAILABLE when the reference cannot be reserved. }
 
   /api/v1/staff/clients/{profileId}/agreements/{stage}:
@@ -3425,13 +3306,12 @@ paths:
                   status: { type: string }
                   resendAfter: { type: integer }
                   expiresIn: { type: integer }
-                  officePhone: { type: [string, 'null'], description: "The agency's number, present when a name was sent." }
 
   /api/v1/public/consultations:
     post:
       tags: [Consultations]
       summary: A visitor proves their number and is shown the branch number
-      description: Public, same-origin only. Only mobile-code proof can disclose that the number is registered or return an existing enquiry reference. Email-code proof receives the same receipt for all numbers. Office is the index of the branch linked by the enquiry page.
+      description: Public, same-origin only. The enquiry and its origin are saved before anything is returned (400 `CODE_INVALID` or `CODE_EXPIRED`). The same number with an open enquiry from the last 90 days continues it (200, same reference). `office` is the index of the agency branch.
       requestBody:
         required: true
         content:
@@ -3454,14 +3334,10 @@ paths:
                 whatsapp: { type: string, maxLength: 40, description: 'Optional WhatsApp number (not proved).' }
       responses:
         '200':
-          description: Returning enquiry, neutral receipt after email proof, or already registered after mobile proof.
+          description: A returning visitor, the same enquiry.
           content:
             application/json:
-              schema:
-                oneOf:
-                  - { $ref: '#/components/schemas/ConsultationResult' }
-                  - { $ref: '#/components/schemas/ConsultationReceipt' }
-                  - { $ref: '#/components/schemas/ConsultationKnown' }
+              schema: { $ref: '#/components/schemas/ConsultationResult' }
         '201':
           description: A new enquiry.
           content:
@@ -3472,7 +3348,7 @@ paths:
     post:
       tags: [Consultations]
       summary: The code never arrived, keep an unverified call request
-      description: Public, same-origin only, 5 per 10 minutes. Returns the same receipt for known and unknown numbers, without a reference.
+      description: Public, same-origin only, 5 per 10 minutes. The same details without a code. Nothing is returned (no reference, no number); an open enquiry for the number is reused. Staff confirm it on the phone.
       requestBody:
         required: true
         content:
@@ -3494,69 +3370,13 @@ paths:
                 whatsapp: { type: string, maxLength: 40, description: 'Optional WhatsApp number (not proved).' }
       responses:
         '202':
-          description: Received. `already_registered` happens only with the local demonstration setting.
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - { $ref: '#/components/schemas/ConsultationReceipt' }
-                  - { $ref: '#/components/schemas/ConsultationKnown' }
-
-  /api/v1/public/consultations/whatsapp:
-    post:
-      tags: [Consultations]
-      summary: Request an unverified WhatsApp consultation
-      description: Public, same-origin, human check when configured, and limited by address and number. Returns the same response for registered and unregistered numbers. No method is offered without a configured agency WhatsApp number.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [name, phone]
-              properties:
-                name: { type: string, minLength: 2, maxLength: 80 }
-                phone: { type: string }
-                country: { type: string, pattern: '^[A-Za-z]{2}$', default: BD }
-                office: { type: integer, minimum: 0, maximum: 11 }
-                ref: { type: string, format: uuid }
-                origin: { $ref: '#/components/schemas/LeadOrigin' }
-      responses:
-        '202':
-          description: Received. The reference and opaque ticket are safe to present regardless of phone ownership. `already_registered` happens only with the local demonstration setting.
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - type: object
-                    required: [reference, ticket, whatsappPhone, officePhone]
-                    properties:
-                      reference: { type: string }
-                      ticket: { type: string }
-                      whatsappPhone: { type: string }
-                      officePhone: { type: [string, 'null'] }
-                  - { $ref: '#/components/schemas/ConsultationKnown' }
-
-  /api/v1/public/consultations/whatsapp/open:
-    post:
-      tags: [Consultations]
-      summary: Record that the visitor opened WhatsApp
-      description: Public, same-origin only. A valid ticket gives the same response whether or not there is an enquiry.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [reference, ticket]
-              properties:
-                reference: { type: string }
-                ticket: { type: string, maxLength: 300 }
-      responses:
-        '204':
           description: Received.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
 
   /api/v1/public/consultations/{reference}/actions:
     post:
@@ -3653,24 +3473,6 @@ paths:
                 required: [link]
                 properties:
                   link: { $ref: '#/components/schemas/CampaignLink' }
-
-  /api/v1/staff/leads/{id}/whatsapp-confirmation:
-    put:
-      tags: [Consultations]
-      summary: Confirm a visitor's WhatsApp number manually
-      description: Only the admin or assigned agent. Records who confirmed the number and when without setting OTP proof.
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        '200':
-          description: The enquiry.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [lead]
-                properties:
-                  lead: { $ref: '#/components/schemas/StaffLead' }
 
   /api/v1/staff/leads/{id}/calls:
     post:
@@ -8748,20 +8550,18 @@ components:
               items:
                 type: object
                 additionalProperties: false
-                required: [month, registration, success, other]
+                required: [month, registration, success]
                 properties:
                   month: { type: string }
                   registration: { type: integer }
                   success: { type: integer }
-                  other: { type: integer }
             yearTotals:
               type: object
               additionalProperties: false
-              required: [registration, success, other]
+              required: [registration, success]
               properties:
                 registration: { type: integer }
                 success: { type: integer }
-                other: { type: integer }
             agreedTotal: { type: integer, description: All time. }
             paidTotal: { type: integer, description: All time. }
             clients:
@@ -8830,18 +8630,10 @@ components:
     PaymentRow:
       type: object
       additionalProperties: false
-      required: [id, stage, amount, paidOn, method, reference, note, connection, receivedBy, createdAt, invoice, voided, amountChanges, allocation]
+      required: [id, stage, amount, paidOn, method, reference, note, connection, receivedBy, createdAt, invoice, voided, amountChanges]
       properties:
-        allocation:
-          type: object
-          additionalProperties: false
-          required: [beforeMatch, afterMatch]
-          description: How much of this payment counts toward each fee, as staff placed it (else the instalment it was asked for).
-          properties:
-            beforeMatch: { type: integer, minimum: 0 }
-            afterMatch: { type: integer, minimum: 0 }
         id: { type: string, format: uuid }
-        stage: { type: string, enum: [registration, success, other] }
+        stage: { type: string, enum: [registration, success] }
         amount: { type: integer, description: Whole taka. }
         paidOn: { type: string, format: date }
         method: { type: string, enum: [cash, bank, bkash, other, bangla_qr] }
@@ -9154,7 +8946,7 @@ components:
             memberCode: { type: string }
             fullName: { type: string }
         agentName: { type: [string, 'null'] }
-        stage: { type: string, enum: [registration, success, other] }
+        stage: { type: string, enum: [registration, success] }
         amount: { type: integer, description: Whole taka. }
         paidOn: { type: string, format: date }
         method: { type: string }
@@ -9946,7 +9738,7 @@ components:
       required: [id, stage, amount, status, referenceCode, createdAt]
       properties:
         id: { type: string, format: uuid }
-        stage: { type: string, enum: [registration, success, other], description: '`other` is a payment the member sent without being asked.' }
+        stage: { type: string, enum: [registration, success] }
         amount: { type: integer, minimum: 1, maximum: 100000000 }
         status: { type: string, enum: [open, claimed, confirmed, cancelled] }
         referenceCode: { type: string, pattern: '^[A-Z]{2}-[2-9]{5}$' }
@@ -10025,14 +9817,13 @@ components:
     PaymentLedger:
       type: object
       additionalProperties: false
-      required: [profile, stages, total, unassigned, payments, requests, claims]
+      required: [profile, stages, total, payments, requests, claims]
       properties:
-        unassigned: { type: integer, description: Confirmed money that staff have not put to either fee yet. }
         requests: { type: array, items: { $ref: '#/components/schemas/PaymentRequest' } }
         claims: { type: array, items: { $ref: '#/components/schemas/PaymentClaim' } }
         receivingAccountConfigured: { type: boolean, description: Present only in a staff ledger. }
         receivingAccount:
-          description: Present only in a member ledger. Null if bank details have not been set.
+          description: Present only in a member ledger. Null unless a request is open or claimed and bank details have been set.
           oneOf:
             - type: object
               additionalProperties: false
@@ -10062,7 +9853,7 @@ components:
             success: { $ref: '#/components/schemas/PaymentStageSummary' }
         total:
           $ref: '#/components/schemas/PaymentStageSummary'
-          description: 'The whole fee: the agreed total (stage total), all confirmed money received, and what is left.'
+          description: 'The whole fee: the agreed total (stage total), everything paid in both stages, and what is left.'
         payments:
           type: array
           description: Newest first, cancelled ones included.
@@ -10112,7 +9903,6 @@ components:
           type: object
           properties:
             phone: { type: string, maxLength: 40 }
-            whatsapp: { type: string, maxLength: 40, description: The agency's one WhatsApp Business number. Without it the website does not offer WhatsApp. }
             email: { type: string, maxLength: 200 }
             hours: { $ref: '#/components/schemas/LocalizedText' }
         home:
@@ -10260,7 +10050,6 @@ components:
           additionalProperties: false
           properties:
             phone: { type: string, maxLength: 40 }
-            whatsapp: { type: string, maxLength: 40, description: A mobile number, or empty to remove it. }
             email: { type: string, maxLength: 200 }
             hours: { $ref: '#/components/schemas/LocalizedText' }
         home:
@@ -10324,7 +10113,6 @@ components:
           type: object
           properties:
             phone: { type: string }
-            whatsapp: { type: string }
             email: { type: string }
             hours: { $ref: '#/components/schemas/LocalizedText' }
         home:
@@ -10542,19 +10330,6 @@ components:
         landingPath: { type: string, maxLength: 300 }
         firstSeenAt: { type: string, format: date-time }
         clickId: { type: string, enum: [facebook, google], description: 'The landing address carried fbclid (facebook) or gclid/gbraid/wbraid (google). The id itself is never sent.' }
-    ConsultationKnown:
-      type: object
-      required: [status]
-      properties:
-        status: { const: already_registered }
-
-    ConsultationReceipt:
-      type: object
-      required: [status, officePhone]
-      properties:
-        status: { const: received }
-        officePhone: { type: [string, 'null'] }
-
     ConsultationResult:
       type: object
       required: [reference, officePhone, ticket, returning, callbackRequested, visitRequested]
@@ -10713,8 +10488,6 @@ components:
           visitRequestedAt,
           visitTime,
           whatsappOpenedAt,
-          whatsappConfirmedAt,
-          whatsappConfirmedBy,
           adviser,
           handledBy,
           handledAt,
@@ -10774,8 +10547,6 @@ components:
             - { type: string, enum: [morning, afternoon, any] }
             - type: 'null'
         whatsappOpenedAt: { type: [string, 'null'], format: date-time }
-        whatsappConfirmedAt: { type: [string, 'null'], format: date-time }
-        whatsappConfirmedBy: { type: [string, 'null'] }
         adviser:
           anyOf:
             - type: object
@@ -12251,7 +12022,6 @@ components:
                 payment_reversed,
                 lead_callback,
                 lead_overdue,
-                lead_known_number,
                 pass_requested,
                 concern_reported,
                 concern_resolved,

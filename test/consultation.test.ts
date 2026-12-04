@@ -156,15 +156,7 @@ interface Client {
   phones: string[];
 }
 
-function setup(
-  opts: {
-    mode?: 'automatic' | 'manual';
-    agents?: string[];
-    now?: () => Date;
-    demoNotice?: boolean;
-    whatsapp?: boolean;
-  } = {},
-) {
+function setup(opts: { mode?: 'automatic' | 'manual'; agents?: string[]; now?: () => Date } = {}) {
   const state = {
     rows: [] as Row[],
     notes: [] as { to: string; template: string; reference: string }[],
@@ -172,17 +164,12 @@ function setup(
     active: new Set(opts.agents ?? [AGENT]),
     clients: [] as Client[],
     lookups: [] as { reference: string | null; phone: string | null }[],
-    claimed: new Set<string>(),
-    emailVerified: new Set<string>(),
   };
   const row = (id: string) => state.rows.find((r) => r.id === id)!;
   const unit = {
     agency: async () => ({
       publicConfig: {
-        contact: {
-          phone: '+880 2 5555 5555',
-          ...(opts.whatsapp === false ? {} : { whatsapp: '+8801700000009' }),
-        },
+        contact: { phone: '+880 2 5555 5555' },
         branches: [
           { name: { en: 'Lalmatia', bn: 'লালমাটিয়া' }, address: { en: 'Road 1' } },
           { name: { en: 'Gulshan' }, phone: '+880 2 4444 4444' },
@@ -194,29 +181,6 @@ function setup(
       },
     }),
     profileOfRef: async () => null,
-    lockPhone: async () => undefined,
-    // A client of the agency with this number.
-    knownPhone: async (_a: string, phone: string) => {
-      const found = state.clients.filter((c) => c.phones.includes(phone));
-      const one = found.length === 1 ? found[0]! : null;
-      return found.length
-        ? {
-            identityId: one?.id ?? null,
-            agentId: one?.agentId ?? null,
-            memberCode: one?.code ?? null,
-          }
-        : null;
-    },
-    claimRepeatNotice: async (_a: string, key: string) => {
-      if (state.claimed.has(key)) return false;
-      state.claimed.add(key);
-      return true;
-    },
-    markEmailVerified: async (_a: string, id: string) => {
-      if (state.emailVerified.has(id)) return false;
-      state.emailVerified.add(id);
-      return true;
-    },
     openByPhone: async (_a: string, phone: string) => {
       const found = [...state.rows]
         .reverse()
@@ -376,15 +340,8 @@ function setup(
     opts.now ?? (() => new Date('2026-11-21T10:00:00Z')),
     () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
     (size) => new Uint8Array(size).map((_, i) => (i * 7 + n++) % 256),
-    { knownNumberDemoNotice: opts.demoNotice },
   );
-  // A visitor with an unknown number gets the full result; a known one gets only a status.
-  const start = async (...args: Parameters<ConsultationService['start']>) => {
-    const result = await service.start(...args);
-    if ('status' in result) throw new Error(`unexpected status ${result.status}`);
-    return result;
-  };
-  return { state, service, start };
+  return { state, service };
 }
 
 const input = {
@@ -396,8 +353,8 @@ const input = {
 };
 
 void test('a new enquiry is saved with its origin before the branch number is shown, and its agent is told', async () => {
-  const { state, start } = setup();
-  const result = await start(AGENCY, { ...input, office: 1 }, 'msbd.test');
+  const { state, service } = setup();
+  const result = await service.start(AGENCY, { ...input, office: 1 }, 'msbd.test');
   assert.equal(state.rows.length, 1);
   assert.equal(state.rows[0]!.source, 'qr');
   assert.equal(state.rows[0]!.utmCampaign, 'lalmatia');
@@ -417,14 +374,14 @@ void test('a new enquiry is saved with its origin before the branch number is sh
 });
 
 void test('without a branch the agency number is given', async () => {
-  const { start } = setup();
-  assert.equal((await start(AGENCY, input, null)).officePhone, '+880 2 5555 5555');
+  const { service } = setup();
+  assert.equal((await service.start(AGENCY, input, null)).officePhone, '+880 2 5555 5555');
 });
 
 void test('the same number again continues the same enquiry and keeps where it first came from', async () => {
-  const { state, start } = setup();
-  const first = await start(AGENCY, input, null);
-  const again = await start(
+  const { state, service } = setup();
+  const first = await service.start(AGENCY, input, null);
+  const again = await service.start(
     AGENCY,
     { ...input, intent: 'whatsapp', origin: { utmSource: 'facebook' } },
     null,
@@ -440,16 +397,16 @@ void test('the same number again continues the same enquiry and keeps where it f
 });
 
 void test('a returning enquiry whose agent left gets a new one', async () => {
-  const { state, start } = setup({ agents: [AGENT, OTHER] });
-  await start(AGENCY, input, null);
+  const { state, service } = setup({ agents: [AGENT, OTHER] });
+  await service.start(AGENCY, input, null);
   state.active.delete(AGENT);
-  await start(AGENCY, input, null);
+  await service.start(AGENCY, input, null);
   assert.equal(state.rows[0]!.agentId, OTHER);
 });
 
 void test('a manual agency gives no agent and tells the admins', async () => {
-  const { state, start } = setup({ mode: 'manual' });
-  await start(AGENCY, input, null);
+  const { state, service } = setup({ mode: 'manual' });
+  await service.start(AGENCY, input, null);
   assert.equal(state.rows[0]!.agentId, null);
   assert.deepEqual(
     state.notes.map((x) => x.to),
@@ -458,7 +415,7 @@ void test('a manual agency gives no agent and tells the admins', async () => {
 });
 
 void test('when the code never arrives the request is kept unverified, as a call request, with no ticket', async () => {
-  const { state, service, start } = setup();
+  const { state, service } = setup();
   await service.requestUnverified(AGENCY, { ...input, office: 0 }, null);
   assert.equal(state.rows.length, 1);
   assert.equal(state.rows[0]!.ticketHash, null);
@@ -469,7 +426,7 @@ void test('when the code never arrives the request is kept unverified, as a call
   await service.requestUnverified(AGENCY, input, null);
   assert.equal(state.rows.length, 1);
   assert.equal(state.notes.length, 1);
-  const proved = await start(AGENCY, input, null);
+  const proved = await service.start(AGENCY, input, null);
   assert.equal(proved.reference, state.rows[0]!.reference);
   assert.equal(proved.callbackRequested, true);
 });
@@ -524,7 +481,7 @@ void test('leadFromRegistration names the person registering, keeps the number, 
 });
 
 void test('asking for a code saves the lead at once; typing it later proves the same enquiry', async () => {
-  const { state, service, start } = setup();
+  const { state, service } = setup();
   await service.codeAsked(
     AGENCY,
     { ...input, origin: { referrer: 'https://msbd-old.test/contact' } },
@@ -543,7 +500,7 @@ void test('asking for a code saves the lead at once; typing it later proves the 
   assert.equal(state.rows.length, 1);
   assert.equal(lead.codeSent, 2);
   // Typing the code: the same reference, a first proof (not a return), and now the agent is told.
-  const proved = await start(AGENCY, input, null);
+  const proved = await service.start(AGENCY, input, null);
   assert.equal(proved.reference, lead.reference);
   assert.equal(proved.returning, false);
   assert.equal(lead.verified, true);
@@ -557,7 +514,7 @@ void test('asking for a code saves the lead at once; typing it later proves the 
 });
 
 void test('a code asked for, then the code never came: one call request, one visit, staff told once', async () => {
-  const { state, service, start } = setup();
+  const { state, service } = setup();
   await service.codeAsked(AGENCY, input, null);
   await service.requestUnverified(AGENCY, input, null);
   assert.equal(state.rows.length, 1);
@@ -568,7 +525,7 @@ void test('a code asked for, then the code never came: one call request, one vis
     ['lead.callback'],
   );
   // Proving it afterwards does not announce a new enquiry again.
-  await start(AGENCY, input, null);
+  await service.start(AGENCY, input, null);
   assert.equal(state.notes.length, 1);
 });
 
@@ -577,10 +534,7 @@ void test('the code request saves the lead only with a name, and before the text
   const process = new ConsultationProcess(
     {
       start: async () => ({}) as never,
-      codeAsked: async (_a, details) => {
-        calls.push(`save:${details.name}`);
-        return { officePhone: null };
-      },
+      codeAsked: async (_a, details) => void calls.push(`save:${details.name}`),
     },
     {
       sendLeadCode: async () => {
@@ -612,8 +566,8 @@ void test('the code request saves the lead only with a name, and before the text
 });
 
 void test('next steps need the ticket: call me and visit tell the agent once, who-for is saved', async () => {
-  const { state, service, start } = setup();
-  const result = await start(AGENCY, input, null);
+  const { state, service } = setup();
+  const result = await service.start(AGENCY, input, null);
   const act = (action: 'callback' | 'call' | 'visit' | 'whatsapp', extra = {}) =>
     service.act(AGENCY, result.reference, { ticket: result.ticket, action, ...extra });
   await assert.rejects(
@@ -639,9 +593,9 @@ void test('next steps need the ticket: call me and visit tell the agent once, wh
 });
 
 void test('an old ticket stops working once the same number proves it again', async () => {
-  const { service, start } = setup();
-  const first = await start(AGENCY, input, null);
-  await start(AGENCY, input, null);
+  const { service } = setup();
+  const first = await service.start(AGENCY, input, null);
+  await service.start(AGENCY, input, null);
   await assert.rejects(
     service.act(AGENCY, first.reference, { ticket: first.ticket, action: 'callback' }),
     (e: AppError) => e.status === 404,
@@ -649,8 +603,8 @@ void test('an old ticket stops working once the same number proves it again', as
 });
 
 void test('agents read and work only their own enquiries; members none; admins all and can reassign', async () => {
-  const { state, service, start } = setup({ agents: [AGENT, OTHER] });
-  await start(AGENCY, input, null);
+  const { state, service } = setup({ agents: [AGENT, OTHER] });
+  await service.start(AGENCY, input, null);
   const id = state.rows[0]!.id;
   assert.equal((await service.list(actor('agent', AGENT), {})).length, 1);
   assert.equal((await service.list(actor('agent', OTHER), {})).length, 0);
@@ -676,9 +630,9 @@ void test('agents read and work only their own enquiries; members none; admins a
 });
 
 void test('an enquiry joins the one client with its number when staff read the list', async () => {
-  const { state, service, start } = setup();
-  await start(AGENCY, input, null);
-  await start(AGENCY, { ...input, phone: '+8801811111111' }, null);
+  const { state, service } = setup();
+  await service.start(AGENCY, input, null);
+  await service.start(AGENCY, { ...input, phone: '+8801811111111' }, null);
   state.clients.push(
     { id: 'p-1', code: 'M1000001', agentId: AGENT, phones: [PHONE] },
     // A parent's number on two children's profiles: never linked automatically.
@@ -695,8 +649,8 @@ void test('an enquiry joins the one client with its number when staff read the l
 });
 
 void test('staff link by member code; only an admin undoes a link, and it is not redone automatically', async () => {
-  const { state, service, start } = setup({ agents: [AGENT, OTHER] });
-  await start(AGENCY, input, null);
+  const { state, service } = setup({ agents: [AGENT, OTHER] });
+  await service.start(AGENCY, input, null);
   const id = state.rows[0]!.id;
   state.clients.push({ id: 'p-1', code: 'M1000001', agentId: AGENT, phones: [PHONE] });
   state.clients.push({ id: 'p-9', code: 'M1000009', agentId: OTHER, phones: [] });
@@ -730,8 +684,8 @@ void test('staff link by member code; only an admin undoes a link, and it is not
 });
 
 void test('an agent links an unlinked enquiry of another agent to the client they just created', async () => {
-  const { state, service, start } = setup({ agents: [AGENT, OTHER] });
-  await start(AGENCY, input, null);
+  const { state, service } = setup({ agents: [AGENT, OTHER] });
+  await service.start(AGENCY, input, null);
   const id = state.rows[0]!.id;
   assert.equal(state.rows[0]!.agentId, AGENT);
   state.clients.push({ id: 'p-9', code: 'M1000009', agentId: OTHER, phones: [] });
@@ -757,8 +711,8 @@ void test('the office looks up an enquiry by exact reference or full number, nev
 });
 
 void test("a client's enquiries: the admin or the client's own agent", async () => {
-  const { state, service, start } = setup({ agents: [AGENT, OTHER] });
-  await start(AGENCY, input, null);
+  const { state, service } = setup({ agents: [AGENT, OTHER] });
+  await service.start(AGENCY, input, null);
   state.clients.push({ id: 'p-1', code: 'M1000001', agentId: AGENT, phones: [PHONE] });
   assert.equal((await service.ofClient(actor('agent', AGENT), 'p-1')).length, 1);
   assert.equal((await service.ofClient(actor('admin', ADMIN), 'p-1')).length, 1);
@@ -773,8 +727,8 @@ void test("a client's enquiries: the admin or the client's own agent", async () 
 });
 
 void test('a call written down stops the follow-up; reaching the person moves the enquiry on', async () => {
-  const { state, service, start } = setup({ agents: [AGENT, OTHER] });
-  await start(AGENCY, input, null);
+  const { state, service } = setup({ agents: [AGENT, OTHER] });
+  await service.start(AGENCY, input, null);
   const id = state.rows[0]!.id;
   await assert.rejects(
     service.addCall(actor('agent', OTHER), id, { outcome: 'no_answer' }, 'c'),
@@ -800,8 +754,8 @@ void test('a call written down stops the follow-up; reaching the person moves th
 
 void test('nobody called in time: the agent is reminded once, then the admins are told once', async () => {
   let now = new Date('2026-11-21T07:30:00Z'); // 13:30 in Bangladesh: 30 minutes past the 2-hour limit
-  const { state, service, start } = setup({ now: () => now });
-  await start(AGENCY, input, null);
+  const { state, service } = setup({ now: () => now });
+  await service.start(AGENCY, input, null);
   state.notes.length = 0;
   assert.equal(await service.remindOverdue(AGENCY, 'c'), 1);
   assert.deepEqual(state.notes, [
@@ -822,8 +776,8 @@ void test('nobody called in time: the agent is reminded once, then the admins ar
 });
 
 void test('an enquiry someone called is never reminded about', async () => {
-  const { state, service, start } = setup({ now: () => new Date('2026-11-21T12:00:00Z') });
-  await start(AGENCY, input, null);
+  const { state, service } = setup({ now: () => new Date('2026-11-21T12:00:00Z') });
+  await service.start(AGENCY, input, null);
   await service.addCall(actor('agent', AGENT), state.rows[0]!.id, { outcome: 'no_answer' }, 'c');
   state.notes.length = 0;
   assert.equal(await service.remindOverdue(AGENCY, 'c'), 0);
@@ -841,7 +795,7 @@ void test('where the visitor says they heard of us is kept beside the origin, ne
 });
 
 void test('an email is optional on every path, kept when given, and updated by a returning visitor', async () => {
-  const { state, service, start } = setup();
+  const { state, service } = setup();
   // An empty box is no address; a bad one is refused; a good one is kept in lower case.
   assert.equal(
     unverifiedInputSchema.parse({ name: 'Rahima', phone: '01712345678', email: '  ' }).email,
@@ -860,7 +814,7 @@ void test('an email is optional on every path, kept when given, and updated by a
   await service.codeAsked(AGENCY, { ...input, intent: 'whatsapp' }, null);
   assert.equal(state.rows[0]!.email, null);
   // The same number comes back with an address: the open enquiry keeps it, no second enquiry is made.
-  await start(AGENCY, { ...input, email: 'rahima@example.com' }, null);
+  await service.start(AGENCY, { ...input, email: 'rahima@example.com' }, null);
   assert.equal(state.rows.length, 1);
   assert.equal(state.rows[0]!.email, 'rahima@example.com');
   // A later visit with the box empty does not clear it.
@@ -878,10 +832,7 @@ void test('an email is optional on every path, kept when given, and updated by a
 void test('the code is checked before anything is saved', async () => {
   const calls: string[] = [];
   const process = new ConsultationProcess(
-    {
-      start: async () => (calls.push('start'), {}) as never,
-      codeAsked: async () => ({ officePhone: null }),
-    },
+    { start: async () => (calls.push('start'), {}) as never, codeAsked: async () => undefined },
     {
       sendLeadCode: async () => ({}) as never,
       checkLeadCode: async () => {
@@ -911,104 +862,5 @@ void test('a next step and an unverified request read their input strictly', () 
   );
   assert.throws(() =>
     unverifiedInputSchema.parse({ name: 'Rahima', phone: '01712345678', code: '123456' }),
-  );
-});
-
-// ---- a number the agency already knows, and WhatsApp without a code (4 December 2026) -----------------
-
-const client = { id: 'p-known', code: 'M1000001', agentId: AGENT, phones: [PHONE] };
-const whatsappInput = {
-  name: 'Rahima',
-  phone: PHONE,
-  country: 'BD',
-  origin: { utmSource: 'facebook' },
-};
-
-void test('a proved known number is told so; nothing is stored and its agent hears once a day', async () => {
-  const { state, service } = setup();
-  state.clients.push(client);
-  assert.deepEqual(await service.start(AGENCY, input, null), { status: 'already_registered' });
-  await service.start(AGENCY, input, null);
-  assert.equal(state.rows.length, 0);
-  assert.deepEqual(state.notes, [
-    { to: AGENT, template: 'lead.known_number', reference: 'M1000001' },
-  ]);
-});
-
-void test('without a proved number a known and an unknown number get answers of the same shape', async () => {
-  const known = setup();
-  known.state.clients.push(client);
-  const unknown = setup();
-  const a = await known.service.requestWhatsapp(AGENCY, whatsappInput, null);
-  const b = await unknown.service.requestWhatsapp(AGENCY, whatsappInput, null);
-  assert.deepEqual(Object.keys(a).sort(), Object.keys(b).sort());
-  assert.deepEqual(
-    await known.service.requestUnverified(AGENCY, input, null),
-    await unknown.service.requestUnverified(AGENCY, input, null),
-  );
-  assert.deepEqual(
-    await known.service.codeAsked(AGENCY, input, null),
-    await unknown.service.codeAsked(AGENCY, input, null),
-  );
-  const proof = await known.service.start(
-    AGENCY,
-    { ...input, email: 'a@example.com' },
-    null,
-    'email',
-  );
-  assert.equal(
-    'status' in proof && proof.status,
-    'received',
-    'a proved email says nothing about the number',
-  );
-  assert.equal(known.state.rows.length, 0);
-});
-
-void test('a WhatsApp enquiry is saved unproved, with its origin, and its agent is told', async () => {
-  const { state, service } = setup();
-  const result = await service.requestWhatsapp(AGENCY, whatsappInput, null);
-  assert.ok(!('status' in result));
-  assert.equal(state.rows.length, 1);
-  assert.equal(state.rows[0]!.mode, 'whatsapp');
-  assert.equal(state.rows[0]!.verified, false);
-  assert.equal(state.rows[0]!.whatsapp, PHONE);
-  assert.equal(state.rows[0]!.source, 'facebook');
-  assert.equal(state.rows[0]!.office, null);
-  assert.equal(state.notes[0]!.template, 'lead.new');
-  // Asking again: no second enquiry, and the first one's reference is not handed to an unproved visitor.
-  const again = await service.requestWhatsapp(AGENCY, whatsappInput, null);
-  assert.ok(!('status' in again) && !('status' in result));
-  assert.equal(state.rows.length, 1);
-  assert.notEqual(again.reference, result.reference);
-});
-
-void test('without an agency WhatsApp number the WhatsApp path does not exist', async () => {
-  const { state, service } = setup({ whatsapp: false });
-  await assert.rejects(
-    service.requestWhatsapp(AGENCY, whatsappInput, null),
-    (e: AppError) => e.status === 404,
-  );
-  assert.equal(state.rows.length, 0);
-});
-
-void test('the demonstration switch says outright that a number is known, and still stores nothing', async () => {
-  const { state, service } = setup({ demoNotice: true });
-  state.clients.push(client);
-  const status = { status: 'already_registered' };
-  assert.deepEqual(await service.requestWhatsapp(AGENCY, whatsappInput, null), status);
-  assert.deepEqual(await service.requestUnverified(AGENCY, input, null), status);
-  assert.equal(state.rows.length, 0);
-});
-
-void test('an email proved later on an enquiry saved with the code request tells staff once', async () => {
-  const { state, service } = setup();
-  const abroad = { ...input, country: 'GB', email: 'a@example.com' };
-  await service.codeAsked(AGENCY, abroad, null);
-  assert.equal(state.notes.length, 0);
-  await service.start(AGENCY, abroad, null, 'email');
-  await service.start(AGENCY, abroad, null, 'email');
-  assert.deepEqual(
-    state.notes.map((x) => x.template),
-    ['lead.new'],
   );
 });

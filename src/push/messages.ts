@@ -44,10 +44,6 @@ const BY_KIND: Record<string, Record<Locale, string>> = {
     bn: 'একটি ওয়েবসাইট অনুসন্ধানে সময়মতো কল করা হয়নি।',
     en: 'A website enquiry has not been called in time.',
   },
-  'lead.known_number': {
-    bn: 'একজন ক্লায়েন্ট আবার যোগাযোগ করেছেন। ফোনে বা WhatsApp-এ তাঁকে জানান যে নম্বরটি আগে থেকেই নিবন্ধিত।',
-    en: 'A client contacted us again. Tell them by phone or WhatsApp that their number is already registered.',
-  },
   'lead.callback': {
     bn: 'ওয়েবসাইটের একজন দর্শনার্থী যোগাযোগ করতে বলেছেন।',
     en: 'A website visitor asked to be contacted.',

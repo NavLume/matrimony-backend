@@ -28,8 +28,6 @@ export interface PaymentUnit {
   agencyAppCode: PaymentRepositoryBound['agencyAppCode'];
   createRequest: PaymentRepositoryBound['createRequest'];
   changeOpenRequest: PaymentRepositoryBound['changeOpenRequest'];
-  setClaimedAmount: PaymentRepositoryBound['setClaimedAmount'];
-  setAllocation: PaymentRepositoryBound['setAllocation'];
   receivingAccount: PaymentRepositoryBound['receivingAccount'];
   setReceivingAccount: PaymentRepositoryBound['setReceivingAccount'];
   swapReceivingQr: PaymentRepositoryBound['swapReceivingQr'];
@@ -42,7 +40,6 @@ export interface PaymentUnit {
   reversePayment: PaymentRepositoryBound['reversePayment'];
   notifyReversal: PaymentRepositoryBound['notifyReversal'];
   confirmCash: PaymentRepositoryBound['confirmCash'];
-  hasSubmission: PaymentRepositoryBound['hasSubmission'];
   deletePayment: PaymentRepositoryBound['deletePayment'];
   changeAmount: PaymentRepositoryBound['changeAmount'];
   appendEvent(event: WorkflowEvent): Promise<void>;
@@ -88,8 +85,6 @@ export class PaymentDbService {
       agencyAppCode: (...a) => repo.agencyAppCode(tx, ...a),
       createRequest: (...a) => repo.createRequest(tx, ...a),
       changeOpenRequest: (...a) => repo.changeOpenRequest(tx, ...a),
-      setClaimedAmount: (...a) => repo.setClaimedAmount(tx, ...a),
-      setAllocation: (...a) => repo.setAllocation(tx, ...a),
       receivingAccount: (...a) => repo.receivingAccount(tx, ...a),
       setReceivingAccount: (...a) => repo.setReceivingAccount(tx, ...a),
       swapReceivingQr: (...a) => repo.swapReceivingQr(tx, ...a),
@@ -102,7 +97,6 @@ export class PaymentDbService {
       reversePayment: (...a) => repo.reversePayment(tx, ...a),
       notifyReversal: (...a) => repo.notifyReversal(tx, ...a),
       confirmCash: (...a) => repo.confirmCash(tx, ...a),
-      hasSubmission: (...a) => repo.hasSubmission(tx, ...a),
       deletePayment: (...a) => repo.deletePayment(tx, ...a),
       changeAmount: (...a) => repo.changeAmount(tx, ...a),
       appendEvent: (event) => this.events.append(tx, event),

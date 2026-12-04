@@ -113,8 +113,8 @@ export interface SummaryReport {
   agents: AgentReport[];
   money: {
     yearly: { year: number; total: number }[];
-    monthly: { month: string; registration: number; success: number; other: number }[];
-    yearTotals: { registration: number; success: number; other: number };
+    monthly: { month: string; registration: number; success: number }[];
+    yearTotals: { registration: number; success: number };
     agreedTotal: number;
     paidTotal: number;
     clients: ClientMoney[];
@@ -210,7 +210,7 @@ export interface CancelledPayment {
   id: string;
   profile: { id: string; memberCode: string; fullName: string };
   agentName: string | null;
-  stage: 'registration' | 'success' | 'other';
+  stage: 'registration' | 'success';
   amount: number;
   paidOn: string;
   method: string;
