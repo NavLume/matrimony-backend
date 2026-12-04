@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Journey } from '../src/bo/journey.js';
+import { profileInputSchema } from '../src/bo/profile.js';
 import type { JourneyProfile } from '../src/db/raw/repository/journey-repository.js';
 import type { JourneyUnit } from '../src/db/service/journey-db-service.js';
 import { AppError } from '../src/exception/app-error.js';
@@ -30,7 +31,7 @@ const profile: JourneyProfile = {
   assignedAgentId: SALMA,
   ownerAccountId: MEMBER,
 };
-const empty = (staff: boolean): Journey => ({
+const empty = (staff: boolean): Omit<Journey, 'state'> => ({
   profile: {
     id: CLIENT,
     memberCode: 'M1',
@@ -56,6 +57,28 @@ function setup() {
     markWelcomeSeen: async () => undefined,
     profileById: async (_a, id) => (id === CLIENT ? profile : null),
     ownProfile: async (_a, account) => (account === MEMBER ? profile : null),
+    stateFacts: async () => ({
+      data: profileInputSchema(new Date()).parse({ profile: { fullName: 'Rahim' } }),
+      profileStatus: 'active',
+      hasAccount: true,
+      verified: true,
+      override: false,
+      verificationStatus: 'approved',
+      beforeMatch: 2500,
+      afterMatch: 6000,
+      agreedTotal: true,
+      paidBefore: 2500,
+      paidAfter: 0,
+      pendingPayment: false,
+      hasPublishedFile: false,
+      fileStatus: null,
+      hasPublishedPhoto: false,
+      photoReview: null,
+      hasReleased: false,
+      hasConnection: false,
+      hasMeeting: false,
+      matched: false,
+    }),
     journey: async (_a, _p, staff) => {
       asked.push({ staff });
       return empty(staff);
@@ -68,14 +91,17 @@ await test('a member reads their own journey, without names the rules hide', asy
   const { service, asked } = setup();
   const own = await service.get(actor('member', MEMBER), { kind: 'own' });
   assert.equal(own.profile.id, CLIENT);
+  assert.equal(own.state.stage, 4);
+  assert.equal(own.state.activated, true);
   assert.deepEqual(asked, [{ staff: false }]);
 });
 
 await test('the agent of a client and an admin read the journey with names; another agent gets not found', async () => {
   const { service, asked } = setup();
   const target = { kind: 'client' as const, profileId: CLIENT };
-  await service.get(actor('agent', SALMA), target);
-  await service.get(actor('admin', ADMIN), target);
+  const adviser = await service.get(actor('agent', SALMA), target);
+  const admin = await service.get(actor('admin', ADMIN), target);
+  assert.deepEqual(adviser.state, admin.state);
   assert.deepEqual(asked, [{ staff: true }, { staff: true }]);
   await assert.rejects(service.get(actor('agent', KAMAL), target), code(404, 'PROFILE_NOT_FOUND'));
 });

@@ -6,6 +6,7 @@ export interface JourneyUnit {
   profileById: JourneyRepositoryBound['profileById'];
   ownProfile: JourneyRepositoryBound['ownProfile'];
   journey: JourneyRepositoryBound['journey'];
+  stateFacts: JourneyRepositoryBound['stateFacts'];
   markWelcomeSeen: JourneyRepositoryBound['markWelcomeSeen'];
 }
 
@@ -30,6 +31,7 @@ export class JourneyDbService {
       profileById: (...a) => repo.profileById(tx, ...a),
       ownProfile: (...a) => repo.ownProfile(tx, ...a),
       journey: (...a) => repo.journey(tx, ...a),
+      stateFacts: (...a) => repo.stateFacts(tx, ...a),
       markWelcomeSeen: (...a) => repo.markWelcomeSeen(tx, ...a),
     };
   }

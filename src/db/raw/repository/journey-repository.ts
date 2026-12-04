@@ -3,12 +3,15 @@ import {
   type Journey,
   type JourneyEvent,
   type JourneyEventKind,
+  type JourneyStateFacts,
   type JourneyWait,
   type WaitKind,
 } from '../../../bo/journey.js';
 import { parseSettings } from '../../../bo/agency-settings.js';
 import { parsePublicConfig } from '../../../bo/public-config.js';
 import type { Transaction } from '../../config/database.js';
+import { mapProfile } from '../mapper/profile.js';
+import { journeyStateQuery } from '../query/journey-state.js';
 
 type Row = Record<string, unknown>;
 
@@ -208,6 +211,40 @@ const person = (row: Row) =>
 
 /** Reads what the platform recorded about one client's search. Nothing is written. */
 export class JourneyRepository {
+  async stateFacts(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+  ): Promise<JourneyStateFacts | null> {
+    const {
+      rows: [row],
+    } = await tx.query(journeyStateQuery, [agencyId, profileId]);
+    if (!row) return null;
+    const profile = mapProfile(row, row.contact, row.preferences);
+    return {
+      data: profile.data,
+      profileStatus: profile.status,
+      hasAccount: profile.ownerId !== null,
+      verified: row.verified === true,
+      override: row.override === true,
+      verificationStatus: row.verification_status,
+      beforeMatch: row.before_match === null ? null : Number(row.before_match),
+      afterMatch: row.after_match === null ? null : Number(row.after_match),
+      agreedTotal: row.agreed_total === true,
+      paidBefore: Number(row.paid_before),
+      paidAfter: Number(row.paid_after),
+      pendingPayment: row.pending_payment === true,
+      hasPublishedFile: row.has_published_file === true,
+      fileStatus: row.file_status,
+      hasPublishedPhoto: row.has_published_photo === true,
+      photoReview: row.photo_review,
+      hasReleased: row.has_released === true,
+      hasConnection: row.has_connection === true,
+      hasMeeting: row.has_meeting === true,
+      matched: row.matched === true,
+    };
+  }
+
   async profileById(tx: Transaction, agencyId: string, profileId: string) {
     const result = await tx.query(
       `SELECT id, member_code, full_name, status, assigned_agent_id, owner_account_id
@@ -240,7 +277,7 @@ export class JourneyRepository {
     agencyId: string,
     profile: JourneyProfile,
     staff: boolean,
-  ): Promise<Journey> {
+  ): Promise<Omit<Journey, 'state'>> {
     const [events, waiting, counts, contact] = await Promise.all([
       tx.query(EVENTS, [agencyId, profile.id, staff, JOURNEY_LIMIT]),
       tx.query(WAITING, [agencyId, profile.id, staff]),

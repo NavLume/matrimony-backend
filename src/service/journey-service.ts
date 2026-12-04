@@ -4,6 +4,7 @@ import type { JourneyProfile } from '../db/raw/repository/journey-repository.js'
 import type { JourneyDbService, JourneyUnit } from '../db/service/journey-db-service.js';
 import { AppError } from '../exception/app-error.js';
 import type { ProfileActor } from './profile-service.js';
+import { journeyState } from './journey-state.js';
 
 /** Whose journey: the signed-in member's own, or a client's, for the staff who look after them. */
 export type JourneyTarget = { kind: 'own' } | { kind: 'client'; profileId: string };
@@ -19,7 +20,12 @@ export class JourneyService {
   async get(actor: ProfileActor, target: JourneyTarget): Promise<Journey> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, target);
-      return unit.journey(actor.agencyId, profile, target.kind === 'client');
+      const facts = await unit.stateFacts(actor.agencyId, profile.id);
+      if (!facts) throw new AppError(404, 'PROFILE_NOT_FOUND');
+      return {
+        ...(await unit.journey(actor.agencyId, profile, target.kind === 'client')),
+        state: journeyState(facts),
+      };
     });
   }
 

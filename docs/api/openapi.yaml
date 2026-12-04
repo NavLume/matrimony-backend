@@ -9267,11 +9267,67 @@ components:
           anyOf:
             - { $ref: '#/components/schemas/JourneyPerson' }
             - type: 'null'
+    JourneyState:
+      type: object
+      additionalProperties: false
+      required: [stage, tracks, activated, trialOpen, missing]
+      properties:
+        stage:
+          type: integer
+          enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+          description: '0 lead, 1 registered, 2 fee agreed, 3 activated, 4 biodata live, 5 matching, 6 connected, 7 meeting, 8 matched, 9 complete.'
+        activated: { type: boolean, description: Identity and before-match payment confirmed or an admin override. }
+        trialOpen: { type: boolean, description: The member's identity has been verified. }
+        missing:
+          type: array
+          items: { type: string, enum: [identity, fee, biodata] }
+        tracks:
+          type: object
+          additionalProperties: false
+          required: [identity, fee, biodataAnswers, biodataFile, preferences, photo, visibility]
+          properties:
+            identity: { type: string, enum: [none, checking, verified, refused] }
+            fee:
+              description: The before-match fee. An unset amount is not a confirmed payment.
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [status]
+                  properties:
+                    status: { type: string, enum: [not_set, checking, paid] }
+                - type: object
+                  additionalProperties: false
+                  required: [status, amount]
+                  properties:
+                    status: { type: string, const: due }
+                    amount: { type: integer, minimum: 1, description: Remaining before-match amount in taka. }
+            biodataAnswers:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [status]
+                  properties:
+                    status: { type: string, enum: [none, complete, sent, needs_change, approved] }
+                - type: object
+                  additionalProperties: false
+                  required: [status, requiredLeft, requiredPaths]
+                  properties:
+                    status: { type: string, const: in_progress }
+                    requiredLeft: { type: integer, minimum: 1 }
+                    requiredPaths: { type: array, items: { type: string } }
+            biodataFile: { type: string, enum: [none, received, checking, approved] }
+            preferences: { type: string, enum: [not_answered, answered] }
+            photo: { type: string, enum: [none, checking, approved, refused] }
+            visibility:
+              type: [integer, 'null']
+              enum: [1, 2, 3, null]
+              description: Null until the member has a recorded visibility choice.
     Journey:
       type: object
       additionalProperties: false
-      required: [profile, summary, waiting, events, promises]
+      required: [profile, state, summary, waiting, events, promises]
       properties:
+        state: { $ref: '#/components/schemas/JourneyState' }
         profile:
           type: object
           additionalProperties: false

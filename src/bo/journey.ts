@@ -1,3 +1,5 @@
+import type { ProfileData, ProfileStatus } from './profile.js';
+
 /**
  * A client's journey (21 October 2026): one page that shows, with dates, what the agency has done for the client
  * and what each side is waiting for, so nobody has to wonder whether anyone is working on the case. It reads what
@@ -69,7 +71,55 @@ export interface JourneyWait {
   with: JourneyPerson | null;
 }
 
+export type JourneyFee =
+  { status: 'not_set' | 'checking' | 'paid' } | { status: 'due'; amount: number };
+
+export type JourneyAnswers =
+  | { status: 'none' | 'complete' | 'sent' | 'needs_change' | 'approved' }
+  | { status: 'in_progress'; requiredLeft: number; requiredPaths: string[] };
+
+export interface JourneyState {
+  stage: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  tracks: {
+    identity: 'none' | 'checking' | 'verified' | 'refused';
+    fee: JourneyFee;
+    biodataAnswers: JourneyAnswers;
+    biodataFile: 'none' | 'received' | 'checking' | 'approved';
+    preferences: 'not_answered' | 'answered';
+    photo: 'none' | 'checking' | 'approved' | 'refused';
+    visibility: 1 | 2 | 3 | null;
+  };
+  activated: boolean;
+  trialOpen: boolean;
+  missing: ('identity' | 'fee' | 'biodata')[];
+}
+
+/** Private inputs for deriving dashboard state. Only JourneyState is returned by the API. */
+export interface JourneyStateFacts {
+  data: ProfileData;
+  profileStatus: ProfileStatus;
+  hasAccount: boolean;
+  verified: boolean;
+  override: boolean;
+  verificationStatus: string | null;
+  beforeMatch: number | null;
+  afterMatch: number | null;
+  agreedTotal: boolean;
+  paidBefore: number;
+  paidAfter: number;
+  pendingPayment: boolean;
+  hasPublishedFile: boolean;
+  fileStatus: string | null;
+  hasPublishedPhoto: boolean;
+  photoReview: string | null;
+  hasReleased: boolean;
+  hasConnection: boolean;
+  hasMeeting: boolean;
+  matched: boolean;
+}
+
 export interface Journey {
+  state: JourneyState;
   profile: {
     id: string;
     memberCode: string;
