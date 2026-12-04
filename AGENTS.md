@@ -105,6 +105,8 @@ Test against acceptance criteria, inspect the diff, and verify relevant failure 
 
 For executable changes, run `npm run check` before handoff. Run `npm run test:integration` when relevant, using the isolated resources and environment described in the README. Run `npm audit` when dependencies change and before release; investigate findings rather than applying blind breaking fixes. Update the lockfile with intentional dependency changes.
 
+**A change to the database, a rule or a flow updates its tests in the same piece of work** (owner rule, 4 December 2026). Search `test/` (unit and `test/integration/`) and the frontend browser tests for what describes the old behaviour, update them, and run them before handing over. Tests that drift keep CI red and the automatic deploy from running.
+
 Tests should prove observable behavior, not mirror implementation or assert arbitrary coverage percentages. Never delete assertions, skip a failing test, disable TLS/RLS/authentication or weaken lint/types to obtain a green result. If a tool, credential or environment blocks a check, report the exact limitation and mark that evidence unverified. Once relevant checks pass, avoid redundant reruns without a new change or concern.
 
 ## Developer learning and completion
