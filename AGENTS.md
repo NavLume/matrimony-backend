@@ -105,7 +105,15 @@ Test against acceptance criteria, inspect the diff, and verify relevant failure 
 
 For executable changes, run `npm run check` before handoff. Run `npm run test:integration` when relevant, using the isolated resources and environment described in the README. Run `npm audit` when dependencies change and before release; investigate findings rather than applying blind breaking fixes. Update the lockfile with intentional dependency changes.
 
-**A change to the database, a rule or a flow updates its tests in the same piece of work** (owner rule, 4 December 2026). Search `test/` (unit and `test/integration/`) and the frontend browser tests for what describes the old behaviour, update them, and run them before handing over. Tests that drift keep CI red and the automatic deploy from running.
+### Tests move with the code (mandatory for people and AI models alike; owner rule, 4 December 2026)
+
+When the integration and browser tests were left behind while the database and the rules changed, CI stayed red for weeks and the automatic deploy never ran. So **no change to the database or to backend behaviour is finished until its tests are updated in the same piece of work and run.**
+
+1. **Before you change anything**, find what describes the behaviour: search `test/` (unit tests and `test/integration/`), `docs/api/openapi.yaml`, and, for anything a screen uses, the frontend's browser tests and stand-in backend (`tests/e2e/stub-backend.mjs` in the frontend repository).
+2. **In the same change**, update or add tests for: a migration or a new database rule (an integration test against real PostgreSQL, and every fixture that now violates the rule); a changed response, error code or permission (HTTP tests, the contract, the stand-in backend); a changed message, SMS or email text; a changed flow. A feature the owner removes is not deleted from the tests: rewrite its tests to assert the refusal (for example 403 with the new code), and say why in the commit.
+3. **Before you commit or push**, run `npm run check` and `npm run test:integration` (environment in the README) and read the result. Push only when both are green. If you cannot run the integration tests here (no database), say so plainly, do not call the work done, and name what is unverified.
+4. **Never** delete an assertion, skip a test, or leave a test failing to get a green result. A failing test is either a stale test (update it) or a real bug (fix the code); if you cannot tell, report it.
+5. **In your hand-off**, list the tests you changed or added and why. A reviewer must be able to see that the tests moved with the code.
 
 Tests should prove observable behavior, not mirror implementation or assert arbitrary coverage percentages. Never delete assertions, skip a failing test, disable TLS/RLS/authentication or weaken lint/types to obtain a green result. If a tool, credential or environment blocks a check, report the exact limitation and mark that evidence unverified. Once relevant checks pass, avoid redundant reruns without a new change or concern.
 
