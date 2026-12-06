@@ -12,5 +12,6 @@ export function photoListResponse(list: PhotoList) {
     })),
     limit: list.limit,
     privacy: list.privacy,
+    visibility: list.visibility,
   };
 }

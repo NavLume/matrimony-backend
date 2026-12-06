@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { settingsFor } from '../../src/bo/visibility.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
@@ -218,9 +219,9 @@ await test('member profiles on real PostgreSQL', async (t) => {
   await t.test('a setting saved after sending keeps the waiting review up to date', async () => {
     const before = (await service.get(me)).profile!;
     const showcase = new ShowcaseRepository();
-    // The biodata wizard stores the website answer after sending, whether or not it changes anything.
-    for (const hidden of [false, true, true, false])
-      await showcase.setHidden(admin as never, agency, before.id, hidden);
+    // The biodata steps store the visibility answer after sending, whether or not it changes anything.
+    for (const choice of [2, 3, 3, 4, 1, 2] as const)
+      await showcase.applyVisibility(admin as never, agency, before.id, settingsFor(choice));
     await admin.query(
       `UPDATE matrimony.member_profiles
           SET verified_checks = ARRAY['identity'], verified_at = now(), verified_by = $3

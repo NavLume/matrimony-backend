@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { MAX_UPLOAD_BYTES, UPLOAD_TYPES, photoPrivacySchema } from '../bo/photo.js';
 import { AppError } from '../exception/app-error.js';
+import { visibilitySchema } from '../bo/visibility.js';
 import { photoListResponse } from '../factory/photo-response.js';
 import type { PhotoProcess } from '../process/photo-process.js';
 import type { ProfileActor } from '../service/profile-service.js';
@@ -19,7 +20,10 @@ const imageQuery = z.object({ size: z.enum(['full', 'thumb']).default('full') })
  */
 export function registerPhotoController(
   app: FastifyInstance,
-  photos: Pick<PhotoProcess, 'list' | 'upload' | 'remove' | 'makePrimary' | 'image' | 'setPrivacy'>,
+  photos: Pick<
+    PhotoProcess,
+    'list' | 'upload' | 'remove' | 'makePrimary' | 'image' | 'setPrivacy' | 'setVisibility'
+  >,
 ) {
   const actor = (req: {
     principal: { agencyId: string; id: string; role: ProfileActor['role'] } | null;
@@ -59,6 +63,13 @@ export function registerPhotoController(
   app.put('/api/v1/me/profile/photos-privacy', { config: memberOnly }, async (req) =>
     photoListResponse(
       await photos.setPrivacy(actor(req), photoPrivacySchema.parse(req.body).privacy, req.id),
+    ),
+  );
+
+  // Who may see the member before an introduction: one answer for the website card and the photo privacy.
+  app.put('/api/v1/me/profile/visibility', { config: memberOnly }, async (req) =>
+    photoListResponse(
+      await photos.setVisibility(actor(req), visibilitySchema.parse(req.body).choice, req.id),
     ),
   );
 
@@ -113,6 +124,17 @@ export function registerPhotoController(
       await photos.setPrivacy(
         actor(req),
         photoPrivacySchema.parse(req.body).privacy,
+        req.id,
+        client(req),
+      ),
+    ),
+  );
+
+  app.put('/api/v1/staff/clients/:profileId/visibility', { config: staffOnly }, async (req) =>
+    photoListResponse(
+      await photos.setVisibility(
+        actor(req),
+        visibilitySchema.parse(req.body).choice,
         req.id,
         client(req),
       ),

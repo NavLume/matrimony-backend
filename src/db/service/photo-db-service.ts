@@ -1,5 +1,6 @@
 import type { WorkflowEvent } from '../../bo/event.js';
-import type { PhotoFile, PhotoPrivacy, PhotoRecord } from '../../bo/photo.js';
+import type { PhotoFile, PhotoRecord } from '../../bo/photo.js';
+import type { Visibility } from '../../bo/visibility.js';
 import type { Database, Transaction } from '../config/database.js';
 import type { EventRepository } from '../raw/repository/event-repository.js';
 import type { PhotoRepository } from '../raw/repository/photo-repository.js';
@@ -23,9 +24,10 @@ export interface PhotoUnit {
     lock: boolean,
   ): Promise<{ id: string; status: string; assignedAgentId: string | null } | null>;
   list(agencyId: string, profileId: string): Promise<PhotoRecord[]>;
-  /** Who sees this profile's photos clearly. */
-  privacy(agencyId: string, profileId: string): Promise<PhotoPrivacy>;
-  setPrivacy(agencyId: string, profileId: string, privacy: PhotoPrivacy): Promise<void>;
+  /** The visibility answer, with the photo privacy and website setting it stands for. */
+  visibility(agencyId: string, profileId: string): Promise<Visibility>;
+  /** Saves the answer and both settings together (a hidden card also leaves the showcase). */
+  applyVisibility(agencyId: string, profileId: string, visibility: Visibility): Promise<void>;
   find(agencyId: string, profileId: string, photoId: string): Promise<PhotoFile | null>;
   count(agencyId: string, profileId: string): Promise<number>;
   /** Adds the photo as waiting for review, or already approved (an admin's upload for a client). */
@@ -65,13 +67,23 @@ export class PhotoDbService {
       clientProfile: (agencyId, profileId, lock) =>
         repo.clientProfile(tx, agencyId, profileId, lock),
       list: (agencyId, profileId) => repo.list(tx, agencyId, profileId),
-      privacy: (agencyId, profileId) => repo.privacy(tx, agencyId, profileId),
-      setPrivacy: (agencyId, profileId, privacy) =>
-        repo.setPrivacy(tx, agencyId, profileId, privacy),
+      visibility: (agencyId, profileId) => repo.visibility(tx, agencyId, profileId),
+      applyVisibility: (agencyId, profileId, visibility) =>
+        repo.applyVisibility(tx, agencyId, profileId, visibility),
       find: (agencyId, profileId, photoId) => repo.find(tx, agencyId, profileId, photoId),
       count: (agencyId, profileId) => repo.count(tx, agencyId, profileId),
       insert: (agencyId, profileId, photoId, key, size, by, hash, approved) =>
-        repo.insert(tx, agencyId, profileId, photoId, key, size, by, hash ?? null, approved ?? false),
+        repo.insert(
+          tx,
+          agencyId,
+          profileId,
+          photoId,
+          key,
+          size,
+          by,
+          hash ?? null,
+          approved ?? false,
+        ),
       remove: (agencyId, photoId) => repo.remove(tx, agencyId, photoId),
       makePrimary: (agencyId, profileId, photoId) =>
         repo.makePrimary(tx, agencyId, profileId, photoId),

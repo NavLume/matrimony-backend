@@ -7,6 +7,7 @@ import {
   type PhotoPrivacy,
   type PhotoVariant,
 } from '../bo/photo.js';
+import type { VisibilityChoice } from '../bo/visibility.js';
 import { AppError } from '../exception/app-error.js';
 import type { ProcessedImage } from '../security/image-processor.js';
 import type { PhotoService, PhotoTarget } from '../service/photo-service.js';
@@ -30,7 +31,14 @@ export class PhotoProcess {
   constructor(
     private readonly photos: Pick<
       PhotoService,
-      'list' | 'reserve' | 'attach' | 'remove' | 'makePrimary' | 'locate' | 'setPrivacy'
+      | 'list'
+      | 'reserve'
+      | 'attach'
+      | 'remove'
+      | 'makePrimary'
+      | 'locate'
+      | 'setPrivacy'
+      | 'setVisibility'
     >,
     private readonly storage: FileStorage,
     private readonly process: (input: Buffer) => Promise<ProcessedImage>,
@@ -52,6 +60,15 @@ export class PhotoProcess {
     target?: PhotoTarget,
   ): Promise<PhotoList> {
     return this.photos.setPrivacy(actor, privacy, correlationId, target);
+  }
+
+  setVisibility(
+    actor: ProfileActor,
+    choice: VisibilityChoice,
+    correlationId: string,
+    target?: PhotoTarget,
+  ): Promise<PhotoList> {
+    return this.photos.setVisibility(actor, choice, correlationId, target);
   }
 
   async upload(

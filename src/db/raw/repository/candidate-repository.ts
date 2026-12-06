@@ -50,6 +50,18 @@ export class CandidateRepository {
     return result.rows.map((row) => mapProfile(row, undefined, row));
   }
 
+  /** Every published profile of the other gender, at most `limit`, for the fit count (never shown). */
+  async fitPool(
+    tx: Transaction,
+    agencyId: string,
+    ownId: string,
+    ownGender: string,
+    limit: number,
+  ): Promise<ProfileRecord[]> {
+    const result = await tx.query(candidateQueries.fitPool, [agencyId, ownId, ownGender, limit]);
+    return result.rows.map((row) => mapProfile(row, undefined, row));
+  }
+
   /** Saves the proposals, and lets the earlier proposals that are not among them lapse. */
   async saveProposals(
     tx: Transaction,

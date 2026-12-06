@@ -97,6 +97,7 @@ export const eventSchema = z
       'payment.amount_changed',
       'service_terms.recorded',
       'settings.updated',
+      'trial.pick_changed',
       'concern.reported',
       'concern.resolved',
       'service_terms.acknowledged',

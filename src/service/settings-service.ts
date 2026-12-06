@@ -35,6 +35,7 @@ export class SettingsService {
           followUpHours: input.leads?.followUpHours ?? current.leads.followUpHours,
         },
         promises: input.promises ?? current.promises,
+        trial: input.trial ?? current.trial,
       };
       await unit.save(actor.agencyId, settings);
       await unit.appendEvent({

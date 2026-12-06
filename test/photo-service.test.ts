@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { settingsFor, type Visibility } from '../src/bo/visibility.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { pino } from 'pino';
@@ -27,7 +28,8 @@ interface Stored extends PhotoFile {
 class FakeStore {
   profiles = new Map<string, { id: string; status: string }>(); // `${agency}/${owner}`
   assigned = new Map<string, string | null>(); // profile id -> assigned agent
-  privacy = new Map<string, 'clear' | 'blurred'>(); // profile id -> who sees the photos clearly
+  visibility = new Map<string, Visibility>(); // profile id -> the visibility answer and its two settings
+  shownOnWebsite = new Set<string>(); // profile ids in the agency's showcase
   photos: Stored[] = [];
   events: WorkflowEvent[] = [];
   failOnInsert = false;
@@ -86,8 +88,16 @@ class FakeStore {
             }
           : null;
       },
-      privacy: async (_a, profileId) => this.privacy.get(profileId) ?? 'clear',
-      setPrivacy: async (_a, profileId, value) => void this.privacy.set(profileId, value),
+      visibility: async (_a, profileId) =>
+        this.visibility.get(profileId) ?? {
+          choice: null,
+          websiteHidden: false,
+          photoPrivacy: 'clear',
+        },
+      applyVisibility: async (_a, profileId, value) => {
+        this.visibility.set(profileId, value);
+        if (value.websiteHidden) this.shownOnWebsite.delete(profileId);
+      },
       count: async (agencyId, profileId) => this.visible(agencyId, profileId).length,
       insert: async (agencyId, profileId, photoId, storageKey) => {
         if (this.failOnInsert) throw new Error('database down');
@@ -182,7 +192,12 @@ const rejects = (promise: Promise<unknown>, status: number, code: string) =>
 
 await test('a member with no photos sees an empty list and the limit', async () => {
   const { photos, member } = setup();
-  assert.deepEqual(await photos.list(member), { photos: [], limit: MAX_PHOTOS, privacy: 'clear' });
+  assert.deepEqual(await photos.list(member), {
+    photos: [],
+    limit: MAX_PHOTOS,
+    privacy: 'clear',
+    visibility: null,
+  });
 });
 
 await test('agents and admins have no photos of their own and are refused everywhere', async () => {
@@ -228,7 +243,12 @@ await test('photos need a saved profile first', async () => {
   const service = new PhotoService(store.db);
   const member: ProfileActor = { agencyId: agency, accountId: randomUUID(), role: 'member' };
   await rejects(service.reserve(member), 404, 'PROFILE_NOT_FOUND');
-  assert.deepEqual(await service.list(member), { photos: [], limit: MAX_PHOTOS, privacy: 'clear' });
+  assert.deepEqual(await service.list(member), {
+    photos: [],
+    limit: MAX_PHOTOS,
+    privacy: 'clear',
+    visibility: null,
+  });
 });
 
 await test('an uploaded photo is stored in both sizes and waits for review', async () => {
@@ -433,8 +453,40 @@ await test('the owner chooses who sees the photos clearly, and the list says wha
   assert.equal((await service.list(member)).privacy, 'clear');
   const changed = await service.setPrivacy(member, 'blurred', 'c');
   assert.equal(changed.privacy, 'blurred');
-  assert.equal(store.privacy.get(profile.id), 'blurred');
+  assert.equal(store.visibility.get(profile.id)?.photoPrivacy, 'blurred');
   assert.equal(store.events.at(-1)?.type, 'photo.privacy_changed');
+  // Blurring is the most private answer, so the card leaves the website too.
+  assert.deepEqual(store.visibility.get(profile.id), settingsFor(4));
+  assert.equal(changed.visibility, 4);
+});
+
+await test('one visibility answer sets the website card and the photo privacy together', async () => {
+  const { service, store, member, profile } = setup();
+  assert.equal((await service.list(member)).visibility, null, 'not asked yet');
+  store.shownOnWebsite.add(profile.id);
+  for (const choice of [1, 2] as const) {
+    const list = await service.setVisibility(member, choice, 'c');
+    assert.deepEqual([list.visibility, list.privacy], [choice, 'clear']);
+    assert.equal(store.visibility.get(profile.id)?.websiteHidden, false);
+    assert.ok(store.shownOnWebsite.has(profile.id), 'a shown card stays in the showcase');
+  }
+  const three = await service.setVisibility(member, 3, 'c');
+  assert.deepEqual([three.visibility, three.privacy], [3, 'clear']);
+  assert.equal(store.visibility.get(profile.id)?.websiteHidden, true);
+  assert.ok(!store.shownOnWebsite.has(profile.id), 'a hidden card leaves the showcase');
+  const four = await service.setVisibility(member, 4, 'c');
+  assert.deepEqual([four.visibility, four.privacy], [4, 'blurred']);
+  assert.equal(store.events.at(-1)?.type, 'photo.privacy_changed');
+});
+
+await test('the older photo setting keeps the answer consistent and never drops the trial consent by accident', async () => {
+  const { service, store, member, profile } = setup();
+  await service.setVisibility(member, 1, 'c');
+  assert.equal((await service.setPrivacy(member, 'clear', 'c')).visibility, 1);
+  assert.equal((await service.setPrivacy(member, 'blurred', 'c')).visibility, 4);
+  // Clearing the photo again keeps the card off the website: the member hid it by blurring.
+  assert.equal((await service.setPrivacy(member, 'clear', 'c')).visibility, 3);
+  assert.equal(store.visibility.get(profile.id)?.websiteHidden, true);
 });
 
 await test('staff set it for the clients they look after, and nobody else’s', async () => {
@@ -447,4 +499,8 @@ await test('staff set it for the clients they look after, and nobody else’s', 
   await rejects(service.setPrivacy(other, 'clear', 'c', target), 404, 'PROFILE_NOT_FOUND');
   await rejects(service.setPrivacy(member, 'clear', 'c', target), 403, 'ROLE_FORBIDDEN');
   await rejects(service.setPrivacy(agent, 'clear', 'c'), 403, 'ROLE_FORBIDDEN');
+  assert.equal((await service.setVisibility(agent, 3, 'c', target)).visibility, 3);
+  await rejects(service.setVisibility(other, 2, 'c', target), 404, 'PROFILE_NOT_FOUND');
+  await rejects(service.setVisibility(member, 2, 'c', target), 403, 'ROLE_FORBIDDEN');
+  await rejects(service.setVisibility(agent, 2, 'c'), 403, 'ROLE_FORBIDDEN');
 });

@@ -1,6 +1,10 @@
 import type { AppConfig } from './config/env.js';
 import type { Logger } from 'pino';
 import { createDatabase } from './db/config/database.js';
+import { TrialRepository } from './db/raw/repository/trial-repository.js';
+import { TrialDbService } from './db/service/trial-db-service.js';
+import { TrialProcess } from './process/trial-process.js';
+import { TrialService } from './service/trial-service.js';
 import { IdentityRepository } from './db/raw/repository/identity-repository.js';
 import { IdentityDbService } from './db/service/identity-db-service.js';
 import { EventRepository } from './db/raw/repository/event-repository.js';
@@ -498,6 +502,18 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
       ),
       attention: new AttentionService(new AttentionDbService(db, new AttentionRepository())),
       journey: new JourneyService(new JourneyDbService(db, new JourneyRepository())),
+      trials: new TrialProcess(
+        new TrialService(
+          new TrialDbService(
+            db,
+            new TrialRepository(),
+            new CandidateRepository(),
+            new JourneyRepository(),
+            new EventRepository(),
+          ),
+        ),
+        storage,
+      ),
       serviceTerms: new ServiceTermsService(
         new ServiceTermsDbService(db, new ServiceTermsRepository(), new EventRepository()),
       ),

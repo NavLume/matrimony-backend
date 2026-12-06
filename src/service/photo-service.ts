@@ -7,6 +7,7 @@ import {
   type PhotoPrivacy,
   type PhotoReservation,
 } from '../bo/photo.js';
+import { afterPhotoPrivacy, settingsFor, type VisibilityChoice } from '../bo/visibility.js';
 import type { PhotoDbService, PhotoUnit } from '../db/service/photo-db-service.js';
 import { AppError } from '../exception/app-error.js';
 import type { ProfileActor } from './profile-service.js';
@@ -49,7 +50,7 @@ export class PhotoService {
       const profile = await this.find(unit, actor, target, false);
       return profile
         ? this.listOf(unit, actor, profile.id)
-        : { photos: [], limit: MAX_PHOTOS, privacy: 'clear' as const };
+        : { photos: [], limit: MAX_PHOTOS, privacy: 'clear' as const, visibility: null };
     });
   }
 
@@ -148,7 +149,10 @@ export class PhotoService {
     });
   }
 
-  /** Who sees the photos clearly: everyone released the profile to, or only people with an accepted proposal. */
+  /**
+   * The older photo privacy setting, still sent by app versions in members' phones. It now moves the visibility
+   * answer with it: blurring the photo is the most private answer, so the card also leaves the website.
+   */
   async setPrivacy(
     actor: ProfileActor,
     privacy: PhotoPrivacy,
@@ -158,7 +162,27 @@ export class PhotoService {
     this.requireRole(actor, target);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.mustHaveProfile(unit, actor, target, true);
-      await unit.setPrivacy(actor.agencyId, profile.id, privacy);
+      const current = await unit.visibility(actor.agencyId, profile.id);
+      await unit.applyVisibility(actor.agencyId, profile.id, afterPhotoPrivacy(current, privacy));
+      await unit.appendEvent(this.event('photo.privacy_changed', actor, profile.id, correlationId));
+      return this.listOf(unit, actor, profile.id);
+    });
+  }
+
+  /**
+   * Who may see the member before their adviser introduces them (migration 090): one answer that sets the website
+   * card and the photo privacy together. Not a change to the biodata, so it takes effect at once, without review.
+   */
+  async setVisibility(
+    actor: ProfileActor,
+    choice: VisibilityChoice,
+    correlationId: string,
+    target: PhotoTarget = OWN,
+  ): Promise<PhotoList> {
+    this.requireRole(actor, target);
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.mustHaveProfile(unit, actor, target, true);
+      await unit.applyVisibility(actor.agencyId, profile.id, settingsFor(choice));
       await unit.appendEvent(this.event('photo.privacy_changed', actor, profile.id, correlationId));
       return this.listOf(unit, actor, profile.id);
     });
@@ -219,10 +243,12 @@ export class PhotoService {
     actor: ProfileActor,
     profileId: string,
   ): Promise<PhotoList> {
+    const visibility = await unit.visibility(actor.agencyId, profileId);
     return {
       photos: await unit.list(actor.agencyId, profileId),
       limit: MAX_PHOTOS,
-      privacy: await unit.privacy(actor.agencyId, profileId),
+      privacy: visibility.photoPrivacy,
+      visibility: visibility.choice,
     };
   }
 

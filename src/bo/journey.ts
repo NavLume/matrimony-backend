@@ -87,9 +87,13 @@ export interface JourneyState {
     biodataFile: 'none' | 'received' | 'checking' | 'approved';
     preferences: 'not_answered' | 'answered';
     photo: 'none' | 'checking' | 'approved' | 'refused';
-    visibility: 1 | 2 | 3 | null;
+    /** Who may see the member before an introduction (`bo/visibility.ts`), null until answered. */
+    visibility: 1 | 2 | 3 | 4 | null;
   };
   activated: boolean;
+  /** The agency switched the trial on (WP10); the identity page then says that three biodata open once it is verified. */
+  trialEnabled: boolean;
+  /** Trial on, identity verified, search not activated yet: the three trial cards show. */
   trialOpen: boolean;
   missing: ('identity' | 'fee' | 'biodata')[];
 }
@@ -112,6 +116,9 @@ export interface JourneyStateFacts {
   fileStatus: string | null;
   hasPublishedPhoto: boolean;
   photoReview: string | null;
+  visibility: 1 | 2 | 3 | 4 | null;
+  /** The agency setting trial.enabled. */
+  trialEnabled: boolean;
   hasReleased: boolean;
   hasConnection: boolean;
   hasMeeting: boolean;

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { candidateListQuerySchema, passInputSchema } from '../bo/candidate.js';
+import { fitCountQuerySchema } from '../bo/fit-count.js';
 import { readinessOverrideSchema } from '../bo/readiness.js';
 import { candidateIdsSchema, settingsInputSchema } from '../bo/release.js';
 import {
@@ -35,6 +36,7 @@ export function registerCandidateController(
     | 'pass'
     | 'passOwn'
     | 'passedOwn'
+    | 'fitCount'
     | 'seenOwn'
     | 'unpass'
   >,
@@ -108,6 +110,16 @@ export function registerCandidateController(
         req.id,
       );
       return reply.code(204).send();
+    },
+  );
+
+  // "N profiles fit you": a number only, never a list. The unsaved answers come in the query so it follows typing.
+  app.get(
+    '/api/v1/me/preferences/fit-count',
+    { config: { roles: ['member' as const], rateLimit: { max: 60, timeWindow: 60000 } } },
+    async (req, reply) => {
+      const result = await candidates.fitCount(actor(req), fitCountQuerySchema.parse(req.query));
+      return reply.header('Cache-Control', 'no-store').send(result ?? { count: null, few: false });
     },
   );
 

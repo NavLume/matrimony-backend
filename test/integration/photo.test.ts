@@ -256,6 +256,82 @@ await test('member photos on real PostgreSQL with real files', async (t) => {
   });
 
   await t.test(
+    'the visibility answer sets the website card and photo privacy together, without ageing the profile',
+    async () => {
+      const someone = await member(agency);
+      const columns = async () =>
+        (
+          await admin.query(
+            `SELECT visibility_choice, website_hidden, photo_privacy, version FROM matrimony.member_profiles WHERE id = $1`,
+            [someone.profileId],
+          )
+        ).rows[0] as {
+          visibility_choice: number | null;
+          website_hidden: boolean;
+          photo_privacy: string;
+          version: number;
+        };
+      const inShowcase = async () =>
+        (
+          await admin.query(`SELECT 1 FROM matrimony.website_showcase WHERE profile_id = $1`, [
+            someone.profileId,
+          ])
+        ).rowCount === 1;
+      const before = await columns();
+      assert.equal(before.visibility_choice, null, 'a new profile has not been asked');
+      assert.equal((await photos.list(someone.actor)).visibility, null);
+      await admin.query(
+        `INSERT INTO matrimony.website_showcase(agency_id, profile_id, added_by) VALUES ($1, $2, $3)`,
+        [agency, someone.profileId, someone.actor.accountId],
+      );
+
+      const expected = {
+        1: [false, 'clear'],
+        2: [false, 'clear'],
+        3: [true, 'clear'],
+        4: [true, 'blurred'],
+      } as const;
+      for (const choice of [1, 2] as const) {
+        const list = await photos.setVisibility(someone.actor, choice, `req-${choice}`);
+        assert.equal(list.visibility, choice);
+        const now = await columns();
+        assert.deepEqual([now.website_hidden, now.photo_privacy], expected[choice]);
+        assert.ok(await inShowcase(), 'a card that stays shown stays in the showcase');
+      }
+      for (const choice of [3, 4] as const) {
+        const list = await photos.setVisibility(someone.actor, choice, `req-${choice}`);
+        assert.equal(list.privacy, expected[choice][1]);
+        const now = await columns();
+        assert.deepEqual([now.website_hidden, now.photo_privacy], expected[choice]);
+        assert.equal(await inShowcase(), false, 'a hidden card leaves the showcase');
+      }
+      // The same answer twice and every change above: a setting, so a waiting review never turns out of date.
+      await photos.setVisibility(someone.actor, 4, 'req-again');
+      assert.equal((await columns()).version, before.version);
+
+      // The older photo setting keeps the three in agreement.
+      await photos.setPrivacy(someone.actor, 'clear', 'req-old');
+      assert.deepEqual(
+        [(await columns()).visibility_choice, (await columns()).website_hidden],
+        [3, true],
+      );
+
+      // The database refuses an answer that disagrees with its settings, whoever writes it.
+      await assert.rejects(
+        admin.query(
+          `UPDATE matrimony.member_profiles SET visibility_choice = 2, website_hidden = true WHERE id = $1`,
+          [someone.profileId],
+        ),
+      );
+      await assert.rejects(
+        admin.query(`UPDATE matrimony.member_profiles SET visibility_choice = 5 WHERE id = $1`, [
+          someone.profileId,
+        ]),
+      );
+    },
+  );
+
+  await t.test(
     'the database itself refuses a file path outside the profile, and deletion',
     async () => {
       await assert.rejects(

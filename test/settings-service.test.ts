@@ -159,3 +159,20 @@ await test('the most texts one member gets in a day is a whole number from 1 to 
     assert.equal(settingsInputSchema.safeParse(value).success, false, `${bad} is refused`);
   }
 });
+
+await test('the trial before activation is off unless the admin turned it on, and a save without it keeps it', async () => {
+  assert.equal(parseSettings({}).trial.enabled, false);
+  assert.equal(parseSettings({ trial: { enabled: 'yes' } }).trial.enabled, false);
+  assert.equal(parseSettings({ trial: { enabled: true } }).trial.enabled, true);
+  assert.equal(
+    settingsInputSchema.safeParse({ ...input, trial: { enabled: 'yes' } }).success,
+    false,
+  );
+  const { service, stored } = setup();
+  await service.save(actor('admin'), { ...input, trial: { enabled: true } }, 'c');
+  assert.equal(stored().trial.enabled, true);
+  await service.save(actor('admin'), input, 'c');
+  assert.equal(stored().trial.enabled, true, 'left out keeps the stored value');
+  await service.save(actor('admin'), { ...input, trial: { enabled: false } }, 'c');
+  assert.equal(stored().trial.enabled, false);
+});

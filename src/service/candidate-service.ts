@@ -11,6 +11,7 @@ import {
   type PassedItem,
 } from '../bo/candidate.js';
 import type { WorkflowEvent } from '../bo/event.js';
+import { countFits, fitCountOf, type FitAnswers, type FitCount } from '../bo/fit-count.js';
 import { compareFit, pairFit } from '../bo/matching.js';
 import type { MatchingReadiness, ReadinessOverrideInput } from '../bo/readiness.js';
 import type { ProfileRecord } from '../bo/profile-state.js';
@@ -248,6 +249,31 @@ export class CandidateService {
       if (own.status !== 'active') throw new AppError(409, 'PROFILE_NOT_ACTIVE');
       // It takes effect at once (owner decision, 30 November 2026: no review by the agent).
       await this.passFor(unit, actor, own.id, candidateId, input, true, correlationId);
+    });
+  }
+
+  /**
+   * "N profiles fit you": how many published profiles of the other gender fit the member (both ways). The five quick
+   * answers in `answers` replace the saved ones for this count only, so the number follows what the member is typing.
+   * A member with no profile or no gender yet has nothing to count against (null).
+   */
+  async fitCount(actor: ProfileActor, answers: FitAnswers): Promise<FitCount | null> {
+    if (actor.role !== 'member') throw new AppError(403, 'FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const own = await unit.ownProfile(actor.agencyId, actor.accountId);
+      if (!own) return null;
+      const client = await unit.readClient(actor.agencyId, own.id);
+      const gender = client?.data.profile.gender;
+      if (!client || !gender) return null;
+      const pool = await unit.fitPool(actor.agencyId, own.id, gender, POOL_LIMIT);
+      return fitCountOf(
+        countFits(
+          client.data,
+          answers,
+          pool.map((row) => row.data),
+          this.now(),
+        ),
+      );
     });
   }
 

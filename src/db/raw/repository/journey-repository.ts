@@ -238,6 +238,8 @@ export class JourneyRepository {
       fileStatus: row.file_status,
       hasPublishedPhoto: row.has_published_photo === true,
       photoReview: row.photo_review,
+      visibility: (row.visibility_choice ?? null) as JourneyStateFacts['visibility'],
+      trialEnabled: row.trial_enabled === true,
       hasReleased: row.has_released === true,
       hasConnection: row.has_connection === true,
       hasMeeting: row.has_meeting === true,

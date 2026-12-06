@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { afterWebsiteSwitch } from '../bo/visibility.js';
 import { canManage } from '../bo/access.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import {
@@ -311,7 +312,10 @@ export class ShowcaseService {
     });
   }
 
-  /** Switches a profile off the public site, or lets it be shown again. A hidden profile also leaves the showcase. */
+  /**
+   * The older website switch, still sent by app versions in members' phones. It moves the visibility answer with it
+   * (`afterWebsiteSwitch`); a hidden profile also leaves the showcase.
+   */
   async setHidden(
     actor: ProfileActor,
     hidden: boolean,
@@ -320,8 +324,8 @@ export class ShowcaseService {
   ) {
     await this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.find(unit, actor, target);
-      await unit.setHidden(actor.agencyId, profile.id, hidden);
-      if (hidden) await unit.remove(actor.agencyId, profile.id);
+      const current = await unit.visibility(actor.agencyId, profile.id);
+      await unit.applyVisibility(actor.agencyId, profile.id, afterWebsiteSwitch(current, hidden));
       await unit.appendEvent(this.event(actor, profile.id, correlationId));
     });
   }

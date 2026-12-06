@@ -171,6 +171,7 @@ async function setup(role: 'admin' | 'agent' | 'member' = 'agent') {
       passOwn: record('candidates.passOwn', undefined),
       seenOwn: record('candidates.seenOwn', undefined),
       passedOwn: record('candidates.passedOwn', []),
+      fitCount: record('candidates.fitCount', null),
       unpass: record('candidates.unpass', undefined),
     },
     matches: unusedMatches,
@@ -309,6 +310,44 @@ await test('a candidate list takes a state and a size, and refuses nonsense', as
   }
   assert.equal((await call('GET', '/api/v1/staff/clients/not-an-id/candidates')).statusCode, 400);
   assert.equal(calls.length, 2);
+});
+
+await test('the fit count is a number for members, takes the five quick answers, and refuses the rest', async (t) => {
+  const { app, call, calls } = await setup('member');
+  t.after(() => app.close());
+  const ok = await call('GET', '/api/v1/me/preferences/fit-count');
+  assert.equal(ok.statusCode, 200);
+  assert.deepEqual(calls.at(-1)?.args[0], {});
+  assert.equal(ok.headers['cache-control'], 'no-store');
+  await call(
+    'GET',
+    '/api/v1/me/preferences/fit-count?ageMin=25&ageMax=30&religionCodes=islam&districtCodes=&educationMinCode=bachelors',
+  );
+  assert.deepEqual(calls.at(-1)?.args[0], {
+    ageMin: 25,
+    ageMax: 30,
+    religionCodes: ['islam'],
+    districtCodes: [],
+    educationMinCode: 'bachelors',
+  });
+  const before = calls.length;
+  for (const bad of [
+    'ageMin=5',
+    'ageMin=x',
+    'religionCodes=nonsense',
+    'educationMinCode=wizard',
+    'heightMinCm=150',
+  ]) {
+    assert.equal(
+      (await call('GET', `/api/v1/me/preferences/fit-count?${bad}`)).statusCode,
+      400,
+      bad,
+    );
+  }
+  assert.equal(calls.length, before);
+  const staff = await setup('agent');
+  assert.equal((await staff.call('GET', '/api/v1/me/preferences/fit-count')).statusCode, 403);
+  await staff.app.close();
 });
 
 await test('settings and release bodies are checked, and what the client sends is cleaned', async (t) => {

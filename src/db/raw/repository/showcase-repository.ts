@@ -1,4 +1,6 @@
 import type { Transaction } from '../../config/database.js';
+import type { Visibility } from '../../../bo/visibility.js';
+import { applyVisibility, readVisibility } from './visibility-rows.js';
 import type { Lead, ShowcaseCandidate } from '../../../bo/showcase.js';
 
 type Row = Record<string, unknown>;
@@ -273,12 +275,14 @@ export class ShowcaseRepository {
       : null;
   }
 
-  async setHidden(tx: Transaction, agencyId: string, profileId: string, hidden: boolean) {
-    await tx.query(
-      `UPDATE matrimony.member_profiles SET website_hidden = $3
-        WHERE agency_id = $1 AND id = $2 AND website_hidden IS DISTINCT FROM $3`,
-      [agencyId, profileId, hidden],
-    );
+  /** The visibility answer behind the website switch (migration 090). */
+  visibility(tx: Transaction, agencyId: string, profileId: string): Promise<Visibility> {
+    return readVisibility(tx, agencyId, profileId);
+  }
+
+  /** Saves the answer and both settings together; a hidden card also leaves the showcase. */
+  applyVisibility(tx: Transaction, agencyId: string, profileId: string, visibility: Visibility) {
+    return applyVisibility(tx, agencyId, profileId, visibility);
   }
 
   // ---- leads ------------------------------------------------------------------------------------

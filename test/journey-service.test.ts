@@ -74,6 +74,8 @@ function setup() {
       fileStatus: null,
       hasPublishedPhoto: false,
       photoReview: null,
+      visibility: 3,
+      trialEnabled: false,
       hasReleased: false,
       hasConnection: false,
       hasMeeting: false,

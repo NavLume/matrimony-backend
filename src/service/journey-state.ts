@@ -91,10 +91,11 @@ export function journeyState(facts: JourneyStateFacts): JourneyState {
           : facts.photoReview === 'rejected'
             ? 'refused'
             : 'none',
-      visibility: null,
+      visibility: facts.visibility,
     },
     activated,
-    trialOpen: identity === 'verified',
+    trialEnabled: facts.trialEnabled,
+    trialOpen: facts.trialEnabled && identity === 'verified' && !activated,
     missing,
   };
 }

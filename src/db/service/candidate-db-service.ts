@@ -23,6 +23,12 @@ export interface CandidateUnit {
     clientGender: string,
     limit: number,
   ): Promise<ProfileRecord[]>;
+  fitPool(
+    agencyId: string,
+    ownId: string,
+    ownGender: string,
+    limit: number,
+  ): Promise<ProfileRecord[]>;
   saveProposals(agencyId: string, clientId: string, rows: readonly ProposalRow[]): Promise<void>;
   list(
     agencyId: string,
@@ -98,6 +104,7 @@ export class CandidateDbService {
       lockClient: (agencyId, clientId) => repo.lockClient(tx, agencyId, clientId),
       readClient: (agencyId, clientId) => repo.readClient(tx, agencyId, clientId),
       pool: (agencyId, clientId, gender, limit) => repo.pool(tx, agencyId, clientId, gender, limit),
+      fitPool: (agencyId, ownId, gender, limit) => repo.fitPool(tx, agencyId, ownId, gender, limit),
       saveProposals: (agencyId, clientId, rows) => repo.saveProposals(tx, agencyId, clientId, rows),
       list: (agencyId, clientId, state, limit, today) =>
         repo.list(tx, agencyId, clientId, state, limit, today),

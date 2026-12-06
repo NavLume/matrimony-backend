@@ -22,6 +22,8 @@ const registered: JourneyStateFacts = {
   fileStatus: null,
   hasPublishedPhoto: false,
   photoReview: null,
+  visibility: null,
+  trialEnabled: true,
   hasReleased: false,
   hasConnection: false,
   hasMeeting: false,
@@ -69,6 +71,12 @@ await test('identity can open eligibility for a trial without activating an unse
   const override = journeyState({ ...registered, override: true });
   assert.equal(override.activated, true);
   assert.equal(override.trialOpen, false);
+  // Off at the agency: never open, and the identity page is not told about it.
+  const off = journeyState({ ...registered, verified: true, trialEnabled: false });
+  assert.equal(off.trialOpen, false);
+  assert.equal(off.trialEnabled, false);
+  // Paid and verified: the search is on, so no trial.
+  assert.equal(journeyState(activated).trialOpen, false);
   assert.deepEqual(override.missing, ['biodata']);
 });
 

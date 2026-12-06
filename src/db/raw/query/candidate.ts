@@ -13,7 +13,7 @@ const preferenceSelect = PREFERENCE_COLUMNS.map((spec) =>
     : `p.${spec.column}`,
 ).join(', ');
 
-const WITH_PREFERENCES = `SELECT m.id, m.member_code, m.status, m.version, m.service_mode, m.owner_account_id, m.assigned_agent_id, m.current_division_code, m.created_at, m.updated_at, ${profileSelect}, ${preferenceSelect}
+export const WITH_PREFERENCES = `SELECT m.id, m.member_code, m.status, m.version, m.service_mode, m.owner_account_id, m.assigned_agent_id, m.current_division_code, m.created_at, m.updated_at, ${profileSelect}, ${preferenceSelect}
  FROM matrimony.member_profiles m
  LEFT JOIN matrimony.partner_preferences p ON p.agency_id = m.agency_id AND p.profile_id = m.id`;
 
@@ -50,6 +50,14 @@ export const candidateQueries = {
       WHERE c.agency_id = m.agency_id AND c.client_profile_id = $2
         AND c.candidate_profile_id = m.id AND c.state IN ('released', 'removed', 'passed'))
  ORDER BY m.created_at DESC, m.id
+ LIMIT $4`,
+
+  // $1 agency, $2 the member's own profile, $3 their gender, $4 limit. Every published profile of the other gender,
+  // for the "N profiles fit you" number only: no readiness rule and no release state, because the number answers
+  // "who is on the site", never "who may be shown to you". The rows are counted in memory and never returned.
+  fitPool: `${WITH_PREFERENCES}
+ WHERE m.agency_id = $1 AND m.status = 'active' AND m.id <> $2
+   AND m.gender IS NOT NULL AND m.gender <> $3
  LIMIT $4`,
 
   // $1 agency, $2 client, then parallel arrays: candidate ids, met, unmet, unknown, criteria (jsonb).

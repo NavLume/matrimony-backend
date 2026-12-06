@@ -69,6 +69,7 @@ function fake(
       asked.push({ gender, limit });
       return pool;
     },
+    fitPool: async () => pool,
     saveProposals: async (_a, _c, rows) => {
       saved.push([...rows]);
     },
@@ -90,7 +91,7 @@ function fake(
       ...standing,
     }),
     setOverride: async () => {},
-    ownProfile: async () => null,
+    ownProfile: async () => (client ? { id: client.id, status: client.status } : null),
     passTarget: async () => null,
     markPassed: async () => {},
     passedOwn: async () => [],
@@ -282,4 +283,52 @@ await test('finding candidates needs only the identity check; the fee comes befo
     fake(client, [record(doctorWoman)], unverified).service.generate(agent, client.id),
     { code: 'MATCHING_NOT_READY' },
   );
+});
+
+await test('"N profiles fit you" counts the other gender both ways and never names or counts a handful', async () => {
+  const client = record(
+    { gender: 'male', dateOfBirth: '1992-01-01', religionCode: 'islam' },
+    {},
+    { serviceMode: 'self_service', assignedAgentId: null },
+  );
+  const fits = (n: number, extra: Record<string, unknown> = {}) =>
+    Array.from({ length: n }, () =>
+      record({ gender: 'female', dateOfBirth: '1996-01-01', religionCode: 'islam', ...extra }),
+    );
+  // Ten who fit, three of another religion (the member's answer excludes them), one who wants an older man.
+  const pool = [
+    ...fits(10),
+    ...fits(3, { religionCode: 'hinduism' }),
+    record({ gender: 'female', dateOfBirth: '1996-01-01', religionCode: 'islam' }, { ageMin: 40 }),
+  ];
+  const { service } = fake(client, pool);
+  assert.deepEqual(await service.fitCount(member, { religionCodes: ['islam'] }), {
+    count: 10,
+    few: false,
+  });
+  // No answers given: the saved preferences (none) apply, so the one who wants an older man is the only miss.
+  assert.deepEqual(await service.fitCount(member, {}), { count: 13, few: false });
+  // Narrowing to a few hides the exact number; narrowing to nobody says zero.
+  assert.deepEqual(await service.fitCount(member, { ageMin: 18, ageMax: 99, districtCodes: [] }), {
+    count: 13,
+    few: false,
+  });
+  const small = fake(client, fits(3)).service;
+  assert.deepEqual(await small.fitCount(member, {}), { count: null, few: true });
+  const none = fake(client, fits(3, { religionCode: 'hinduism' })).service;
+  assert.deepEqual(await none.fitCount(member, { religionCodes: ['islam'] }), {
+    count: 0,
+    few: false,
+  });
+});
+
+await test('the fit count is for members only and has nothing to count without a profile', async () => {
+  const { service } = fake(record(clientMan), []);
+  await assert.rejects(
+    service.fitCount(agent, {}),
+    (e) => e instanceof AppError && e.status === 403,
+  );
+  assert.equal(await fake(null, []).service.fitCount(member, {}), null);
+  const noGender = record({ dateOfBirth: '1992-01-01' });
+  assert.equal(await fake(noGender, []).service.fitCount(member, {}), null);
 });

@@ -60,6 +60,7 @@ import { registerMeetingController } from './meeting-controller.js';
 import { registerVerificationController } from './verification-controller.js';
 import { registerReportController } from './report-controller.js';
 import { registerChatController } from './chat-controller.js';
+import { registerTrialController } from './trial-controller.js';
 import { registerMobileController } from './mobile-controller.js';
 import { registerDeviceAuthController } from './device-auth-controller.js';
 import type { SiteContentService } from '../service/site-content-service.js';
@@ -129,6 +130,7 @@ export interface AppDependencies {
     | 'pass'
     | 'passOwn'
     | 'passedOwn'
+    | 'fitCount'
     | 'seenOwn'
     | 'unpass'
   >;
@@ -221,10 +223,14 @@ export interface AppDependencies {
   reports?: Parameters<typeof registerReportController>[1];
   /** Undefined in tests that do not need it. */
   chats?: Parameters<typeof registerChatController>[1];
+  trials?: Parameters<typeof registerTrialController>[1];
   /** Undefined in tests that do not need it. */
   mobile?: Pick<MobileService, 'agencyByCode' | 'versionStatus'>;
   identities: Pick<IdentityService, 'tenant'>;
-  photos: Pick<PhotoProcess, 'list' | 'upload' | 'remove' | 'makePrimary' | 'image' | 'setPrivacy'>;
+  photos: Pick<
+    PhotoProcess,
+    'list' | 'upload' | 'remove' | 'makePrimary' | 'image' | 'setPrivacy' | 'setVisibility'
+  >;
   /** Live notifications: who to hear about and the unread count to send. */
   live: NotificationLive;
   cvs: Pick<
@@ -446,6 +452,7 @@ export async function buildApp(deps: AppDependencies) {
   if (deps.meetings) registerMeetingController(app, deps.meetings);
   if (deps.reports) registerReportController(app, deps.reports);
   if (deps.chats) registerChatController(app, deps.chats);
+  if (deps.trials) registerTrialController(app, deps.trials);
   const pushDevices = deps.push;
   if (pushDevices) {
     const registration = z

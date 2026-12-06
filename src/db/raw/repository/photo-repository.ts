@@ -1,9 +1,11 @@
-import type { PhotoFile, PhotoPrivacy, PhotoRecord } from '../../../bo/photo.js';
+import type { PhotoFile, PhotoRecord } from '../../../bo/photo.js';
+import type { Visibility } from '../../../bo/visibility.js';
 import type { Transaction } from '../../config/database.js';
 import { profileRef } from '../../entity/photo.js';
 import { mapPhoto, mapPhotoFile } from '../mapper/photo.js';
 import { photoQueries } from '../query/photo.js';
 import { notifyReviewers } from './notice.js';
+import { applyVisibility, readVisibility } from './visibility-rows.js';
 
 /** All photo reads and writes. Every method runs inside the transaction it is given. */
 export class PhotoRepository {
@@ -29,14 +31,13 @@ export class PhotoRepository {
       : null;
   }
 
-  async privacy(tx: Transaction, agencyId: string, profileId: string): Promise<PhotoPrivacy> {
-    const result = await tx.query(photoQueries.privacy, [agencyId, profileId]);
-    return ((result.rows[0] as { photo_privacy: string } | undefined)?.photo_privacy ??
-      'clear') as PhotoPrivacy;
+  /** The visibility answer and the photo privacy it set. */
+  visibility(tx: Transaction, agencyId: string, profileId: string): Promise<Visibility> {
+    return readVisibility(tx, agencyId, profileId);
   }
 
-  async setPrivacy(tx: Transaction, agencyId: string, profileId: string, privacy: PhotoPrivacy) {
-    await tx.query(photoQueries.setPrivacy, [agencyId, profileId, privacy]);
+  applyVisibility(tx: Transaction, agencyId: string, profileId: string, visibility: Visibility) {
+    return applyVisibility(tx, agencyId, profileId, visibility);
   }
 
   async list(tx: Transaction, agencyId: string, profileId: string): Promise<PhotoRecord[]> {

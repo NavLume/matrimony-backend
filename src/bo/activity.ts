@@ -11,7 +11,7 @@ const fail = (key: string) => ({ error: key });
 export const ACTIVITY_GROUPS = {
   signins: ['auth'],
   people: ['account', 'staff', 'client', 'lead', 'campaign_link'],
-  profiles: ['profile', 'cv', 'photo', 'verification', 'candidates'],
+  profiles: ['profile', 'cv', 'photo', 'verification', 'candidates', 'trial'],
   proposals: ['interest', 'match', 'story'],
   meetings: ['meeting', 'note', 'followup'],
   payments: ['payment', 'service_terms'],

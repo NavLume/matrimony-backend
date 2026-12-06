@@ -5578,6 +5578,72 @@ paths:
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
         '404': { description: 'PROFILE_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/v1/me/profile/visibility:
+    put:
+      tags: [My photos]
+      summary: Choose who may see me before an introduction
+      description: |
+        Who may see me before my adviser introduces me. One answer sets the website card and the photo privacy
+        together, at once and without review:
+        1 a blurred card on the website, released families see the photo clearly, and (once the trial exists) members
+          whose identity is verified may see the photo, age and education;
+        2 a blurred card on the website, released families see the photo clearly;
+        3 no card on the website, released families see the photo clearly;
+        4 no card on the website, the photo stays blurred until a proposal is accepted.
+        A hidden card also leaves the agency's showcase. The older photos-privacy and website-visibility routes move
+        the answer with them.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [choice]
+              properties:
+                choice: { type: integer, enum: [1, 2, 3, 4] }
+      responses:
+        '200':
+          description: The photos, with the answer and the photo privacy it set.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PhotoList' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: 'PROFILE_NOT_FOUND (save the profile first).', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/v1/staff/clients/{profileId}/visibility:
+    put:
+      tags: [Client photos]
+      summary: Choose who may see a client before an introduction
+      description: |
+        Admins and the client's agent, for a client with or without a login. Same answers as for a member's own.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [choice]
+              properties:
+                choice: { type: integer, enum: [1, 2, 3, 4] }
+      responses:
+        '200':
+          description: The photos, with the answer and the photo privacy it set.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PhotoList' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: 'PROFILE_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/v1/me/profile/photos/{photoId}:
     delete:
       tags: [My photos]
@@ -6398,6 +6464,116 @@ paths:
           }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/me/preferences/fit-count:
+    get:
+      tags: [Matches]
+      summary: How many profiles fit what I am looking for
+      description: Members only. A number, never a list. Counts published profiles of the other gender that fit the member and that the member fits (the same fit rules as the candidate list, no release or readiness rule). Any of the five quick answers given in the query replaces the saved answer for this count only, so the number can follow what the member is typing; a list left empty means it does not matter. Exactly zero is shown as 0; one to four is only reported as few (count null) so the number cannot point at a person; from five up the exact number. count is null with few false when the member has no profile or no gender yet. Limited to 60 a minute.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: ageMin, in: query, required: false, schema: { type: string } }
+        - { name: ageMax, in: query, required: false, schema: { type: string } }
+        - { name: maritalStatusCodes, in: query, required: false, schema: { type: string }, description: Comma separated marital status codes. }
+        - { name: religionCodes, in: query, required: false, schema: { type: string }, description: Comma separated religion codes. }
+        - { name: districtCodes, in: query, required: false, schema: { type: string }, description: Comma separated district codes. }
+        - { name: educationMinCode, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: The count.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [count, few]
+                properties:
+                  count: { type: [integer, 'null'] }
+                  few: { type: boolean }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/me/trial:
+    get:
+      tags: [Matches]
+      summary: My three trial cards before activation
+      description: Members only. The trial before activation (WP10), behind the agency setting trial.enabled. Open when the setting is on, the member's identity is verified and the search is not activated yet. The system picks three published profiles of the other gender from the member's preferences (only people who answered 1 or 2 to who may see them, or were not asked, with an approved photo); the adviser may swap any card at any time. A card has only the slot, age, education and how the photo shows; nothing else of the person is returned. Every read is recorded (who, whom, which day, clear or blurred). more is how many other profiles fit, with the same rule as the fit count (1 to 4 only as few). Not cached.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The trial, closed or open.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberTrial' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/me/trial/{slot}/photo:
+    get:
+      tags: [Matches]
+      summary: The photo of one trial card
+      description: Members only, while the trial is open. A WebP, clear with the viewer's member code drawn across it only when the pictured person answered 1 and the viewer is verified; otherwise blurred. Cached privately for 60 seconds.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: slot, in: path, required: true, schema: { type: integer, enum: [1, 2, 3] } }
+        - { name: size, in: query, required: false, schema: { type: string, enum: [thumb, full], default: thumb } }
+      responses:
+        '200':
+          description: The picture.
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: 'PHOTO_NOT_FOUND (no such card, trial closed, or no photo).', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/v1/staff/clients/{profileId}/trial:
+    get:
+      tags: [Clients]
+      summary: A client's trial cards and suggestions
+      description: Admins and the client's agent. The three picks with name, member code, who picked each (null = the system) and on how many days the client looked, plus up to 12 suggestions not already picked. Reading fills any empty card while the trial is enabled, so the adviser sees what the client will see.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The client's trial.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTrial' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: 'PROFILE_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/v1/staff/clients/{profileId}/trial/{slot}:
+    put:
+      tags: [Clients]
+      summary: Put someone on a client's trial card
+      description: Admins and the client's agent, at any time (even after the client saw the card). By id (a suggestion) or by member code (typed). The adviser may choose anyone published of the other gender who answered 1 or 2 or was not asked (answers 3 and 4 are only counted, never shown), with or without a photo. Recorded as trial.pick_changed; choosing the person already on the card changes nothing.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: slot, in: path, required: true, schema: { type: integer, enum: [1, 2, 3] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrialPick' }
+      responses:
+        '200':
+          description: The client's trial after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTrial' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: 'PROFILE_NOT_FOUND or CANDIDATE_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'TRIAL_OFF, or TRIAL_PICK_TAKEN (details.slot, the person is on another card).', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'CLIENT_GENDER_REQUIRED or CANDIDATE_NOT_ELIGIBLE (the client, not published, same or no gender, or answered 3 or 4).', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/v1/me/matches/passed:
     get:
       tags: [Matches]
@@ -9270,14 +9446,15 @@ components:
     JourneyState:
       type: object
       additionalProperties: false
-      required: [stage, tracks, activated, trialOpen, missing]
+      required: [stage, tracks, activated, trialEnabled, trialOpen, missing]
       properties:
         stage:
           type: integer
           enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
           description: '0 lead, 1 registered, 2 fee agreed, 3 activated, 4 biodata live, 5 matching, 6 connected, 7 meeting, 8 matched, 9 complete.'
         activated: { type: boolean, description: Identity and before-match payment confirmed or an admin override. }
-        trialOpen: { type: boolean, description: The member's identity has been verified. }
+        trialEnabled: { type: boolean, description: The agency switched the trial before activation on. }
+        trialOpen: { type: boolean, description: 'The trial is on, the identity is verified and the search is not activated yet.' }
         missing:
           type: array
           items: { type: string, enum: [identity, fee, biodata] }
@@ -9320,8 +9497,8 @@ components:
             photo: { type: string, enum: [none, checking, approved, refused] }
             visibility:
               type: [integer, 'null']
-              enum: [1, 2, 3, null]
-              description: Null until the member has a recorded visibility choice.
+              enum: [1, 2, 3, 4, null]
+              description: Who may see the member before an introduction (see PUT /api/v1/me/profile/visibility); null until answered.
     Journey:
       type: object
       additionalProperties: false
@@ -9788,6 +9965,97 @@ components:
             enabled: { type: boolean, description: 'Whether members see the time sentences at all.' }
             reviewDays: { type: integer, minimum: 1, maximum: 30, description: 'Working days to check a biodata after it is sent. Default 3.' }
             firstMatchesDays: { type: integer, minimum: 1, maximum: 90, description: 'Days from a live biodata to the first profiles released. Default 7.' }
+        trial:
+          type: object
+          additionalProperties: false
+          required: [enabled]
+          description: The trial before activation (WP10). Always returned; optional when saving (left out keeps the stored value). Off by default; needs an expert security review before it is switched on.
+          properties:
+            enabled: { type: boolean, description: 'Verified members who have not paid see three real profiles (photo, age, education).' }
+    TrialPhoto:
+      type: string
+      enum: [clear, blurred, none]
+      description: clear only when the pictured person answered 1 and the viewer is verified; none when there is no approved photo.
+    TrialCard:
+      type: object
+      additionalProperties: false
+      required: [slot, age, highestDegreeCode, photo]
+      properties:
+        slot: { type: integer, enum: [1, 2, 3] }
+        age: { type: [integer, 'null'] }
+        highestDegreeCode: { type: [string, 'null'] }
+        photo: { $ref: '#/components/schemas/TrialPhoto' }
+    MemberTrial:
+      type: object
+      additionalProperties: false
+      required: [enabled, open, cards, more]
+      properties:
+        enabled: { type: boolean, description: The agency switched the trial on. }
+        open: { type: boolean, description: 'Enabled, identity verified and the search not activated yet.' }
+        cards: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/TrialCard' } }
+        more:
+          description: How many more profiles fit beyond the cards. Null when not open.
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [count, few]
+              properties:
+                count: { type: [integer, 'null'] }
+                few: { type: boolean }
+            - type: 'null'
+    StaffTrialPick:
+      type: object
+      additionalProperties: false
+      required: [slot, candidateId, memberCode, fullName, age, highestDegreeCode, visibility, photo, pickedBy, pickedAt, viewedDays]
+      properties:
+        slot: { type: integer, enum: [1, 2, 3] }
+        candidateId: { type: string, format: uuid }
+        memberCode: { type: string }
+        fullName: { type: [string, 'null'] }
+        age: { type: [integer, 'null'] }
+        highestDegreeCode: { type: [string, 'null'] }
+        visibility: { type: [integer, 'null'], enum: [1, 2, 3, 4, null] }
+        photo: { $ref: '#/components/schemas/TrialPhoto' }
+        pickedBy:
+          description: Null when the system picked it.
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [id, name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: [string, 'null'] }
+            - type: 'null'
+        pickedAt: { type: string, format: date-time }
+        viewedDays: { type: integer, minimum: 0, description: Days the client looked at this person in the trial. }
+    StaffTrialSuggestion:
+      type: object
+      additionalProperties: false
+      required: [candidateId, memberCode, fullName, age, highestDegreeCode, visibility, hasPhoto]
+      properties:
+        candidateId: { type: string, format: uuid }
+        memberCode: { type: string }
+        fullName: { type: [string, 'null'] }
+        age: { type: [integer, 'null'] }
+        highestDegreeCode: { type: [string, 'null'] }
+        visibility: { type: [integer, 'null'], enum: [1, 2, 3, 4, null] }
+        hasPhoto: { type: boolean }
+    StaffTrial:
+      type: object
+      additionalProperties: false
+      required: [enabled, open, picks, suggestions]
+      properties:
+        enabled: { type: boolean }
+        open: { type: boolean, description: 'The client sees the cards now (verified, not activated).' }
+        picks: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/StaffTrialPick' } }
+        suggestions: { type: array, maxItems: 12, items: { $ref: '#/components/schemas/StaffTrialSuggestion' } }
+    TrialPick:
+      type: object
+      additionalProperties: false
+      description: Exactly one of the two.
+      properties:
+        candidateId: { type: string, format: uuid }
+        memberCode: { type: string, pattern: '^[Mm][0-9]{7}$', description: 'Trimmed and upper-cased.' }
     PaymentRequest:
       type: object
       additionalProperties: false
@@ -11409,7 +11677,7 @@ components:
           { type: [string, 'null'], description: The reviewer's note when the photo was rejected. }
     PhotoList:
       type: object
-      required: [photos, limit, privacy]
+      required: [photos, limit, privacy, visibility]
       properties:
         photos:
           type: array
@@ -11417,6 +11685,10 @@ components:
           items: { $ref: '#/components/schemas/Photo' }
         limit: { type: integer, description: How many photos a member may have at once. }
         privacy: { type: string, enum: [clear, blurred], description: 'Who sees the photos clearly: everyone they are released to (clear), or only people with an accepted proposal, the others getting a blurred picture (blurred).' }
+        visibility:
+          type: [integer, 'null']
+          enum: [1, 2, 3, 4, null]
+          description: Who may see the member before an introduction (see PUT /api/v1/me/profile/visibility); null until answered.
 
     StaffRef:
       type: object

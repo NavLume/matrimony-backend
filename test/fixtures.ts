@@ -42,6 +42,7 @@ export const unusedPhotos = {
   remove: unused,
   makePrimary: unused,
   setPrivacy: unused,
+  setVisibility: unused,
   image: unused,
 };
 
@@ -88,6 +89,7 @@ export const unusedCandidates = {
   passOwn: unused,
   seenOwn: unused,
   passedOwn: unused,
+  fitCount: unused,
   unpass: unused,
 };
 

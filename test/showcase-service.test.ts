@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { settingsFor, type Visibility } from '../src/bo/visibility.js';
 import assert from 'node:assert/strict';
 import { ageBand, parseShowcaseSettings } from '../src/bo/showcase.js';
 import {
@@ -30,6 +31,7 @@ function setup(config: Record<string, unknown> = {}) {
     entries: new Set<string>(),
     events: [] as WorkflowEvent[],
     hidden: false,
+    visibility: { choice: null, websiteHidden: false, photoPrivacy: 'clear' } as Visibility,
     profile: { status: 'active', hidden: false, hasPhoto: true },
     leads: [] as { name: string; phone: string; profileId: string | null }[],
     cardRows: [] as Record<string, unknown>[],
@@ -60,7 +62,12 @@ function setup(config: Record<string, unknown> = {}) {
     add: async (_a: string, id: string) => state.entries.add(id).size > 0,
     remove: async (_a: string, id: string) => state.entries.delete(id),
     switchTarget: async () => ({ id: P1, assignedAgentId: AGENT, hidden: state.hidden }),
-    setHidden: async (_a: string, _id: string, hidden: boolean) => void (state.hidden = hidden),
+    visibility: async () => state.visibility,
+    applyVisibility: async (_a: string, id: string, next: Visibility) => {
+      state.visibility = next;
+      state.hidden = next.websiteHidden;
+      if (next.websiteHidden) state.entries.delete(id);
+    },
   };
   const db = {
     inTransaction: async <T>(_agency: string, work: (u: ShowcaseUnit) => Promise<T>) =>
@@ -189,6 +196,18 @@ await test('switching a profile off also takes it out of the showcase; an agent 
   await assert.rejects(() => service.hidden(actor('agent', AGENT), { kind: 'own' }), {
     code: 'ROLE_FORBIDDEN',
   });
+});
+
+await test('the older website switch keeps the visibility answer in step', async () => {
+  const { service, state } = setup();
+  state.visibility = settingsFor(1);
+  await service.setHidden(actor('member', MEMBER), false, { kind: 'own' }, 'r');
+  assert.equal(state.visibility.choice, 1, 'showing a shown card keeps the trial consent');
+  await service.setHidden(actor('member', MEMBER), true, { kind: 'own' }, 'r');
+  assert.deepEqual(state.visibility, settingsFor(3));
+  state.visibility = settingsFor(4);
+  await service.setHidden(actor('member', MEMBER), false, { kind: 'own' }, 'r');
+  assert.deepEqual(state.visibility, settingsFor(2), 'a shown card clears the photo');
 });
 
 await test('a lead is stored with the card it was about when that card is still showable', async () => {

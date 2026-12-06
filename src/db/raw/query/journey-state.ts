@@ -14,6 +14,9 @@ export const journeyStateQuery = `WITH profile AS (${profileQueries.byId}),
   )
   SELECT profile.*, (SELECT row_to_json(c) FROM (${profileQueries.contact}) c) AS contact,
          (SELECT row_to_json(p) FROM (${profileQueries.preferences}) p) AS preferences,
+         m.visibility_choice,
+         COALESCE((SELECT ag.settings->'trial'->>'enabled' = 'true' FROM matrimony.agencies ag WHERE ag.id = $1), false)
+           AS trial_enabled,
          m.verified_at IS NOT NULL AS verified, m.matching_override_at IS NOT NULL AS override,
          (SELECT v.status FROM matrimony.profile_verifications v
            WHERE v.agency_id = $1 AND v.profile_id = $2 AND v.status <> 'withdrawn'

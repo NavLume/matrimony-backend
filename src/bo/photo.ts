@@ -45,6 +45,8 @@ export interface PhotoList {
   photos: PhotoRecord[];
   limit: number;
   privacy: PhotoPrivacy;
+  /** Who may see the member before an introduction (1 to 4, see `bo/visibility.ts`), or null when not asked yet. */
+  visibility: 1 | 2 | 3 | 4 | null;
 }
 
 /** What the workflow needs to know about a stored photo. Never sent to the client. */

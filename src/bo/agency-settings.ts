@@ -148,6 +148,13 @@ export const promiseSettingsSchema = z
   .strict();
 export type PromiseSettings = z.output<typeof promiseSettingsSchema>;
 
+/**
+ * The trial before activation (WP10): off unless the admin turns it on. It shows real profiles to members who have
+ * not paid yet, so it needs an expert security review before it is switched on in production.
+ */
+export const trialSettingsSchema = z.object({ enabled: z.boolean(fail('invalid')) }).strict();
+export type TrialSettings = z.output<typeof trialSettingsSchema>;
+
 export const settingsInputSchema = z
   .object({
     attention: attentionLimitsSchema,
@@ -157,6 +164,8 @@ export const settingsInputSchema = z
     leads: leadSettingsSchema.optional(),
     /** Optional so an older page that does not know it keeps what is stored. */
     promises: promiseSettingsSchema.optional(),
+    /** Optional so an older page that does not know it keeps what is stored. */
+    trial: trialSettingsSchema.optional(),
   })
   .strict();
 export type SettingsInput = z.output<typeof settingsInputSchema>;
@@ -167,6 +176,7 @@ export interface AgencySettings {
   assignment: AssignmentSettings;
   leads: LeadSettings;
   promises: PromiseSettings;
+  trial: TrialSettings;
 }
 
 const lenient = (value: unknown, fallback: number) => {
@@ -229,7 +239,17 @@ export function parseSettings(raw: unknown): AgencySettings {
   const pr = promisesRaw && typeof promisesRaw === 'object' ? promisesRaw : {};
   const reviewDays = promiseSettingsSchema.shape.reviewDays.safeParse(pr.reviewDays);
   const firstDays = promiseSettingsSchema.shape.firstMatchesDays.safeParse(pr.firstMatchesDays);
+  const trialRaw =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>).trial
+      : undefined;
   return {
+    trial: {
+      enabled:
+        trialRaw !== null &&
+        typeof trialRaw === 'object' &&
+        (trialRaw as Record<string, unknown>).enabled === true,
+    },
     promises: {
       enabled: pr.enabled === true,
       reviewDays: reviewDays.success ? reviewDays.data : DEFAULT_REVIEW_DAYS,

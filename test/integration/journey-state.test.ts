@@ -137,7 +137,18 @@ await test('journey state uses real reviews, receipts and matching milestones', 
     [agencyId, id],
   );
   const verified = await checkStage(1);
-  assert.equal(verified.trialOpen, true);
+  // The trial (WP10) is off until the agency switches it on.
+  assert.equal(verified.trialEnabled, false);
+  assert.equal(verified.trialOpen, false);
+  await operator.query(
+    `UPDATE matrimony.agencies SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{trial}', '{"enabled":true}') WHERE id = $1`,
+    [agencyId],
+  );
+  assert.equal((await own()).trialOpen, true);
+  await operator.query(
+    `UPDATE matrimony.agencies SET settings = settings - 'trial' WHERE id = $1`,
+    [agencyId],
+  );
   assert.equal(verified.activated, false);
   assert.equal(verified.tracks.identity, 'verified');
   assert.equal(verified.tracks.preferences, 'answered');
