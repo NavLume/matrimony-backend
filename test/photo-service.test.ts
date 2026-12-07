@@ -448,10 +448,15 @@ await test('agencies are kept apart', async () => {
   assert.equal(store.photos.length, 1);
 });
 
-await test('the owner chooses who sees the photos clearly, and the list says what was chosen', async () => {
+await test('staff choose who sees the photos clearly, the member is refused, and the list says what was chosen', async () => {
   const { service, store, member, profile } = setup();
+  const agent: ProfileActor = { agencyId: agency, accountId: randomUUID(), role: 'agent' };
+  store.assigned.set(profile.id, agent.accountId);
+  const client = { kind: 'client' as const, profileId: profile.id };
+  await rejects(service.setPrivacy(member, 'blurred', 'c'), 403, 'VISIBILITY_STAFF_ONLY');
+  await rejects(service.setVisibility(member, 1, 'c'), 403, 'VISIBILITY_STAFF_ONLY');
   assert.equal((await service.list(member)).privacy, 'clear');
-  const changed = await service.setPrivacy(member, 'blurred', 'c');
+  const changed = await service.setPrivacy(agent, 'blurred', 'c', client);
   assert.equal(changed.privacy, 'blurred');
   assert.equal(store.visibility.get(profile.id)?.photoPrivacy, 'blurred');
   assert.equal(store.events.at(-1)?.type, 'photo.privacy_changed');
@@ -462,30 +467,36 @@ await test('the owner chooses who sees the photos clearly, and the list says wha
 
 await test('one visibility answer sets the website card and the photo privacy together', async () => {
   const { service, store, member, profile } = setup();
+  const agent: ProfileActor = { agencyId: agency, accountId: randomUUID(), role: 'agent' };
+  store.assigned.set(profile.id, agent.accountId);
+  const client = { kind: 'client' as const, profileId: profile.id };
   assert.equal((await service.list(member)).visibility, null, 'not asked yet');
   store.shownOnWebsite.add(profile.id);
   for (const choice of [1, 2] as const) {
-    const list = await service.setVisibility(member, choice, 'c');
+    const list = await service.setVisibility(agent, choice, 'c', client);
     assert.deepEqual([list.visibility, list.privacy], [choice, 'clear']);
     assert.equal(store.visibility.get(profile.id)?.websiteHidden, false);
     assert.ok(store.shownOnWebsite.has(profile.id), 'a shown card stays in the showcase');
   }
-  const three = await service.setVisibility(member, 3, 'c');
+  const three = await service.setVisibility(agent, 3, 'c', client);
   assert.deepEqual([three.visibility, three.privacy], [3, 'clear']);
   assert.equal(store.visibility.get(profile.id)?.websiteHidden, true);
   assert.ok(!store.shownOnWebsite.has(profile.id), 'a hidden card leaves the showcase');
-  const four = await service.setVisibility(member, 4, 'c');
+  const four = await service.setVisibility(agent, 4, 'c', client);
   assert.deepEqual([four.visibility, four.privacy], [4, 'blurred']);
   assert.equal(store.events.at(-1)?.type, 'photo.privacy_changed');
 });
 
 await test('the older photo setting keeps the answer consistent and never drops the trial consent by accident', async () => {
-  const { service, store, member, profile } = setup();
-  await service.setVisibility(member, 1, 'c');
-  assert.equal((await service.setPrivacy(member, 'clear', 'c')).visibility, 1);
-  assert.equal((await service.setPrivacy(member, 'blurred', 'c')).visibility, 4);
+  const { service, store, profile } = setup();
+  const agent: ProfileActor = { agencyId: agency, accountId: randomUUID(), role: 'agent' };
+  store.assigned.set(profile.id, agent.accountId);
+  const client = { kind: 'client' as const, profileId: profile.id };
+  await service.setVisibility(agent, 1, 'c', client);
+  assert.equal((await service.setPrivacy(agent, 'clear', 'c', client)).visibility, 1);
+  assert.equal((await service.setPrivacy(agent, 'blurred', 'c', client)).visibility, 4);
   // Clearing the photo again keeps the card off the website: the member hid it by blurring.
-  assert.equal((await service.setPrivacy(member, 'clear', 'c')).visibility, 3);
+  assert.equal((await service.setPrivacy(agent, 'clear', 'c', client)).visibility, 3);
   assert.equal(store.visibility.get(profile.id)?.websiteHidden, true);
 });
 

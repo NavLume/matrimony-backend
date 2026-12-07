@@ -8,6 +8,7 @@ import {
   type ManualStoryCreateInput,
   type ManualStoryUpdateInput,
 } from '../bo/success-story.js';
+import { isComplete, type StoryAnswerState } from '../bo/story-answer.js';
 import type { MatchProfile } from '../db/raw/repository/couple-match-repository.js';
 import type { CoupleMatchDbService } from '../db/service/couple-match-db-service.js';
 import { AppError } from '../exception/app-error.js';
@@ -24,6 +25,7 @@ type EventType = Extract<
   | 'story.published'
   | 'story.hidden'
   | 'story.removed'
+  | 'story.answered'
 >;
 
 /**
@@ -292,6 +294,59 @@ export class CoupleMatchService {
     // one side must ask an admin, because the other client has a different agent.
     if (!mineA && !mineB) throw new AppError(404, 'CONNECTION_NOT_FOUND');
     if (!(mineA && mineB)) throw new AppError(403, 'MATCH_NEEDS_ADMIN');
+  }
+
+  /**
+   * "May we share your story?" for the signed-in member (Phase 7 of the owner's guide). Asked only once the journey
+   * is complete: an active match and the after-match fee paid in full.
+   */
+  async storyAnswer(actor: ProfileActor): Promise<StoryAnswerState> {
+    if (actor.role !== 'member') throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const match = await unit.ownMatch(actor.agencyId, actor.accountId);
+      if (!match || !isComplete(match)) return { asked: false, answer: null };
+      return { asked: true, answer: match.answer };
+    });
+  }
+
+  /**
+   * The member answers, and may change the answer later. "Yes" records their side's consent on the match's success
+   * story, starting a draft with the couple's names when there is none (an admin still decides what is published);
+   * "No" takes it away, and a published story is hidden. 409 STORY_NOT_ASKED before the journey is complete.
+   */
+  async answerStory(
+    actor: ProfileActor,
+    answer: boolean,
+    correlationId: string,
+  ): Promise<StoryAnswerState> {
+    if (actor.role !== 'member') throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const match = await unit.ownMatch(actor.agencyId, actor.accountId);
+      if (!match || !isComplete(match)) throw new AppError(409, 'STORY_NOT_ASKED');
+      await unit.saveStoryAnswer(actor.agencyId, {
+        matchId: match.matchId,
+        profileId: match.profileId,
+        answer,
+        by: actor.accountId,
+      });
+      const story = await unit.storyOfMatch(actor.agencyId, match.matchId);
+      if (story && !story.removed) {
+        await unit.setStoryConsent(actor.agencyId, story.id, match.side, answer, actor.accountId);
+      } else if (!story && answer) {
+        const names = [match.names.a, match.names.b].filter(Boolean).join(' & ');
+        await unit.insertStory(actor.agencyId, {
+          matchId: match.matchId,
+          names: names ? { en: names } : { en: 'A matched couple' },
+          text: {},
+          year: this.now().getUTCFullYear(),
+          consentA: match.side === 'a',
+          consentB: match.side === 'b',
+          by: actor.accountId,
+        });
+      }
+      await unit.appendEvent(this.event('story.answered', actor, match.matchId, correlationId));
+      return { asked: true, answer };
+    });
   }
 
   private event(

@@ -35,7 +35,28 @@ const CANDIDATE = '44444444-4444-4444-8444-444444444444';
 const memberTrial: MemberTrial = {
   enabled: true,
   open: true,
-  cards: [{ slot: 1, age: 27, highestDegreeCode: 'bachelors', photo: 'clear' }],
+  cards: [
+    {
+      slot: 1,
+      ageBand: { min: 25, max: 29 },
+      professionCode: null,
+      districtCode: 'dhaka',
+      religionCode: null,
+      countryCode: 'bangladesh',
+      educationCode: 'bachelors',
+      wants: {
+        ageMin: null,
+        ageMax: null,
+        educationMinCode: null,
+        professionCodes: [],
+        districtCodes: [],
+        practiceCodes: [],
+      },
+      photo: 'clear',
+      verified: true,
+    },
+  ],
+  locked: [],
   more: { count: 12, few: false },
 };
 const staffTrial: StaffTrial = { enabled: true, open: true, picks: [], suggestions: [] };
@@ -74,6 +95,10 @@ async function setup(role: 'admin' | 'agent' | 'member' | 'guardian') {
         calls.push({ name: 'setPick', actor, args });
         return staffTrial;
       },
+      open: async (actor, ...args) => {
+        calls.push({ name: 'open', actor, args });
+        return { candidateId: '33333333-3333-4333-8333-333333333333' };
+      },
     },
     registrations: { signInMethods: async () => null },
     identities: {
@@ -88,7 +113,7 @@ async function setup(role: 'admin' | 'agent' | 'member' | 'guardian') {
     auth: authFor(async () => ({ ...account, role })),
     access: unusedAccess,
   });
-  const call = (method: 'GET' | 'PUT', url: string, payload?: unknown) =>
+  const call = (method: 'GET' | 'PUT' | 'POST', url: string, payload?: unknown) =>
     app.inject({
       method,
       url,
@@ -111,6 +136,11 @@ await test('a member reads their trial uncached and a card photo privately; staf
   assert.equal(photo.headers['cache-control'], 'private, max-age=60');
   assert.deepEqual(calls.at(-1)?.args, [2, 'full']);
   assert.equal((await call('GET', '/api/v1/me/trial/4/photo')).statusCode, 400);
+  const opened = await call('POST', '/api/v1/me/trial/3/open');
+  assert.equal(opened.statusCode, 200);
+  assert.deepEqual(opened.json(), { candidateId: '33333333-3333-4333-8333-333333333333' });
+  assert.deepEqual(calls.at(-1)?.args.slice(0, 1), [3]);
+  assert.equal((await call('POST', '/api/v1/me/trial/0/open')).statusCode, 400);
   assert.equal(
     (await call('PUT', `/api/v1/staff/clients/${CLIENT}/trial/1`, { candidateId: CANDIDATE }))
       .statusCode,
@@ -121,6 +151,7 @@ await test('a member reads their trial uncached and a card photo privately; staf
     t.after(() => other.app.close());
     assert.equal((await other.call('GET', '/api/v1/me/trial')).statusCode, 403, role);
     assert.equal((await other.call('GET', '/api/v1/me/trial/1/photo')).statusCode, 403, role);
+    assert.equal((await other.call('POST', '/api/v1/me/trial/1/open')).statusCode, 403, role);
   }
   const anonymous = await app.inject({ url: '/api/v1/me/trial', headers: { host: 'localhost' } });
   assert.equal(anonymous.statusCode, 401);

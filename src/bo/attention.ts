@@ -8,6 +8,7 @@
  * - `request_unanswered` an approved request the person asked has not answered
  * - `no_candidates`      a published client with an agent and still no profile released
  * - `no_meeting`         an accepted request with no meeting arranged and no match recorded
+ * - `instalment_due`     an instalment whose due date has passed and that is neither paid nor reported (7 December 2026)
  *
  * (Meetings without an outcome and follow-ups past their date are already on the agenda.) An agent sees the
  * clients assigned to them; an admin sees everyone and a workload line for each agent.
@@ -18,6 +19,7 @@ export const ATTENTION_KINDS = [
   'request_unanswered',
   'no_candidates',
   'no_meeting',
+  'instalment_due',
 ] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 

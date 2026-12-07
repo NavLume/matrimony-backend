@@ -83,11 +83,17 @@ await test('member photos on real PostgreSQL with real files', async (t) => {
   const filesFor = async (profileId: string) =>
     (await readdir(join(directory, agency, profileId)).catch(() => [])).sort();
 
-  /** Play the reviewer, who is not built yet. */
+  // The review's composite foreign key requires a reviewer in the same agency.
+  const reviewer = randomUUID();
+  await admin.query(
+    `INSERT INTO matrimony.accounts(id,agency_id,role,display_name,status,email,auth_issuer,auth_subject)
+     VALUES ($1,$2,'admin','Admin','active',$3,'https://test.example',($1::uuid)::text)`,
+    [reviewer, agency, `${reviewer}@example.com`],
+  );
+  const staff: ProfileActor = { agencyId: agency, accountId: reviewer, role: 'admin' };
+
+  /** Simulate the staff decision for the photo storage tests. */
   const review = async (photoId: string, outcome: 'approved' | 'rejected', notes?: string) => {
-    const reviewer = (
-      await admin.query(`SELECT id FROM matrimony.accounts WHERE role='member' LIMIT 1`)
-    ).rows[0].id;
     await admin.query(
       `UPDATE matrimony.profile_reviews SET status=$2, reviewed_at=now(), reviewer_account_id=$3, reviewer_notes=$4
        WHERE photo_id=$1 AND status='pending'`,
@@ -259,6 +265,12 @@ await test('member photos on real PostgreSQL with real files', async (t) => {
     'the visibility answer sets the website card and photo privacy together, without ageing the profile',
     async () => {
       const someone = await member(agency);
+      // Only staff set it (owner, 7 December 2026); the member is refused.
+      const client = { kind: 'client' as const, profileId: someone.profileId };
+      await assert.rejects(
+        photos.setVisibility(someone.actor, 1, 'req-member'),
+        code(403, 'VISIBILITY_STAFF_ONLY'),
+      );
       const columns = async () =>
         (
           await admin.query(
@@ -278,8 +290,12 @@ await test('member photos on real PostgreSQL with real files', async (t) => {
           ])
         ).rowCount === 1;
       const before = await columns();
-      assert.equal(before.visibility_choice, null, 'a new profile has not been asked');
-      assert.equal((await photos.list(someone.actor)).visibility, null);
+      assert.equal(
+        before.visibility_choice,
+        2,
+        'a new profile starts on the default answer (migration 093)',
+      );
+      assert.equal((await photos.list(someone.actor)).visibility, 2);
       await admin.query(
         `INSERT INTO matrimony.website_showcase(agency_id, profile_id, added_by) VALUES ($1, $2, $3)`,
         [agency, someone.profileId, someone.actor.accountId],
@@ -292,25 +308,25 @@ await test('member photos on real PostgreSQL with real files', async (t) => {
         4: [true, 'blurred'],
       } as const;
       for (const choice of [1, 2] as const) {
-        const list = await photos.setVisibility(someone.actor, choice, `req-${choice}`);
+        const list = await photos.setVisibility(staff, choice, `req-${choice}`, client);
         assert.equal(list.visibility, choice);
         const now = await columns();
         assert.deepEqual([now.website_hidden, now.photo_privacy], expected[choice]);
         assert.ok(await inShowcase(), 'a card that stays shown stays in the showcase');
       }
       for (const choice of [3, 4] as const) {
-        const list = await photos.setVisibility(someone.actor, choice, `req-${choice}`);
+        const list = await photos.setVisibility(staff, choice, `req-${choice}`, client);
         assert.equal(list.privacy, expected[choice][1]);
         const now = await columns();
         assert.deepEqual([now.website_hidden, now.photo_privacy], expected[choice]);
         assert.equal(await inShowcase(), false, 'a hidden card leaves the showcase');
       }
       // The same answer twice and every change above: a setting, so a waiting review never turns out of date.
-      await photos.setVisibility(someone.actor, 4, 'req-again');
+      await photos.setVisibility(staff, 4, 'req-again', client);
       assert.equal((await columns()).version, before.version);
 
       // The older photo setting keeps the three in agreement.
-      await photos.setPrivacy(someone.actor, 'clear', 'req-old');
+      await photos.setPrivacy(staff, 'clear', 'req-old', client);
       assert.deepEqual(
         [(await columns()).visibility_choice, (await columns()).website_hidden],
         [3, true],

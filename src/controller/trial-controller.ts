@@ -15,7 +15,7 @@ const imageQuery = z.object({ size: z.enum(['full', 'thumb']).default('thumb') }
 /** The trial before activation (WP10). Off unless the agency switched it on; see `bo/trial.ts`. */
 export function registerTrialController(
   app: FastifyInstance,
-  trials: Pick<TrialProcess, 'member' | 'photo' | 'staff' | 'setPick'>,
+  trials: Pick<TrialProcess, 'member' | 'photo' | 'staff' | 'setPick' | 'open'>,
 ) {
   const actor = (req: {
     principal: { agencyId: string; id: string; role: ProfileActor['role'] } | null;
@@ -41,6 +41,10 @@ export function registerTrialController(
       .header('cache-control', 'private, max-age=60')
       .send(bytes);
   });
+
+  app.post('/api/v1/me/trial/:slot/open', { config: memberOnly }, async (req) =>
+    trials.open(actor(req), slotParams.parse(req.params).slot, req.id),
+  );
 
   app.get('/api/v1/staff/clients/:profileId/trial', { config: staffOnly }, async (req) =>
     trials.staff(actor(req), clientParams.parse(req.params).profileId),

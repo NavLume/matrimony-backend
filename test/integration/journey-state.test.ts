@@ -112,7 +112,7 @@ await test('journey state uses real reviews, receipts and matching milestones', 
   assert.equal((await service.get(admin, { kind: 'client', profileId: assisted })).state.stage, 0);
   const blank = await checkStage(1);
   assert.equal(blank.tracks.biodataAnswers.status, 'none');
-  assert.equal(blank.tracks.visibility, null);
+  assert.equal(blank.tracks.visibility, 2, 'every profile starts on answer 2 (migration 093)');
   await assert.rejects(service.get(otherAgent, client), { status: 404, code: 'PROFILE_NOT_FOUND' });
   await assert.rejects(service.get(otherAdmin, client), { status: 404, code: 'PROFILE_NOT_FOUND' });
 
@@ -137,18 +137,20 @@ await test('journey state uses real reviews, receipts and matching milestones', 
     [agencyId, id],
   );
   const verified = await checkStage(1);
-  // The trial (WP10) is off until the agency switches it on.
-  assert.equal(verified.trialEnabled, false);
-  assert.equal(verified.trialOpen, false);
+  // The three matches (WP10, now "My matches") are on unless the agency switches them off (owner, 7 December 2026):
+  // verified and preferences given, so they show.
+  assert.equal(verified.trialEnabled, true);
+  assert.equal(verified.trialOpen, true);
   await operator.query(
-    `UPDATE matrimony.agencies SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{trial}', '{"enabled":true}') WHERE id = $1`,
+    `UPDATE matrimony.agencies SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{trial}', '{"enabled":false}') WHERE id = $1`,
     [agencyId],
   );
-  assert.equal((await own()).trialOpen, true);
+  assert.equal((await own()).trialOpen, false);
   await operator.query(
     `UPDATE matrimony.agencies SET settings = settings - 'trial' WHERE id = $1`,
     [agencyId],
   );
+  assert.equal((await own()).trialOpen, true);
   assert.equal(verified.activated, false);
   assert.equal(verified.tracks.identity, 'verified');
   assert.equal(verified.tracks.preferences, 'answered');

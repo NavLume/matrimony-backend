@@ -295,23 +295,47 @@ await test('the approval queue and client management on real PostgreSQL', async 
     'assigning a profile to an agent does not make a waiting request out of date',
     async () => {
       const { profileId, review } = await submittedMember('Assigned Niha');
+      // Automatic assignment may have picked either adviser. Exercise a real reassignment.
+      const current = (await clients.detail(boss.actor, profileId)).meta.assignedAgent?.id;
+      const assigned = current === abir.id ? rival : abir;
+      const unassigned = assigned === abir ? rival : abir;
       const before = await versionOf(profileId);
 
-      const detail = await clients.assign(boss.actor, profileId, abir.id, 'c');
-      assert.equal(detail.meta.assignedAgent?.id, abir.id);
+      const detail = await clients.assign(boss.actor, profileId, assigned.id, 'c');
+      assert.equal(detail.meta.assignedAgent?.id, assigned.id);
       assert.equal(await versionOf(profileId), before, 'the version did not move');
       assert.equal((await reviews.detail(boss.actor, review.id)).stale, false);
 
       // The assigned agent sees it, a rival does not, and approving still works.
-      assert.ok((await waiting(abir.actor)).some((i) => i.id === review.id));
+      assert.ok((await waiting(assigned.actor)).some((i) => i.id === review.id));
       assert.equal(
-        (await waiting(rival.actor)).some((i) => i.id === review.id),
+        (await waiting(unassigned.actor)).some((i) => i.id === review.id),
         false,
       );
-      await assert.rejects(reviews.detail(rival.actor, review.id), code(404, 'REVIEW_NOT_FOUND'));
-      await reviews.approve(abir.actor, review.id, {}, 'c');
+      await assert.rejects(
+        reviews.detail(unassigned.actor, review.id),
+        code(404, 'REVIEW_NOT_FOUND'),
+      );
+      await reviews.approve(assigned.actor, review.id, {}, 'c');
     },
   );
+
+  await t.test('saving the existing assignee leaves the waiting review current', async () => {
+    const { profileId, review } = await submittedMember('Already assigned Niha');
+    const current = (await clients.detail(boss.actor, profileId)).meta.assignedAgent;
+    assert.ok(current, 'the new profile has an automatic assignment');
+    const before = await versionOf(profileId);
+
+    const detail = await clients.assign(boss.actor, profileId, current.id, 'c');
+    assert.equal(detail.meta.assignedAgent?.id, current.id);
+    assert.deepEqual(
+      {
+        version: await versionOf(profileId),
+        stale: (await reviews.detail(boss.actor, review.id)).stale,
+      },
+      { version: before, stale: false },
+    );
+  });
 
   await t.test("an unassigned profile's request is open to every agent", async () => {
     const { profileId, review } = await submittedMember('Open Niha');

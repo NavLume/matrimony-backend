@@ -149,8 +149,8 @@ export const promiseSettingsSchema = z
 export type PromiseSettings = z.output<typeof promiseSettingsSchema>;
 
 /**
- * The trial before activation (WP10): off unless the admin turns it on. It shows real profiles to members who have
- * not paid yet, so it needs an expert security review before it is switched on in production.
+ * The three matches on "My matches" (WP10): on unless the admin turns it off (owner, 7 December 2026). It shows real
+ * profiles to members who have not paid yet, so an expert security review is still wanted before launch.
  */
 export const trialSettingsSchema = z.object({ enabled: z.boolean(fail('invalid')) }).strict();
 export type TrialSettings = z.output<typeof trialSettingsSchema>;
@@ -245,10 +245,11 @@ export function parseSettings(raw: unknown): AgencySettings {
       : undefined;
   return {
     trial: {
-      enabled:
+      enabled: !(
         trialRaw !== null &&
         typeof trialRaw === 'object' &&
-        (trialRaw as Record<string, unknown>).enabled === true,
+        (trialRaw as Record<string, unknown>).enabled === false
+      ),
     },
     promises: {
       enabled: pr.enabled === true,

@@ -160,9 +160,10 @@ await test('the most texts one member gets in a day is a whole number from 1 to 
   }
 });
 
-await test('the trial before activation is off unless the admin turned it on, and a save without it keeps it', async () => {
-  assert.equal(parseSettings({}).trial.enabled, false);
-  assert.equal(parseSettings({ trial: { enabled: 'yes' } }).trial.enabled, false);
+await test('the three matches are on unless the admin turned them off, and a save without it keeps it', async () => {
+  assert.equal(parseSettings({}).trial.enabled, true, 'on by default (owner, 7 December 2026)');
+  assert.equal(parseSettings({ trial: { enabled: 'yes' } }).trial.enabled, true);
+  assert.equal(parseSettings({ trial: { enabled: false } }).trial.enabled, false);
   assert.equal(parseSettings({ trial: { enabled: true } }).trial.enabled, true);
   assert.equal(
     settingsInputSchema.safeParse({ ...input, trial: { enabled: 'yes' } }).success,

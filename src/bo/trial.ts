@@ -2,18 +2,21 @@ import { z } from 'zod';
 import type { FitCount } from './fit-count.js';
 import { compareFit, pairFit } from './matching.js';
 import type { ProfileData } from './profile.js';
+import { ageBand, type ShowcaseCard } from './showcase.js';
 import type { VisibilityChoice } from './visibility.js';
 
 /**
- * The trial before activation (WP10; owner decisions of 6 December 2026). Behind the agency setting
- * `trial.enabled`, which is off by default and needs an expert's security review before it is switched on.
+ * The three matches on "My matches" (WP10, owner decisions of 6 December 2026, changed 7 December 2026). Behind
+ * the agency setting `trial.enabled`, on unless the admin turns it off.
  *
- * - A member whose identity is verified but whose search is not activated yet (fee not paid) sees three real
- *   profiles: photo, age and education only. No name, member code, contact, district or anything else.
- * - The system picks the three at once from the member's preferences; the adviser may swap any of them at any
- *   time, even after the member has seen them.
- * - A photo is clear only when its owner chose answer 1 ("Open to all") and the viewer's identity is verified,
- *   and then it carries the viewer's member code; otherwise it is blurred.
+ * - A member who gave their partner preferences and whose identity is verified sees three real profiles, with a clear
+ *   photo and the same generic facts as a public "Meet our members" card (age band, profession, district, religion,
+ *   country, education, a few words of what the person looks for). No name, member code or contact.
+ * - The cards stay after the member pays; the profiles the adviser releases are shown beside them.
+ * - Below them a row of further fits is shown locked: the same facts, the photo heavily blurred, never clickable.
+ * - The system picks the three at once from the member's preferences (verified people first); the adviser may swap
+ *   any of them at any time, even after the member has seen them.
+ * - A photo is clear (carrying the viewer's member code) unless its owner's adviser chose answer 4 (most private).
  * - Every trial view is recorded (who saw whom, which day, clear or blurred).
  */
 export const TRIAL_SLOTS = [1, 2, 3] as const;
@@ -22,6 +25,9 @@ export type TrialSlot = (typeof TRIAL_SLOTS)[number];
 /** How many suggestions an adviser is offered when swapping a card. */
 export const TRIAL_SUGGESTIONS = 12;
 
+/** How many locked cards follow the three (one row on a computer). */
+export const LOCKED_CARDS = 3;
+
 /** A profile the system may pick or an adviser may choose, with what the rules need. */
 export interface TrialPoolEntry {
   id: string;
@@ -29,6 +35,8 @@ export interface TrialPoolEntry {
   data: ProfileData;
   visibility: VisibilityChoice | null;
   hasPhoto: boolean;
+  /** Identity verified by the agency: such people are picked first. */
+  verified: boolean;
 }
 
 /**
@@ -44,8 +52,8 @@ export const systemMayPick = (entry: TrialPoolEntry) =>
   entry.hasPhoto && mayAppearInTrial(entry.visibility);
 
 /**
- * Best first: profiles with no clear mismatch either way before the rest, then those whose photo can be shown
- * clearly (answer 1), then the candidate list's own fit order.
+ * Best first: profiles with no clear mismatch either way before the rest, then verified people, then answer 1, then
+ * the candidate list's own fit order.
  */
 export function rankForTrial(
   own: ProfileData,
@@ -57,6 +65,7 @@ export function rankForTrial(
     .sort(
       (a, b) =>
         Number(a.fit.unmet > 0) - Number(b.fit.unmet > 0) ||
+        Number(!a.entry.verified) - Number(!b.entry.verified) ||
         Number(a.entry.visibility !== 1) - Number(b.entry.visibility !== 1) ||
         compareFit(
           { ...a.fit, createdAt: a.entry.createdAt, id: a.entry.id },
@@ -102,6 +111,7 @@ export interface TrialPerson {
   status: string;
   gender: string | null;
   hasPhoto: boolean;
+  verified: boolean;
 }
 
 export type TrialPhoto = 'clear' | 'blurred' | 'none';
@@ -111,23 +121,51 @@ export function trialPhoto(
   viewerVerified: boolean,
 ): TrialPhoto {
   if (!pictured.hasPhoto) return 'none';
-  return pictured.visibility === 1 && viewerVerified ? 'clear' : 'blurred';
+  return pictured.visibility === 4 || !viewerVerified ? 'blurred' : 'clear';
 }
 
-/** One trial card as the member sees it. Nothing else of the person ever leaves the server. */
-export interface TrialCard {
+/** The generic facts a card shows: the same as a public "Meet our members" card. */
+export type TrialDetails = Omit<ShowcaseCard, 'ref'>;
+
+export function trialDetails(data: ProfileData, today: Date): TrialDetails {
+  const { profile, preferences } = data;
+  return {
+    ageBand: ageBand(profile.dateOfBirth ?? null, today),
+    professionCode: profile.professionCode ?? null,
+    districtCode: profile.currentDistrictCode ?? null,
+    religionCode: profile.religionCode ?? null,
+    countryCode: profile.countryCode ?? 'bangladesh',
+    educationCode: profile.highestDegreeCode ?? null,
+    wants: {
+      ageMin: preferences.ageMin ?? null,
+      ageMax: preferences.ageMax ?? null,
+      educationMinCode: preferences.educationMinCode ?? null,
+      professionCodes: (preferences.professionCodes ?? []).slice(0, 2),
+      districtCodes: (preferences.districtCodes ?? []).slice(0, 1),
+      practiceCodes: (preferences.religiousPracticeCodes ?? []).slice(0, 1),
+    },
+  };
+}
+
+/** One of the three cards as the member sees it. Nothing else of the person ever leaves the server. */
+export interface TrialCard extends TrialDetails {
   slot: TrialSlot;
-  age: number | null;
-  highestDegreeCode: string | null;
   photo: TrialPhoto;
+  verified: boolean;
+}
+
+/** A locked card: the same facts, a heavily blurred photo (a data URL, made on the server), never opened. */
+export interface LockedCard extends TrialDetails {
+  photo: string | null;
 }
 
 export interface MemberTrial {
   /** The agency switched the trial on. */
   enabled: boolean;
-  /** Enabled, identity verified and the search not activated yet. */
+  /** Enabled, identity verified and partner preferences given. */
   open: boolean;
   cards: TrialCard[];
+  locked: LockedCard[];
   /** How many more profiles fit, beyond the cards (the WP5 rule: 1 to 4 is only "a few"). Null when not open. */
   more: FitCount | null;
 }
@@ -161,7 +199,7 @@ export interface StaffTrialSuggestion {
 
 export interface StaffTrial {
   enabled: boolean;
-  /** The client sees the cards now (verified, not activated). */
+  /** The client sees the cards now (verified, preferences given). */
   open: boolean;
   picks: StaffTrialPick[];
   suggestions: StaffTrialSuggestion[];

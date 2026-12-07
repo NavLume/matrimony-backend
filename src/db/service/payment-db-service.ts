@@ -28,6 +28,10 @@ export interface PaymentUnit {
   agencyAppCode: PaymentRepositoryBound['agencyAppCode'];
   createRequest: PaymentRepositoryBound['createRequest'];
   changeOpenRequest: PaymentRepositoryBound['changeOpenRequest'];
+  instalments: PaymentRepositoryBound['instalments'];
+  insertInstalment: PaymentRepositoryBound['insertInstalment'];
+  updateInstalment: PaymentRepositoryBound['updateInstalment'];
+  removeInstalment: PaymentRepositoryBound['removeInstalment'];
   receivingAccount: PaymentRepositoryBound['receivingAccount'];
   setReceivingAccount: PaymentRepositoryBound['setReceivingAccount'];
   swapReceivingQr: PaymentRepositoryBound['swapReceivingQr'];
@@ -85,6 +89,10 @@ export class PaymentDbService {
       agencyAppCode: (...a) => repo.agencyAppCode(tx, ...a),
       createRequest: (...a) => repo.createRequest(tx, ...a),
       changeOpenRequest: (...a) => repo.changeOpenRequest(tx, ...a),
+      instalments: (...a) => repo.instalments(tx, ...a),
+      insertInstalment: (...a) => repo.insertInstalment(tx, ...a),
+      updateInstalment: (...a) => repo.updateInstalment(tx, ...a),
+      removeInstalment: (...a) => repo.removeInstalment(tx, ...a),
       receivingAccount: (...a) => repo.receivingAccount(tx, ...a),
       setReceivingAccount: (...a) => repo.setReceivingAccount(tx, ...a),
       swapReceivingQr: (...a) => repo.swapReceivingQr(tx, ...a),

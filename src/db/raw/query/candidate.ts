@@ -17,21 +17,21 @@ export const WITH_PREFERENCES = `SELECT m.id, m.member_code, m.status, m.version
  FROM matrimony.member_profiles m
  LEFT JOIN matrimony.partner_preferences p ON p.agency_id = m.agency_id AND p.profile_id = m.id`;
 
-// A person is suggested to someone else only when they are themselves ready for matching: identity
-// verified and a total fee recorded, or an admin let them through (the migration did that for the
-// clients who existed before the rule). Same two steps as `readiness` below, for the candidate.
-// The first instalment: nothing to pay (no registration amount above zero, as with agreements made before the
-// payment flow) or a confirmed request. A reversed or refunded payment is not confirmed any more.
-const FEE_PAID = `(NOT EXISTS (SELECT 1 FROM matrimony.client_agreements fa
-                    WHERE fa.agency_id = m.agency_id AND fa.profile_id = m.id AND fa.stage = 'registration' AND fa.amount > 0)
-     OR EXISTS (SELECT 1 FROM matrimony.payment_requests fr
-                 WHERE fr.agency_id = m.agency_id AND fr.profile_id = m.id AND fr.stage = 'registration'
-                   AND fr.status = 'confirmed'))`;
+// A person is suggested to someone else only when they are themselves ready for matching: identity verified and the
+// before-match fee paid, or an admin let them through (the migration did that for the clients who existed before the
+// rule). Same two steps as `readiness` below and as `activated` in the member's journey (guide of 4 December 2026).
+// The before-match fee is paid when an amount was agreed for it (zero counts) and the confirmed, not voided payments
+// towards it reach that amount. No agreed amount means the fee is not set, so not paid.
+const FEE_PAID = `EXISTS (SELECT 1 FROM matrimony.client_agreements fa
+     WHERE fa.agency_id = m.agency_id AND fa.profile_id = m.id AND fa.stage = 'registration'
+       AND fa.amount <= COALESCE((SELECT sum(fp.amount) FROM matrimony.payment_requests fr
+                                   JOIN matrimony.client_payments fp
+                                     ON (fp.agency_id, fp.request_id) = (fr.agency_id, fr.id)
+                                  WHERE fr.agency_id = m.agency_id AND fr.profile_id = m.id
+                                    AND fr.stage = 'registration' AND fr.status = 'confirmed'
+                                    AND fp.voided_at IS NULL), 0))`;
 
-const CANDIDATE_READY = `(m.matching_override_at IS NOT NULL
-     OR (m.verified_at IS NOT NULL AND ${FEE_PAID}
-         AND EXISTS (SELECT 1 FROM matrimony.client_agreements ag
-                      WHERE ag.agency_id = m.agency_id AND ag.profile_id = m.id AND ag.stage = 'total')))`;
+const CANDIDATE_READY = `(m.matching_override_at IS NOT NULL OR (m.verified_at IS NOT NULL AND ${FEE_PAID}))`;
 
 export const candidateQueries = {
   // $1 agency, $2 client. Locks the client's row so two runs for one client go one after the other.
@@ -98,7 +98,7 @@ export const candidateQueries = {
   // $1 agency, $2 client. Where the client stands on the two steps before matching starts.
   readiness: `SELECT (m.verified_at IS NOT NULL) AS verified,
    EXISTS (SELECT 1 FROM matrimony.client_agreements a
-            WHERE a.agency_id = m.agency_id AND a.profile_id = m.id AND a.stage = 'total') AS agreed,
+            WHERE a.agency_id = m.agency_id AND a.profile_id = m.id AND a.stage = 'registration') AS agreed,
    ${FEE_PAID} AS fee_paid,
    m.matching_override_at, m.matching_override_reason, acc.display_name AS override_by
  FROM matrimony.member_profiles m

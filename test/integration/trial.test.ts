@@ -2,14 +2,27 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { Pool } from 'pg';
+import { pino } from 'pino';
 import { migrate } from '../../scripts/migrate.js';
+import { matchQuerySchema } from '../../src/bo/matches.js';
 import { Database } from '../../src/db/config/database.js';
 import { CandidateRepository } from '../../src/db/raw/repository/candidate-repository.js';
 import { EventRepository } from '../../src/db/raw/repository/event-repository.js';
 import { JourneyRepository } from '../../src/db/raw/repository/journey-repository.js';
+import { ChatRepository } from '../../src/db/raw/repository/chat-repository.js';
+import { ConnectionRepository } from '../../src/db/raw/repository/connection-repository.js';
+import { MatchRepository } from '../../src/db/raw/repository/match-repository.js';
 import { TrialRepository } from '../../src/db/raw/repository/trial-repository.js';
+import { CandidateDbService } from '../../src/db/service/candidate-db-service.js';
+import { ChatDbService } from '../../src/db/service/chat-db-service.js';
+import { ConnectionDbService } from '../../src/db/service/connection-db-service.js';
+import { MatchDbService } from '../../src/db/service/match-db-service.js';
 import { TrialDbService } from '../../src/db/service/trial-db-service.js';
 import type { ProfileActor } from '../../src/service/profile-service.js';
+import { CandidateService } from '../../src/service/candidate-service.js';
+import { ChatService } from '../../src/service/chat-service.js';
+import { ConnectionService } from '../../src/service/connection-service.js';
+import { MatchService } from '../../src/service/match-service.js';
 import { TrialService } from '../../src/service/trial-service.js';
 
 // Needs only PostgreSQL. The database must be the isolated test one.
@@ -93,6 +106,11 @@ await test('the trial before activation on real PostgreSQL (WP10)', async (t) =>
   };
 
   const client = await profile({ owner: member.accountId, gender: 'male', photo: false });
+  // The cards open once the member has given partner preferences (owner, 7 December 2026).
+  await operator.query(
+    `INSERT INTO matrimony.partner_preferences (agency_id, profile_id, age_min, age_max) VALUES ($1, $2, 22, 40)`,
+    [agencyId, client.id],
+  );
   const open = await profile({ gender: 'female', visibility: 1 });
   const usual = await profile({ gender: 'female', visibility: 2 });
   const notAsked = await profile({ gender: 'female' });
@@ -126,41 +144,57 @@ await test('the trial before activation on real PostgreSQL (WP10)', async (t) =>
       )
     ).rows;
 
-  await t.test('off by default and before the identity check: nothing is picked', async () => {
-    assert.deepEqual(await service.member(member), {
-      enabled: false,
-      open: false,
-      cards: [],
-      more: null,
-    });
-    await switchTrial(true);
-    const unverified = await service.member(member);
-    assert.equal(unverified.enabled, true);
-    assert.equal(unverified.open, false);
-    assert.equal((await picks()).length, 0);
-  });
+  await t.test(
+    'off when the admin switches it off, and before the identity check: nothing is picked',
+    async () => {
+      assert.equal((await service.member(member)).trial.enabled, true, 'on by default');
+      await switchTrial(false);
+      assert.deepEqual((await service.member(member)).trial, {
+        enabled: false,
+        open: false,
+        cards: [],
+        locked: [],
+        more: null,
+      });
+      await switchTrial(true);
+      const unverified = (await service.member(member)).trial;
+      assert.equal(unverified.enabled, true);
+      assert.equal(unverified.open, false);
+      assert.equal((await picks()).length, 0);
+    },
+  );
 
   await t.test(
-    'a verified member sees three cards with photo, age and education only',
+    'a verified member sees three cards with a clear photo and public-card facts only',
     async () => {
       await operator.query(
         "UPDATE matrimony.member_profiles SET verified_at=now(), verified_by=$2, verified_checks=ARRAY['identity'] WHERE id=$1",
         [client.id, agent.accountId],
       );
-      const trial = await service.member(member);
+      const { trial } = await service.member(member);
       assert.equal(trial.open, true);
       assert.equal(trial.cards.length, 3);
       for (const card of trial.cards)
-        assert.deepEqual(Object.keys(card).sort(), ['age', 'highestDegreeCode', 'photo', 'slot']);
+        assert.deepEqual(Object.keys(card).sort(), [
+          'ageBand',
+          'countryCode',
+          'districtCode',
+          'educationCode',
+          'photo',
+          'professionCode',
+          'religionCode',
+          'slot',
+          'verified',
+          'wants',
+        ]);
       const picked = new Set((await picks()).map((row) => row.candidate_profile_id));
       // The system picks only answers 1, 2 or not asked, with an approved photo, of the other gender.
       assert.deepEqual(picked, new Set([open.id, usual.id, notAsked.id]));
       assert.ok((await picks()).every((row) => row.picked_by === null));
-      // Answer 1 first, and only that photo is clear for a verified viewer.
-      assert.equal(trial.cards[0]?.photo, 'clear');
+      // Every photo is clear for a verified viewer (only answer 4 blurs, and the system never picks it).
       assert.deepEqual(
-        trial.cards.slice(1).map((card) => card.photo),
-        ['blurred', 'blurred'],
+        trial.cards.map((card) => card.photo),
+        ['clear', 'clear', 'clear'],
       );
       assert.ok(
         !picked.has(adviserOnly.id) && !picked.has(noPhoto.id) && !picked.has(sameGender.id),
@@ -210,7 +244,7 @@ await test('the trial before activation on real PostgreSQL (WP10)', async (t) =>
         { status: 422, code: 'CANDIDATE_NOT_ELIGIBLE' },
       );
       // The adviser may choose someone without a photo; the card says so.
-      assert.equal((await service.member(member)).cards[0]?.photo, 'none');
+      assert.equal((await service.member(member)).trial.cards[0]?.photo, 'none');
     },
   );
 
@@ -280,18 +314,113 @@ await test('the trial before activation on real PostgreSQL (WP10)', async (t) =>
     },
   );
 
-  await t.test('activation closes the trial for the member and the adviser', async () => {
-    await operator.query(
-      "UPDATE matrimony.member_profiles SET matching_override_at=now(), matching_override_reason='integration test' WHERE id=$1",
-      [client.id],
-    );
-    const closed = await service.member(member);
-    assert.deepEqual(closed, { enabled: true, open: false, cards: [], more: null });
-    assert.equal((await service.staff(agent, client.id)).open, false);
-    await switchTrial(false);
-    await assert.rejects(service.setPick(agent, client.id, 1, { candidateId: open.id }, 'corr-4'), {
-      status: 409,
-      code: 'TRIAL_OFF',
-    });
-  });
+  // Brief WP10: a member who is not activated must not get anything beyond the three trial cards, asked for directly
+  // against the services (the same calls the routes make), not only through the page. Everything else a member can
+  // read hangs on profiles staff released into their window, and staff cannot release before the member is ready.
+  const events = new EventRepository();
+  const matches = new MatchService(
+    new MatchDbService(db, new MatchRepository(), new CandidateRepository()),
+  );
+  const connections = new ConnectionService(
+    new ConnectionDbService(
+      db,
+      new ConnectionRepository(),
+      new MatchRepository(),
+      new CandidateRepository(),
+      events,
+    ),
+  );
+  const candidates = new CandidateService(
+    new CandidateDbService(db, new CandidateRepository(), events),
+    pino({ level: 'silent' }),
+  );
+  const chats = new ChatService(new ChatDbService(db, new ChatRepository(), events));
+
+  await t.test(
+    'a trial-open member reaches no full profile, photo, proposal or chat, and staff cannot open the window',
+    async () => {
+      assert.equal((await service.member(member)).trial.open, true, 'the trial is open now');
+      const picked = (await picks()).map((row) => row.candidate_profile_id);
+      assert.equal(picked.length, 3);
+      assert.deepEqual(
+        (await matches.page(member, matchQuerySchema.parse({ limit: 50 }))).items,
+        [],
+        'no match list before activation',
+      );
+      for (const id of picked) {
+        await assert.rejects(matches.detail(member, id), {
+          status: 404,
+          code: 'PROFILE_NOT_FOUND',
+        });
+        await assert.rejects(matches.photoKey(member, id), {
+          status: 404,
+          code: 'PHOTO_NOT_FOUND',
+        });
+        await assert.rejects(connections.send(member, id, 'corr-x'), {
+          status: 404,
+          code: 'PROFILE_NOT_FOUND',
+        });
+      }
+      assert.deepEqual(
+        (await chats.list(member)).items,
+        [],
+        'no chat without an accepted proposal',
+      );
+      await assert.rejects(
+        candidates.release(agent, client.id, { candidateIds: [picked[0]!] }, 'corr-y'),
+        { status: 409, code: 'MATCHING_NOT_READY' },
+      );
+      const released = await operator.query(
+        `SELECT count(*)::int AS n FROM matrimony.client_candidates WHERE client_profile_id=$1 AND state='released'`,
+        [client.id],
+      );
+      assert.equal(released.rows[0].n, 0);
+    },
+  );
+
+  await t.test(
+    'activation keeps the same trial cards available to the member and the adviser',
+    async () => {
+      // The three picks stay after activation, unless the agency switches trial off.
+      const before = await service.member(member);
+      assert.equal(before.trial.open, true);
+      assert.equal(before.trial.cards.length, 3);
+      await operator.query(
+        "UPDATE matrimony.member_profiles SET matching_override_at=now(), matching_override_reason='integration test' WHERE id=$1",
+        [client.id],
+      );
+      assert.deepEqual(await service.member(member), before);
+      assert.equal((await service.staff(agent, client.id)).open, true);
+      await switchTrial(false);
+      assert.deepEqual(await service.member(member), {
+        trial: { enabled: false, open: false, cards: [], locked: [], more: null },
+        lockedPhotoKeys: [],
+      });
+      assert.equal((await service.staff(agent, client.id)).open, false);
+      await assert.rejects(
+        service.setPick(agent, client.id, 1, { candidateId: open.id }, 'corr-4'),
+        {
+          status: 409,
+          code: 'TRIAL_OFF',
+        },
+      );
+    },
+  );
+
+  await t.test(
+    'once activated and released, the same profile opens: the refusals above came from the gate',
+    async () => {
+      const [first] = (await picks()).map((row) => row.candidate_profile_id);
+      // The person shown must be ready for matching too (13 November 2026 rule).
+      await operator.query(
+        "UPDATE matrimony.member_profiles SET matching_override_at=now(), matching_override_reason='integration test' WHERE id=$1",
+        [first],
+      );
+      await candidates.generate(agent, client.id);
+      await candidates.release(agent, client.id, { candidateIds: [first!] }, 'corr-z');
+      const detail = await matches.detail(member, first!);
+      assert.equal(detail.profile.candidateId, first);
+      assert.equal(detail.details, null, 'released is not connected: the full details stay closed');
+    },
+  );
 });

@@ -126,7 +126,9 @@ if (showcase) {
         await container.reviews.approve(adminActor, review.rows[0].id, {}, correlationShow);
     }
     await owner.query(
-      'UPDATE matrimony.member_profiles SET website_hidden = false WHERE agency_id = $1 AND id = $2',
+      `UPDATE matrimony.member_profiles
+          SET website_hidden = false, photo_privacy = 'clear', visibility_choice = 2
+        WHERE agency_id = $1 AND id = $2`,
       [agencyId, row.profile_id],
     );
     try {
@@ -379,7 +381,7 @@ for (const [index, person] of PEOPLE.entries()) {
   await owner.query(
     `UPDATE matrimony.member_profiles
         SET verified_at = now(), verified_by = $3, verified_checks = ARRAY['identity', 'photo', 'marital_status'],
-            website_hidden = true
+            website_hidden = true, photo_privacy = 'clear', visibility_choice = 3
       WHERE agency_id = $1 AND id = $2`,
     [agencyId, profileId, agentId],
   );

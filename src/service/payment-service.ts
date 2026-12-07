@@ -10,6 +10,8 @@ import {
   PAYMENT_STAGES,
   canReadReceivingAccount,
   hasFeePlan,
+  instalmentsOf,
+  type InstalmentPlan,
   type AgreementStage,
   type AmountChangeInput,
   type InvoiceType,
@@ -57,6 +59,9 @@ type EventType = Extract<
 
 /** Whose payments: the signed-in member's own, or a client's, for staff who look after them. */
 export type PaymentTarget = { kind: 'own' } | { kind: 'client'; profileId: string };
+
+/** The first instalment is the fee before matching; every later one is paid after it. */
+const stageAt = (position: number) => (position === 1 ? 'registration' : 'success');
 
 const dhakaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dhaka', dateStyle: 'short' });
 
@@ -155,11 +160,190 @@ export class PaymentService {
     });
   }
 
+  /**
+   * Sets a client's instalments (see `instalmentPlanSchema`). Runs under the profile lock, like every fee change. The
+   * first instalment is opened for payment at once; the others wait for the agent to open them. The agreements follow
+   * the plan: `registration` = the first, `success` = the rest, `total` = all.
+   */
+  async setInstalments(
+    actor: ProfileActor,
+    profileId: string,
+    plan: InstalmentPlan,
+    correlationId: string,
+  ) {
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const { agencyId, accountId } = actor;
+      const state = instalmentsOf(
+        await unit.instalments(agencyId, profile.id),
+        await unit.requests(agencyId, profile.id),
+      );
+      const byId = new Map(state.map((item) => [item.id, item]));
+      const items = plan.instalments.map((item, index) => ({
+        ...item,
+        position: index + 1,
+        dueOn: item.dueOn ?? null,
+      }));
+      for (const item of items)
+        if (item.id && !byId.has(item.id)) throw new AppError(404, 'INSTALMENT_NOT_FOUND');
+      // Money already reported or received ties an instalment to its amount and its place.
+      for (const old of state) {
+        if (old.status !== 'claimed' && old.status !== 'paid') continue;
+        const next = items.find((item) => item.id === old.id);
+        if (!next || next.amount !== old.amount || next.position !== old.position)
+          throw new AppError(409, 'INSTALMENT_LOCKED');
+      }
+      let changed = false;
+      const kept = new Set(items.flatMap((item) => (item.id ? [item.id] : [])));
+      for (const old of state) {
+        if (kept.has(old.id)) continue;
+        if (old.requestId) await this.closeRequest(unit, actor, old.requestId, correlationId);
+        await unit.removeInstalment(agencyId, old.id, accountId);
+        changed = true;
+      }
+      for (const item of items) {
+        const old = item.id ? byId.get(item.id) : undefined;
+        const fields = {
+          position: item.position,
+          name: item.name,
+          amount: item.amount,
+          dueOn: item.dueOn,
+        };
+        if (!old) {
+          await unit.insertInstalment(agencyId, profile.id, fields, accountId);
+          changed = true;
+          continue;
+        }
+        if (
+          old.position !== item.position ||
+          old.name !== item.name ||
+          old.amount !== item.amount ||
+          old.dueOn !== item.dueOn
+        ) {
+          await unit.updateInstalment(agencyId, old.id, fields, accountId);
+          changed = true;
+        }
+        if (old.status !== 'open' || !old.requestId) continue;
+        // An open window follows the instalment: a new amount, or a new stage when it moves to or from the first place.
+        if (stageAt(old.position) !== stageAt(item.position)) {
+          await this.closeRequest(unit, actor, old.requestId, correlationId);
+          await this.openRequest(unit, actor, profile, stageAt(item.position), item.amount, old.id, correlationId);
+        } else if (old.amount !== item.amount) {
+          if (!(await unit.changeOpenRequest(agencyId, old.requestId, item.amount, accountId)))
+            throw new AppError(409, 'INSTALMENT_LOCKED');
+          await unit.appendEvent(
+            this.event('payment.request_amount_changed', actor, old.requestId, correlationId),
+          );
+        }
+      }
+      // The first instalment is always open for payment.
+      const now = instalmentsOf(
+        await unit.instalments(agencyId, profile.id),
+        await unit.requests(agencyId, profile.id),
+      );
+      const first = now[0];
+      if (first && first.status === 'not_open')
+        await this.openRequest(unit, actor, profile, 'registration', first.amount, first.id, correlationId);
+
+      const previous = await unit.agreements(agencyId, profile.id);
+      const amounts = [
+        ['registration', items[0]!.amount],
+        ['success', items.slice(1).reduce((sum, item) => sum + item.amount, 0)],
+        ['total', items.reduce((sum, item) => sum + item.amount, 0)],
+      ] as const;
+      for (const [stage, amount] of amounts)
+        if (previous.get(stage) !== amount) {
+          await unit.setAgreement(agencyId, profile.id, stage, amount, accountId);
+          changed = true;
+        }
+      if (changed)
+        await unit.appendEvent(
+          this.event('payment.agreement_set', actor, profile.id, correlationId),
+        );
+      return this.read(unit, actor, profile, true);
+    });
+  }
+
+  /** Opens an instalment for payment, when it is due. 409 INSTALMENT_ALREADY_OPEN when it was opened before. */
+  async openInstalment(
+    actor: ProfileActor,
+    profileId: string,
+    instalmentId: string,
+    correlationId: string,
+  ) {
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const found = instalmentsOf(
+        await unit.instalments(actor.agencyId, profile.id),
+        await unit.requests(actor.agencyId, profile.id),
+      ).find((item) => item.id === instalmentId);
+      if (!found) throw new AppError(404, 'INSTALMENT_NOT_FOUND');
+      if (found.status !== 'not_open') throw new AppError(409, 'INSTALMENT_ALREADY_OPEN');
+      await this.openRequest(
+        unit,
+        actor,
+        profile,
+        stageAt(found.position),
+        found.amount,
+        found.id,
+        correlationId,
+      );
+      return this.read(unit, actor, profile, true);
+    });
+  }
+
+  /** Cancels an open window. A reported or paid one is never closed here (the plan rules refuse that first). */
+  private async closeRequest(
+    unit: PaymentUnit,
+    actor: ProfileActor,
+    requestId: string,
+    correlationId: string,
+  ) {
+    if (!(await unit.changeOpenRequest(actor.agencyId, requestId, 0, actor.accountId)))
+      throw new AppError(409, 'INSTALMENT_LOCKED');
+    await unit.appendEvent(this.event('payment.request_cancelled', actor, requestId, correlationId));
+  }
+
+  /** Opens a payment window with a fresh reference. */
+  private async openRequest(
+    unit: PaymentUnit,
+    actor: ProfileActor,
+    profile: PaymentProfile,
+    stage: 'registration' | 'success',
+    amount: number,
+    instalmentId: string | null,
+    correlationId: string,
+  ) {
+    const { agencyId, accountId } = actor;
+    const letters = (await unit.agencyAppCode(agencyId))?.replace(/[^A-Z]/g, '').slice(0, 2);
+    const prefix = letters?.length === 2 ? letters : 'PY';
+    let requestId: string | null = null;
+    for (let attempt = 0; attempt < 12 && !requestId; attempt++) {
+      requestId = await unit.createRequest(
+        agencyId,
+        profile.id,
+        amount,
+        `${prefix}-${this.referenceDigits()}`,
+        accountId,
+        stage,
+        instalmentId,
+      );
+    }
+    if (!requestId) throw new AppError(503, 'PAYMENT_REFERENCE_UNAVAILABLE');
+    await unit.appendEvent(this.event('payment.request_created', actor, requestId, correlationId));
+  }
+
+  /**
+   * The older two-part plan (before and after a match). Still used by apps that do not know instalments yet. Once a
+   * client has instalments it is refused (409 USE_INSTALMENTS), so it can never overwrite names or extra parts.
+   */
   async setFeePlan(actor: ProfileActor, profileId: string, plan: FeePlan, correlationId: string) {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       // Lock the same profile row as Matched and the legacy agreement route, even before any agreements exist.
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
       const { agencyId, accountId } = actor;
+      if ((await unit.instalments(agencyId, profile.id)).length > 0)
+        throw new AppError(409, 'USE_INSTALMENTS');
       const previous = await unit.agreements(agencyId, profile.id);
       // The after-match request opens when the client is marked matched; once matched, it follows the plan too.
       const createdBefore = await this.syncRequest(
@@ -824,7 +1008,13 @@ export class PaymentService {
     const payments = await unit.payments(actor.agencyId, profile.id);
     const requests = await unit.requests(actor.agencyId, profile.id);
     const claims = await unit.claims(actor.agencyId, profile.id);
-    const ledger = { ...ledgerOf(profile, agreements, payments, showReasons), requests, claims };
+    const instalments = instalmentsOf(await unit.instalments(actor.agencyId, profile.id), requests);
+    const ledger = {
+      ...ledgerOf(profile, agreements, payments, showReasons),
+      instalments,
+      requests,
+      claims,
+    };
     const account =
       showReasons || canReadReceivingAccount(requests)
         ? await unit.receivingAccount(actor.agencyId)

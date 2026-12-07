@@ -80,6 +80,96 @@ export const feePlanSchema = z
   });
 export type FeePlan = z.output<typeof feePlanSchema>;
 
+/**
+ * Flexible instalments (owner, 7 December 2026): the agent agrees the fee with the client and sets 1 to 20
+ * instalments, each with a name they type, an amount and an optional due date. The first instalment is the fee
+ * before matching (the search starts when it is paid); the agent opens the others for payment when they are due.
+ * An `id` keeps an existing instalment; one left out is removed. An instalment that was reported or paid keeps its
+ * amount and its place (409 INSTALMENT_LOCKED); its name and due date can still change.
+ */
+export const MAX_INSTALMENTS = 20;
+export const instalmentInputSchema = z
+  .object({
+    id: z.uuid(fail('invalid')).optional(),
+    name: z
+      .string(fail('invalid'))
+      .trim()
+      .min(1, fail('required'))
+      .max(60, fail('tooLong'))
+      .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value), fail('invalid')),
+    amount: amount(1),
+    dueOn: z.iso.date(fail('invalid')).nullable().optional(),
+  })
+  .strict();
+export const instalmentPlanSchema = z
+  .object({
+    instalments: z
+      .array(instalmentInputSchema, fail('invalid'))
+      .min(1, fail('required'))
+      .max(MAX_INSTALMENTS, fail('tooMany')),
+  })
+  .strict()
+  .refine(
+    (value) => value.instalments.reduce((sum, item) => sum + item.amount, 0) <= MAX_PAYMENT_AMOUNT,
+    { path: ['instalments'], message: 'outOfRange' },
+  )
+  .refine(
+    (value) => {
+      const ids = value.instalments.flatMap((item) => (item.id ? [item.id] : []));
+      return new Set(ids).size === ids.length;
+    },
+    { path: ['instalments'], message: 'invalid' },
+  );
+export type InstalmentInput = z.output<typeof instalmentInputSchema>;
+export type InstalmentPlan = z.output<typeof instalmentPlanSchema>;
+
+/** One instalment as staff and the client see it. `open` = waiting for payment; `not_open` = not asked for yet. */
+export interface Instalment {
+  id: string;
+  position: number;
+  name: string;
+  amount: number;
+  dueOn: string | null;
+  status: 'not_open' | 'open' | 'claimed' | 'paid';
+  /** The payment window (request) while it is open, reported or paid. */
+  requestId: string | null;
+  referenceCode: string | null;
+}
+
+/** A stored instalment, before its status is read from its request. */
+export interface InstalmentRow {
+  id: string;
+  position: number;
+  name: string;
+  amount: number;
+  dueOn: string | null;
+}
+
+/** The status of each instalment, from the request joined to it (the newest one that is not cancelled). */
+export function instalmentsOf(
+  rows: readonly InstalmentRow[],
+  requests: readonly PaymentRequest[],
+): Instalment[] {
+  return rows.map((row) => {
+    const request = requests.find(
+      (item) => item.instalmentId === row.id && item.status !== 'cancelled',
+    );
+    const status: Instalment['status'] = !request
+      ? 'not_open'
+      : request.status === 'confirmed'
+        ? 'paid'
+        : request.status === 'claimed'
+          ? 'claimed'
+          : 'open';
+    return {
+      ...row,
+      status,
+      requestId: request?.id ?? null,
+      referenceCode: request?.referenceCode ?? null,
+    };
+  });
+}
+
 export const hasFeePlan = (agreements: ReadonlyMap<AgreementStage, number>) =>
   agreements.has('registration') && agreements.has('total');
 
@@ -100,6 +190,9 @@ export type ReceivingAccount = ReceivingAccountDetails & { hasQr: boolean };
 export interface PaymentRequest {
   id: string;
   stage: PaymentStage;
+  /** The instalment this request asks for, and its name (null for requests made before instalments). */
+  instalmentId: string | null;
+  name: string | null;
   amount: number;
   status: 'open' | 'claimed' | 'confirmed' | 'cancelled';
   referenceCode: string;
@@ -230,6 +323,8 @@ export interface PaymentRow {
   /** Changes to the amount, oldest first. Only the office sees them (a client gets an empty list). */
   amountChanges: AmountChange[];
   receipt?: { number: string; referenceCode: string };
+  /** The name of the instalment it paid, when it went through an instalment. */
+  instalment?: string;
 }
 
 export interface AmountChange {
@@ -256,11 +351,13 @@ export interface PaymentLedger {
 }
 
 export type StaffPaymentLedger = PaymentLedger & {
+  instalments: Instalment[];
   requests: PaymentRequest[];
   claims: PaymentClaim[];
   receivingAccountConfigured: boolean;
 };
 export type MemberPaymentLedger = PaymentLedger & {
+  instalments: Instalment[];
   requests: PaymentRequest[];
   claims: PaymentClaim[];
   receivingAccount: ReceivingAccount | null;

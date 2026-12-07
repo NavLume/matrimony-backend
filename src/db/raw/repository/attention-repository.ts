@@ -68,6 +68,17 @@ const ITEMS = `WITH items AS (
      AND $2::uuid IS NOT NULL AND p.assigned_agent_id = $2
      AND NOT EXISTS (SELECT 1 FROM matrimony.meetings t WHERE t.agency_id = x.agency_id AND t.interest_id = x.id AND t.status <> 'cancelled')
      AND NOT EXISTS (SELECT 1 FROM matrimony.couple_matches k WHERE k.agency_id = x.agency_id AND k.interest_id = x.id AND k.undone_at IS NULL)
+  UNION ALL
+  -- An instalment past its due date (Bangladesh day) that nobody has paid or reported.
+  SELECT 'instalment_due', (f.due_on::timestamp AT TIME ZONE 'Asia/Dhaka'), p.id, NULL
+    FROM matrimony.fee_instalments f
+    JOIN matrimony.member_profiles p ON p.agency_id = f.agency_id AND p.id = f.profile_id
+   WHERE f.agency_id = $1 AND f.removed_at IS NULL AND f.due_on IS NOT NULL
+     AND f.due_on < (now() AT TIME ZONE 'Asia/Dhaka')::date
+     AND p.status NOT IN ('closed') AND p.erased_at IS NULL
+     AND ($2::uuid IS NULL OR p.assigned_agent_id = $2)
+     AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
+                      WHERE q.agency_id = f.agency_id AND q.instalment_id = f.id AND q.status IN ('claimed', 'confirmed'))
 )
 SELECT i.kind, i.since, c.id AS client_id, c.member_code, c.full_name, c.assigned_agent_id, ag.display_name AS agent_name,
        w.member_code AS with_code, w.full_name AS with_name

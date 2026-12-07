@@ -1,7 +1,7 @@
 import { variantKey, type PhotoVariant } from '../bo/photo.js';
-import type { TrialSlot } from '../bo/trial.js';
+import type { MemberTrial, TrialSlot } from '../bo/trial.js';
 import { AppError } from '../exception/app-error.js';
-import { blurPreview, watermark } from '../security/photo-view.js';
+import { blurPreview, showcaseBlur, watermark } from '../security/photo-view.js';
 import type { ProfileActor } from '../service/profile-service.js';
 import type { TrialService } from '../service/trial-service.js';
 import type { FileStorage } from '../storage/service/file-storage.js';
@@ -12,12 +12,31 @@ import type { FileStorage } from '../storage/service/file-storage.js';
  */
 export class TrialProcess {
   constructor(
-    private readonly trials: Pick<TrialService, 'member' | 'photoKey' | 'staff' | 'setPick'>,
+    private readonly trials: Pick<
+      TrialService,
+      'member' | 'photoKey' | 'staff' | 'setPick' | 'open'
+    >,
     private readonly storage: FileStorage,
   ) {}
 
-  member(...args: Parameters<TrialService['member']>) {
-    return this.trials.member(...args);
+  /** The member's cards; each locked photo becomes a heavily blurred picture made here from the small copy. */
+  async member(actor: ProfileActor): Promise<MemberTrial> {
+    const { trial, lockedPhotoKeys } = await this.trials.member(actor);
+    const photos = await Promise.all(
+      lockedPhotoKeys.map(async (key) => {
+        const data = key ? await this.storage.get(variantKey(key, 'thumb')) : null;
+        if (!data) return null;
+        return `data:image/webp;base64,${(await showcaseBlur(data)).toString('base64')}`;
+      }),
+    );
+    return {
+      ...trial,
+      locked: trial.locked.map((card, index) => ({ ...card, photo: photos[index] ?? null })),
+    };
+  }
+
+  open(...args: Parameters<TrialService['open']>) {
+    return this.trials.open(...args);
   }
 
   staff(...args: Parameters<TrialService['staff']>) {

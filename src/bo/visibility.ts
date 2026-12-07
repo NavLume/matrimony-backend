@@ -11,7 +11,8 @@ import type { PhotoPrivacy } from './photo.js';
  * 3. No card on the website, released families see the photo clearly.
  * 4. No card on the website, the photo stays blurred until a proposal is accepted.
  *
- * `null` means not asked yet: the card is shown, the photo is clear, and the member is never in a trial.
+ * Since 7 December 2026 only staff set it, and every profile starts on 2 (migration 093). `null` is kept in the type
+ * for safety and behaves like 2, except that it is never in a trial.
  */
 export const VISIBILITY_CHOICES = [1, 2, 3, 4] as const;
 export type VisibilityChoice = (typeof VISIBILITY_CHOICES)[number];

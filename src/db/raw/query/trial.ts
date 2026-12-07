@@ -10,7 +10,7 @@ const BD_DAY = `(now() AT TIME ZONE 'Asia/Dhaka')::date`;
 export const trialQueries = {
   // $1 agency, $2 client, $3 the client's gender, $4 limit. Published profiles of the other gender that a trial may
   // show, with the visibility answer and whether an approved photo exists (both read by the rules, never returned).
-  pool: `SELECT p.*, x.visibility_choice, ${HAS_PHOTO('x')} AS has_photo
+  pool: `SELECT p.*, x.visibility_choice, x.verified_at IS NOT NULL AS verified, ${HAS_PHOTO('x')} AS has_photo
  FROM (${WITH_PREFERENCES}
         WHERE m.agency_id = $1 AND m.status = 'active' AND m.id <> $2
           AND m.gender IS NOT NULL AND m.gender <> $3
@@ -34,9 +34,13 @@ export const trialQueries = {
 
   // $1 agency, $2 profile ids. What the cards and the adviser's list show of each picked person.
   people: `SELECT m.id, m.member_code, m.full_name, to_char(m.date_of_birth, 'YYYY-MM-DD') AS date_of_birth,
-        m.highest_degree_code, m.visibility_choice, m.status, m.gender, ${HAS_PHOTO('m')} AS has_photo
+        m.highest_degree_code, m.visibility_choice, m.status, m.gender, m.verified_at IS NOT NULL AS verified,
+        ${HAS_PHOTO('m')} AS has_photo
    FROM matrimony.member_profiles m
   WHERE m.agency_id = $1 AND m.id = ANY($2::uuid[])`,
+
+  // $1 agency, $2 profile ids. The profile and preferences of each, for the generic facts a card shows.
+  details: `${WITH_PREFERENCES} WHERE m.agency_id = $1 AND m.id = ANY($2::uuid[])`,
 
   // $1 agency, $2 member code.
   byCode: `SELECT id FROM matrimony.member_profiles WHERE agency_id = $1 AND member_code = $2`,

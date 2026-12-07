@@ -12,6 +12,7 @@ import type {
   ClaimDecision,
   StaffPaymentClaim,
   ReceivingAccountDetails,
+  InstalmentRow,
 } from '../../../bo/payment.js';
 import { receivingAccountSchema } from '../../../bo/payment.js';
 import type { Transaction } from '../../config/database.js';
@@ -31,7 +32,9 @@ type Row = Record<string, unknown>;
 const PAYMENT_COLUMNS = `p.id, p.stage, p.amount::bigint AS amount, to_char(p.paid_on, 'YYYY-MM-DD') AS paid_on,
        p.method, p.reference, p.note, p.created_at, p.invoice_name, p.invoice_mime, p.invoice_size,
        p.voided_at, p.void_reason, p.interest_id, a.display_name AS received_by_name,
-       o.member_code AS other_code, o.full_name AS other_name, p.receipt_no, r.reference_code`;
+       o.member_code AS other_code, o.full_name AS other_name, p.receipt_no, r.reference_code,
+       (SELECT fi.name FROM matrimony.fee_instalments fi
+         WHERE fi.agency_id = r.agency_id AND fi.id = r.instalment_id) AS instalment_name`;
 
 const PAYMENT_JOINS = `FROM matrimony.client_payments p
   JOIN matrimony.accounts a ON a.agency_id = p.agency_id AND a.id = p.received_by
@@ -86,6 +89,7 @@ const paymentRow = (row: Row): PaymentRow => ({
     ? { at: (row.voided_at as Date).toISOString(), reason: row.void_reason as string }
     : null,
   amountChanges: [],
+  ...(row.instalment_name ? { instalment: row.instalment_name as string } : {}),
   ...(row.receipt_no
     ? {
         receipt: {
@@ -168,13 +172,17 @@ export class PaymentRepository {
 
   async requests(tx: Transaction, agencyId: string, profileId: string): Promise<PaymentRequest[]> {
     const result = await tx.query(
-      `SELECT id, stage, amount, status, reference_code, created_at FROM matrimony.payment_requests
-        WHERE agency_id = $1 AND profile_id = $2 ORDER BY created_at DESC, id`,
+      `SELECT q.id, q.stage, q.amount, q.status, q.reference_code, q.created_at, q.instalment_id, i.name
+         FROM matrimony.payment_requests q
+         LEFT JOIN matrimony.fee_instalments i ON (i.agency_id, i.id) = (q.agency_id, q.instalment_id)
+        WHERE q.agency_id = $1 AND q.profile_id = $2 ORDER BY q.created_at DESC, q.id`,
       [agencyId, profileId],
     );
     return result.rows.map((row) => ({
       id: row.id as string,
       stage: row.stage as PaymentStage,
+      instalmentId: (row.instalment_id as string | null) ?? null,
+      name: (row.name as string | null) ?? null,
       amount: Number(row.amount),
       status: row.status as PaymentRequest['status'],
       referenceCode: row.reference_code as string,
@@ -212,7 +220,9 @@ export class PaymentRepository {
   ): Promise<StaffPaymentClaim[]> {
     const result = await tx.query(
       `SELECT ${CLAIM_COLUMNS}, r.stage, r.amount AS requested_amount, r.reference_code,
-              r.created_at AS request_created_at, p.id AS profile_id, p.full_name, p.member_code
+              r.created_at AS request_created_at, p.id AS profile_id, p.full_name, p.member_code,
+              r.instalment_id, (SELECT fi.name FROM matrimony.fee_instalments fi
+                                 WHERE fi.agency_id = r.agency_id AND fi.id = r.instalment_id) AS instalment_name
          ${CLAIM_PROFILE_JOINS} ${VISIBLE_PENDING}
         ORDER BY c.submitted_at, c.id LIMIT 50 OFFSET $3`,
       [agencyId, assignedTo, offset],
@@ -222,6 +232,8 @@ export class PaymentRepository {
       request: {
         id: row.request_id as string,
         stage: row.stage as PaymentStage,
+        instalmentId: (row.instalment_id as string | null) ?? null,
+        name: (row.instalment_name as string | null) ?? null,
         status: 'claimed',
         amount: Number(row.requested_amount),
         referenceCode: row.reference_code as string,
@@ -441,14 +453,73 @@ export class PaymentRepository {
     reference: string,
     by: string,
     stage: PaymentStage = 'registration',
+    instalmentId: string | null = null,
   ) {
     const result = await tx.query(
-      `INSERT INTO matrimony.payment_requests (agency_id, profile_id, stage, amount, reference_code, created_by)
-       VALUES ($1, $2, $6, $3, $4, $5)
+      `INSERT INTO matrimony.payment_requests
+         (agency_id, profile_id, stage, amount, reference_code, created_by, instalment_id)
+       VALUES ($1, $2, $6, $3, $4, $5, $7)
        ON CONFLICT (agency_id, reference_code) DO NOTHING RETURNING id`,
-      [agencyId, profileId, amount, reference, by, stage],
+      [agencyId, profileId, amount, reference, by, stage, instalmentId],
     );
     return (result.rows[0]?.id as string | undefined) ?? null;
+  }
+
+  /** The client's instalments in order (removed ones left out). */
+  async instalments(tx: Transaction, agencyId: string, profileId: string): Promise<InstalmentRow[]> {
+    const result = await tx.query(
+      `SELECT id, position, name, amount::bigint AS amount, to_char(due_on, 'YYYY-MM-DD') AS due_on
+         FROM matrimony.fee_instalments
+        WHERE agency_id = $1 AND profile_id = $2 AND removed_at IS NULL
+        ORDER BY position, created_at, id`,
+      [agencyId, profileId],
+    );
+    return result.rows.map((row) => ({
+      id: row.id as string,
+      position: Number(row.position),
+      name: row.name as string,
+      amount: Number(row.amount),
+      dueOn: (row.due_on as string | null) ?? null,
+    }));
+  }
+
+  async insertInstalment(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+    item: { position: number; name: string; amount: number; dueOn: string | null },
+    by: string,
+  ): Promise<string> {
+    const result = await tx.query(
+      `INSERT INTO matrimony.fee_instalments (agency_id, profile_id, position, name, amount, due_on, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [agencyId, profileId, item.position, item.name, item.amount, item.dueOn, by],
+    );
+    return result.rows[0]!.id as string;
+  }
+
+  async updateInstalment(
+    tx: Transaction,
+    agencyId: string,
+    id: string,
+    item: { position: number; name: string; amount: number; dueOn: string | null },
+    by: string,
+  ) {
+    await tx.query(
+      `UPDATE matrimony.fee_instalments
+          SET position = $3, name = $4, amount = $5, due_on = $6, updated_by = $7, updated_at = now()
+        WHERE agency_id = $1 AND id = $2 AND removed_at IS NULL
+          AND (position, name, amount, due_on) IS DISTINCT FROM ($3::smallint, $4, $5::bigint, $6::date)`,
+      [agencyId, id, item.position, item.name, item.amount, item.dueOn, by],
+    );
+  }
+
+  async removeInstalment(tx: Transaction, agencyId: string, id: string, by: string) {
+    await tx.query(
+      `UPDATE matrimony.fee_instalments SET removed_at = now(), updated_by = $3, updated_at = now()
+        WHERE agency_id = $1 AND id = $2 AND removed_at IS NULL`,
+      [agencyId, id, by],
+    );
   }
 
   /** The status predicate also protects against a claim arriving while the amount is being changed. */

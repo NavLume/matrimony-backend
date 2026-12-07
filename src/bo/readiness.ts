@@ -1,15 +1,17 @@
 import { z } from 'zod';
 
 /**
- * Ready for matching (decided with the owner on 20 October 2026). Staff may find and release candidates for
- * a client only when both steps are done, in either order: the agreed registration amount is recorded, and
- * the identity document is verified. An admin can let a client through with a reason.
+ * Ready for matching (owner's guide, 4 December 2026; replaces the rule of 20 October 2026). Staff may release
+ * candidates for a client only when both steps are done, in either order: the identity document is verified, and the
+ * before-match fee is paid. The same two steps make the member "activated" in their journey. An admin can let a
+ * client through with a reason.
  */
 export interface MatchingReadiness {
   /** True when both steps are done, or an admin let the client through. */
   ready: boolean;
+  /** A before-match amount is agreed (shown to staff; paying it is what counts). */
   agreementRecorded: boolean;
-  /** The first instalment is confirmed (or there is none to pay). Needed to release candidates, not to find them. */
+  /** The before-match fee is agreed and paid in full (an agreed zero counts). Needed to release candidates, not to find them. */
   feePaid: boolean;
   verified: boolean;
   /** Set when an admin let the client through; the reason is shown to staff. */

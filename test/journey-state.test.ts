@@ -53,9 +53,19 @@ await test('the journey uses the highest current milestone behind the activation
   assert.equal(journeyState({ ...published, paidBefore: 0, hasMeeting: true }).stage, 2);
 });
 
-await test('identity can open eligibility for a trial without activating an unset or unpaid fee', () => {
-  const verified = journeyState({ ...registered, verified: true });
+const withPreferences = profileInputSchema(new Date()).parse({
+  profile: { fullName: 'Member name' },
+  preferences: { ageMin: 22, ageMax: 32 },
+});
+
+await test('identity and preferences open the three cards without activating an unset or unpaid fee', () => {
+  const verified = journeyState({ ...registered, verified: true, data: withPreferences });
   assert.equal(verified.trialOpen, true);
+  assert.equal(
+    journeyState({ ...registered, verified: true }).trialOpen,
+    false,
+    'no preferences given yet (owner, 7 December 2026)',
+  );
   assert.equal(verified.activated, false);
   assert.deepEqual(verified.tracks.fee, { status: 'not_set' });
   assert.deepEqual(verified.missing, ['fee', 'biodata']);
@@ -70,13 +80,18 @@ await test('identity can open eligibility for a trial without activating an unse
   assert.equal(journeyState({ ...feeAgreed, beforeMatch: 0, verified: true }).activated, true);
   const override = journeyState({ ...registered, override: true });
   assert.equal(override.activated, true);
-  assert.equal(override.trialOpen, false);
+  assert.equal(override.trialOpen, false, 'not verified and no preferences');
   // Off at the agency: never open, and the identity page is not told about it.
-  const off = journeyState({ ...registered, verified: true, trialEnabled: false });
+  const off = journeyState({
+    ...registered,
+    verified: true,
+    data: withPreferences,
+    trialEnabled: false,
+  });
   assert.equal(off.trialOpen, false);
   assert.equal(off.trialEnabled, false);
-  // Paid and verified: the search is on, so no trial.
-  assert.equal(journeyState(activated).trialOpen, false);
+  // Paid and verified: the cards stay (owner, 7 December 2026).
+  assert.equal(journeyState({ ...activated, data: withPreferences }).trialOpen, true);
   assert.deepEqual(override.missing, ['biodata']);
 });
 

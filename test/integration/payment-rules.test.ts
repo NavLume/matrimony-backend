@@ -81,6 +81,15 @@ await test('payment rules on real PostgreSQL: cash, reversal, release gate and t
     db.transaction(agencyId, (tx) => candidates.readiness(tx, agencyId, clientId));
   const plan = { beforeMatch: 50000, afterMatch: 100000 };
 
+  await t.test('a verified client with no before-match fee agreed is not ready', async () => {
+    const unset = await agentProfile();
+    const read = await db.transaction(agencyId, (tx) => candidates.readiness(tx, agencyId, unset));
+    assert.equal(read.verified, true);
+    assert.equal(read.agreementRecorded, false);
+    assert.equal(read.feePaid, false, 'no agreed amount means the fee is not set, so not paid');
+    assert.equal(read.ready, false);
+  });
+
   await t.test(
     'a client who has not paid cannot be released, and the first instalment opens it',
     async () => {

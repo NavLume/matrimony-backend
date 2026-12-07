@@ -59,6 +59,9 @@ export function journeyState(facts: JourneyStateFacts): JourneyState {
         ? 'refused'
         : 'none';
   const fee = feeStatus(facts);
+  const preferences = Object.values(facts.data.preferences).some(answered)
+    ? 'answered'
+    : 'not_answered';
   const biodataAnswers = answersStatus(facts);
   const approved = biodataAnswers.status === 'approved';
   const activated = facts.override || (identity === 'verified' && fee.status === 'paid');
@@ -81,9 +84,7 @@ export function journeyState(facts: JourneyStateFacts): JourneyState {
           : facts.fileStatus === 'rejected'
             ? 'received'
             : 'none',
-      preferences: Object.values(facts.data.preferences).some(answered)
-        ? 'answered'
-        : 'not_answered',
+      preferences,
       photo: facts.hasPublishedPhoto
         ? 'approved'
         : facts.photoReview === 'pending'
@@ -95,7 +96,9 @@ export function journeyState(facts: JourneyStateFacts): JourneyState {
     },
     activated,
     trialEnabled: facts.trialEnabled,
-    trialOpen: facts.trialEnabled && identity === 'verified' && !activated,
+    // My matches shows the three cards once the preferences are given and the identity is verified; they stay after
+    // the fee is paid (owner, 7 December 2026).
+    trialOpen: facts.trialEnabled && identity === 'verified' && preferences === 'answered',
     missing,
   };
 }

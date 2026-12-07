@@ -118,6 +118,7 @@ export const eventSchema = z
       'story.published',
       'story.hidden',
       'story.removed',
+      'story.answered',
       'flag.reviewed',
       'site.content_updated',
       'legal.updated',

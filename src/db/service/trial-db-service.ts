@@ -47,11 +47,13 @@ export class TrialDbService {
       picks: (...a) => repo.picks(tx, ...a),
       setPick: (...a) => repo.setPick(tx, ...a),
       people: (...a) => repo.people(tx, ...a),
+      details: (...a) => repo.details(tx, ...a),
       byCode: (...a) => repo.byCode(tx, ...a),
       viewer: (...a) => repo.viewer(tx, ...a),
       logViews: (...a) => repo.logViews(tx, ...a),
       viewedDays: (...a) => repo.viewedDays(tx, ...a),
       photoKey: (...a) => repo.photoKey(tx, ...a),
+      releaseToClient: (...a) => repo.releaseToClient(tx, ...a),
       ownProfile: (agencyId, accountId) => this.candidates.ownProfile(tx, agencyId, accountId),
       lockClient: (agencyId, clientId) => this.candidates.lockClient(tx, agencyId, clientId),
       fitPool: (agencyId, ownId, gender, limit) =>

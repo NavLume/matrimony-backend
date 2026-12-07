@@ -7,12 +7,14 @@ import {
   undoMatchSchema,
 } from '../bo/couple-match.js';
 import { manualStoryCreateSchema, manualStoryUpdateSchema } from '../bo/success-story.js';
+import { storyAnswerInputSchema } from '../bo/story-answer.js';
 import type { CoupleMatchService } from '../service/couple-match-service.js';
 import type { ProfileActor } from '../service/profile-service.js';
 import './context.js';
 
 const staffOnly = { roles: ['admin' as const, 'agent' as const] };
 const adminOnly = { roles: ['admin' as const] };
+const memberOnly = { roles: ['member' as const] };
 const connectionParams = z.object({ connectionId: z.uuid() });
 const storyParams = z.object({ storyId: z.uuid() });
 
@@ -28,6 +30,8 @@ export function registerCoupleMatchController(
     | 'listStories'
     | 'createManualStory'
     | 'updateManualStory'
+    | 'storyAnswer'
+    | 'answerStory'
   >,
 ) {
   const actor = (req: {
@@ -38,6 +42,14 @@ export function registerCoupleMatchController(
     role: req.principal!.role,
   });
   const write = { rateLimit: { max: 30, timeWindow: 60000 } };
+
+  // "May we share your story?": the matched member's own answer, once their journey is complete (Phase 7).
+  app.get('/api/v1/me/story-answer', { config: memberOnly }, async (req) =>
+    matches.storyAnswer(actor(req)),
+  );
+  app.put('/api/v1/me/story-answer', { config: { ...memberOnly, ...write } }, async (req) =>
+    matches.answerStory(actor(req), storyAnswerInputSchema.parse(req.body ?? {}).answer, req.id),
+  );
 
   app.post(
     '/api/v1/staff/connections/:connectionId/match',

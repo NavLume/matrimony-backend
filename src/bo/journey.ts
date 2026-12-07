@@ -93,7 +93,7 @@ export interface JourneyState {
   activated: boolean;
   /** The agency switched the trial on (WP10); the identity page then says that three biodata open once it is verified. */
   trialEnabled: boolean;
-  /** Trial on, identity verified, search not activated yet: the three trial cards show. */
+  /** Trial on, identity verified and preferences given: the three cards show on My matches (and stay after paying). */
   trialOpen: boolean;
   missing: ('identity' | 'fee' | 'biodata')[];
 }

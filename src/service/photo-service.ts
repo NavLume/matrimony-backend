@@ -160,6 +160,8 @@ export class PhotoService {
     target: PhotoTarget = OWN,
   ): Promise<PhotoList> {
     this.requireRole(actor, target);
+    // Who sees the photo is the adviser's decision (owner, 7 December 2026): a member cannot change it any more.
+    if (target.kind === 'own') throw new AppError(403, 'VISIBILITY_STAFF_ONLY');
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.mustHaveProfile(unit, actor, target, true);
       const current = await unit.visibility(actor.agencyId, profile.id);
@@ -180,6 +182,8 @@ export class PhotoService {
     target: PhotoTarget = OWN,
   ): Promise<PhotoList> {
     this.requireRole(actor, target);
+    // Who sees the photo is the adviser's decision (owner, 7 December 2026): a member cannot change it any more.
+    if (target.kind === 'own') throw new AppError(403, 'VISIBILITY_STAFF_ONLY');
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.mustHaveProfile(unit, actor, target, true);
       await unit.applyVisibility(actor.agencyId, profile.id, settingsFor(choice));

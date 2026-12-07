@@ -81,7 +81,9 @@ export class ClientRepository {
     const before = await tx.query(clientQueries.assignee, [agencyId, profileId]);
     const row = before.rows[0] as { assigned_agent_id: string | null } | undefined;
     if (!row) return undefined;
-    await tx.query(clientQueries.assign, [agencyId, profileId, agentId]);
+    // The same adviser again changes nothing: no write, so the profile version (and a waiting review) stays as it is.
+    if ((row.assigned_agent_id ?? null) !== agentId)
+      await tx.query(clientQueries.assign, [agencyId, profileId, agentId]);
     return { previous: row.assigned_agent_id ?? null };
   }
 

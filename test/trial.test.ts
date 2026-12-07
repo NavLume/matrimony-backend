@@ -51,6 +51,7 @@ const entry = (
   data: dataOf({ gender: 'female', dateOfBirth: '1998-01-01', religionCode }),
   visibility,
   hasPhoto: true,
+  verified: false,
   ...more,
 });
 
@@ -78,6 +79,18 @@ await test('a clear fit comes first, then a photo that may be shown clearly, the
   );
 });
 
+await test('a verified person comes before an unverified one of the same fit', () => {
+  const ranked = rankForTrial(
+    own,
+    [entry('plain', 1), entry('checked', 1, { verified: true })],
+    today,
+  );
+  assert.deepEqual(
+    ranked.map((row) => row.id),
+    ['checked', 'plain'],
+  );
+});
+
 await test('empty slots are filled in order, never twice with one person, and kept picks stay', () => {
   const taken = new Map<TrialSlot, string>([[2, 'kept']]);
   const picks = fillSlots(taken, [
@@ -94,11 +107,11 @@ await test('empty slots are filled in order, never twice with one person, and ke
   assert.deepEqual(fillSlots(new Map(), []), [], 'nobody to pick: the cards stay empty');
 });
 
-await test('a photo is clear only for answer 1 and a verified viewer', () => {
-  assert.equal(trialPhoto({ visibility: 1, hasPhoto: true }, true), 'clear');
+await test('a photo is clear for a verified viewer unless the adviser chose answer 4', () => {
+  for (const visibility of [1, 2, 3, null] as const)
+    assert.equal(trialPhoto({ visibility, hasPhoto: true }, true), 'clear', String(visibility));
+  assert.equal(trialPhoto({ visibility: 4, hasPhoto: true }, true), 'blurred');
   assert.equal(trialPhoto({ visibility: 1, hasPhoto: true }, false), 'blurred');
-  for (const visibility of [2, 3, 4, null] as const)
-    assert.equal(trialPhoto({ visibility, hasPhoto: true }, true), 'blurred', String(visibility));
   assert.equal(trialPhoto({ visibility: 1, hasPhoto: false }, true), 'none');
 });
 
@@ -121,10 +134,11 @@ await test('the adviser names a person by id or by member code, never both, and 
   for (const slot of ['0', '4', 'x']) assert.equal(trialSlotSchema.safeParse(slot).success, false);
 });
 
-await test('the trial is off unless the admin turns it on, and an older settings page keeps it', () => {
-  assert.equal(parseSettings({}).trial.enabled, false);
-  assert.equal(parseSettings({ trial: { enabled: 'yes' } }).trial.enabled, false);
+await test('the trial is on unless the admin turns it off, and an older settings page keeps it', () => {
+  assert.equal(parseSettings({}).trial.enabled, true, 'on by default (owner, 7 December 2026)');
+  assert.equal(parseSettings({ trial: { enabled: 'yes' } }).trial.enabled, true);
   assert.equal(parseSettings({ trial: { enabled: true } }).trial.enabled, true);
+  assert.equal(parseSettings({ trial: { enabled: false } }).trial.enabled, false);
   const base = {
     attention: { reviewDays: 2, unansweredDays: 5, noCandidatesDays: 3, noMeetingDays: 7 },
     messaging: { enabled: false, perMemberDaily: 3, dailyLimit: 300 },
@@ -175,6 +189,9 @@ function world(options: { facts?: JourneyStateFacts; pool?: TrialPoolEntry[] } =
   const picks = new Map<TrialSlot, { candidateId: string; by: string | null }>();
   const views: { viewedId: string; photo: string }[] = [];
   const events: WorkflowEvent[] = [];
+  const released: { candidateId: string; by: string }[] = [];
+  let ownStatus = 'active';
+  const refused = new Set<string>();
   const client: ProfileRecord = {
     id: CLIENT,
     memberCode: 'M0000001',
@@ -198,6 +215,7 @@ function world(options: { facts?: JourneyStateFacts; pool?: TrialPoolEntry[] } =
     status: statuses.get(row.id) ?? 'closed',
     gender: row.data.profile.gender,
     hasPhoto: row.hasPhoto,
+    verified: row.verified,
   });
   const unit: TrialUnit = {
     pool: async () => pool.filter((row) => statuses.get(row.id) === 'active'),
@@ -216,6 +234,8 @@ function world(options: { facts?: JourneyStateFacts; pool?: TrialPoolEntry[] } =
     },
     people: async (_agency, ids) =>
       pool.filter((row) => ids.includes(row.id)).map((row) => person(row)),
+    details: async (_agency, ids) =>
+      new Map(pool.filter((row) => ids.includes(row.id)).map((row) => [row.id, row.data])),
     byCode: async (_agency, code) =>
       pool.find((row) => person(row).memberCode === code)?.id ?? null,
     viewer: async () => ({ memberCode: 'M0000001', verified: true }),
@@ -224,7 +244,12 @@ function world(options: { facts?: JourneyStateFacts; pool?: TrialPoolEntry[] } =
     },
     viewedDays: async () => new Map([['p1', 2]]),
     photoKey: async (_agency, id) => `${agencyId}/${id}/photo.webp`,
-    ownProfile: async () => ({ id: CLIENT, status: 'active' }),
+    releaseToClient: async (_agency, _client, candidateId, by) => {
+      if (refused.has(candidateId)) return 'refused';
+      released.push({ candidateId, by });
+      return 'released';
+    },
+    ownProfile: async () => ({ id: CLIENT, status: ownStatus }),
     lockClient: async () => client,
     fitPool: async () =>
       pool.map((row) => ({ ...client, id: row.id, data: row.data }) as ProfileRecord),
@@ -234,52 +259,81 @@ function world(options: { facts?: JourneyStateFacts; pool?: TrialPoolEntry[] } =
     },
   };
   const service = new TrialService({ inTransaction: (_agency, work) => work(unit) }, () => today);
-  return { service, picks, views, events, statuses };
+  return {
+    service,
+    picks,
+    views,
+    events,
+    statuses,
+    released,
+    refused,
+    ownStatus: (status: string) => (ownStatus = status),
+  };
 }
 
 const rejects = (status: number, code: string) => (error: unknown) =>
   error instanceof AppError && error.status === status && error.code === code;
 
-await test('a member sees nothing while the trial is off, before verification, or once the search is on', async () => {
+await test('a member sees nothing while the trial is off, before verification, or before preferences', async () => {
   const off = world({ facts: facts({ trialEnabled: false }) });
   assert.deepEqual(await off.service.member(member), {
-    enabled: false,
-    open: false,
-    cards: [],
-    more: null,
+    trial: { enabled: false, open: false, cards: [], locked: [], more: null },
+    lockedPhotoKeys: [],
   });
   const unverified = world({ facts: facts({ verified: false }) });
-  assert.deepEqual(await unverified.service.member(member), {
+  assert.deepEqual((await unverified.service.member(member)).trial, {
     enabled: true,
     open: false,
     cards: [],
+    locked: [],
     more: null,
   });
-  const paid = world({ facts: facts({ paidBefore: 3000 }) });
-  assert.equal((await paid.service.member(member)).open, false);
-  assert.equal(paid.picks.size, 0, 'nothing is picked for a member who cannot see it');
+  const noPreferences = world({ facts: facts({ data: dataOf({ gender: 'male' }) }) });
+  assert.equal((await noPreferences.service.member(member)).trial.open, false);
+  assert.equal(noPreferences.picks.size, 0, 'nothing is picked for a member who cannot see it');
   await assert.rejects(off.service.member(admin), rejects(403, 'FORBIDDEN'));
 });
 
-await test('an open trial shows three cards with photo, age and education only, and records each view', async () => {
+await test('the cards stay once the fee is paid', async () => {
+  const paid = world({ facts: facts({ paidBefore: 3000 }) });
+  assert.equal((await paid.service.member(member)).trial.cards.length, 3);
+});
+
+await test('an open trial shows three cards with public-card facts, a locked row, and records each view', async () => {
   const { service, views, picks } = world();
-  const trial = await service.member(member);
+  const { trial, lockedPhotoKeys } = await service.member(member);
   assert.equal(trial.open, true);
   assert.deepEqual(
     trial.cards.map((card) => Object.keys(card).sort()),
-    Array(3).fill(['age', 'highestDegreeCode', 'photo', 'slot']),
+    Array(3).fill([
+      'ageBand',
+      'countryCode',
+      'districtCode',
+      'educationCode',
+      'photo',
+      'professionCode',
+      'religionCode',
+      'slot',
+      'verified',
+      'wants',
+    ]),
     'no name, member code, id or anything else of the person',
   );
   assert.deepEqual(
     trial.cards.map((card) => card.photo),
-    ['clear', 'blurred', 'blurred'],
+    ['clear', 'clear', 'clear'],
   );
-  assert.equal(trial.cards[0]!.age, 28);
+  assert.deepEqual(trial.cards[0]!.ageBand, { min: 25, max: 29 });
   assert.deepEqual(
     [...picks.values()].map((pick) => pick.candidateId),
     ['p1', 'p2', 'p3'],
   );
   assert.equal(views.length, 3);
+  // The locked row: the next fit the system may show (p4); p5 answered 3 and is never shown.
+  assert.equal(trial.locked.length, 1);
+  assert.equal(trial.locked[0]!.photo, null, 'the process makes the blurred picture');
+  assert.equal('slot' in trial.locked[0]!, false);
+  assert.deepEqual(lockedPhotoKeys, [`${agencyId}/p4/photo.webp`]);
   // p4 (a mismatch) and p5 (answer 3) still fit-count only where they fit: p5 fits, p4 does not.
   assert.deepEqual(trial.more, { count: null, few: true });
   // A second read keeps the same three and records the views again.
@@ -308,8 +362,8 @@ await test('a card photo follows the same rule and is refused once the trial is 
     blurred: false,
     viewerCode: 'M0000001',
   });
-  assert.equal((await service.photoKey(member, 2)).blurred, true);
-  const closedTrial = world({ facts: facts({ paidBefore: 3000 }) });
+  assert.equal((await service.photoKey(member, 2)).blurred, false);
+  const closedTrial = world({ facts: facts({ verified: false }) });
   await assert.rejects(closedTrial.service.photoKey(member, 1), rejects(404, 'PHOTO_NOT_FOUND'));
 });
 
@@ -365,5 +419,33 @@ await test('only staff who look after the client may see or swap, and only while
   await assert.rejects(
     off.service.setPick(admin, CLIENT, 1, { memberCode: 'M00000p5' }, 'corr'),
     rejects(409, 'TRIAL_OFF'),
+  );
+});
+
+await test('a paid member opens a card: the person joins their window and the id comes back', async () => {
+  const paid = world({ facts: facts({ paidBefore: 3000 }) });
+  await paid.service.member(member);
+  const opened = await paid.service.open(member, 2, 'test');
+  const pick = (await paid.picks.get(2))!;
+  assert.equal(opened.candidateId, pick.candidateId);
+  assert.deepEqual(paid.released, [{ candidateId: pick.candidateId, by: member.accountId }]);
+  assert.equal(paid.events.at(-1)?.type, 'candidates.released');
+  paid.refused.add(paid.picks.get(1)!.candidateId);
+  await assert.rejects(paid.service.open(member, 1, 'test'), rejects(409, 'PROFILE_NOT_AVAILABLE'));
+});
+
+await test('before the fee is paid a card cannot be opened, and staff cannot use the member route', async () => {
+  const unpaid = world();
+  await unpaid.service.member(member);
+  await assert.rejects(unpaid.service.open(member, 1, 'test'), rejects(409, 'SEARCH_NOT_ACTIVE'));
+  const draft = world({ facts: facts({ paidBefore: 3000 }) });
+  await draft.service.member(member);
+  draft.ownStatus('draft');
+  await assert.rejects(draft.service.open(member, 1, 'test'), rejects(409, 'BIODATA_NOT_LIVE'));
+  assert.deepEqual(draft.released, []);
+  assert.deepEqual(unpaid.released, []);
+  await assert.rejects(
+    unpaid.service.open({ ...member, role: 'agent' }, 1, 'test'),
+    rejects(403, 'FORBIDDEN'),
   );
 });

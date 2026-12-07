@@ -54,6 +54,14 @@ function fixture() {
   const stored: PaymentRow[] = [row()];
   const agreements = new Map<AgreementStage, number>([['registration', 5000]]);
   const requests: PaymentRequest[] = [];
+  const instalments: {
+    id: string;
+    position: number;
+    name: string;
+    amount: number;
+    dueOn: string | null;
+    removed: boolean;
+  }[] = [];
   let details: ReceivingAccountDetails | null = null;
   let qrKey: string | null = null;
   let nextReference = 0;
@@ -69,12 +77,22 @@ function fixture() {
     requests: async () => requests.map((request) => ({ ...request })),
     claims: async () => [],
     agencyAppCode: async () => 'M2S3',
-    createRequest: async (_a: string, _id: string, amount: number, referenceCode: string) => {
+    createRequest: async (
+      _a: string,
+      _id: string,
+      amount: number,
+      referenceCode: string,
+      _by: string,
+      stage: 'registration' | 'success' = 'registration',
+      instalmentId: string | null = null,
+    ) => {
       if (requests.some((request) => request.referenceCode === referenceCode)) return null;
       const id = String(requests.length + 1);
       requests.unshift({
         id,
-        stage: 'registration',
+        stage,
+        instalmentId,
+        name: instalments.find((item) => item.id === instalmentId)?.name ?? null,
         status: 'open',
         amount,
         referenceCode,
@@ -88,6 +106,33 @@ function fixture() {
       if (amount) request.amount = amount;
       else request.status = 'cancelled';
       return true;
+    },
+    instalments: async () =>
+      instalments
+        .filter((item) => !item.removed)
+        .sort((x, y) => x.position - y.position)
+        .map(({ id, position, name, amount, dueOn }) => ({ id, position, name, amount, dueOn })),
+    insertInstalment: async (
+      _a: string,
+      _p: string,
+      item: { position: number; name: string; amount: number; dueOn: string | null },
+    ) => {
+      const id = `i${instalments.length + 1}`;
+      instalments.push({ id, ...item, removed: false });
+      return id;
+    },
+    updateInstalment: async (
+      _a: string,
+      id: string,
+      item: { position: number; name: string; amount: number; dueOn: string | null },
+    ) => {
+      Object.assign(
+        instalments.find((row) => row.id === id)!,
+        item,
+      );
+    },
+    removeInstalment: async (_a: string, id: string) => {
+      instalments.find((row) => row.id === id)!.removed = true;
     },
     receivingAccount: async () => ({ details, qrKey }),
     setReceivingAccount: async (_a: string, next: ReceivingAccountDetails) => {
@@ -144,6 +189,7 @@ function fixture() {
     files,
     stored,
     requests,
+    instalments,
     setKey: (key: string | null) => (invoiceKey = key),
   };
 }
@@ -478,5 +524,136 @@ await test('a new amount is whole taka within range and needs a reason of a few 
   assert.equal(
     amountChangeSchema.safeParse({ amount: 100, reason: 'Entered wrongly' }).success,
     true,
+  );
+});
+
+await test('instalments: named parts, the first opens at once, the others when the agent opens them', async () => {
+  const { service, events } = fixture();
+  const plan = await service.setInstalments(
+    staff(),
+    profile.id,
+    {
+      instalments: [
+        { name: 'Registration fee', amount: 5000 },
+        { name: 'Second part', amount: 10000, dueOn: '2027-01-15' },
+        { name: 'After the wedding', amount: 20000 },
+      ],
+    },
+    'test',
+  );
+  assert.deepEqual(
+    plan.instalments.map((item) => [item.position, item.name, item.status]),
+    [
+      [1, 'Registration fee', 'open'],
+      [2, 'Second part', 'not_open'],
+      [3, 'After the wedding', 'not_open'],
+    ],
+  );
+  assert.equal(plan.instalments[1]?.dueOn, '2027-01-15');
+  assert.equal(plan.total.agreed, 35000);
+  assert.equal(plan.requests[0]?.stage, 'registration');
+  assert.equal(plan.requests[0]?.name, 'Registration fee');
+  const second = plan.instalments[1]!.id;
+  const opened = await service.openInstalment(staff(), profile.id, second, 'test');
+  const open = opened.instalments.find((item) => item.id === second)!;
+  assert.equal(open.status, 'open');
+  assert.equal(opened.requests.find((item) => item.id === open.requestId)?.stage, 'success');
+  await assert.rejects(
+    service.openInstalment(staff(), profile.id, second, 'test'),
+    code(409, 'INSTALMENT_ALREADY_OPEN'),
+  );
+  await assert.rejects(
+    service.openInstalment(staff(), profile.id, 'missing', 'test'),
+    code(404, 'INSTALMENT_NOT_FOUND'),
+  );
+  assert.equal(events.filter((event) => event === 'payment.request_created').length, 2);
+});
+
+await test('instalments: an open window follows its amount; removing one closes it; the older plan is refused', async () => {
+  const { service, requests } = fixture();
+  const first = await service.setInstalments(
+    staff(),
+    profile.id,
+    {
+      instalments: [
+        { name: 'One', amount: 5000 },
+        { name: 'Two', amount: 7000 },
+      ],
+    },
+    'test',
+  );
+  const [one, two] = first.instalments;
+  await service.openInstalment(staff(), profile.id, two!.id, 'test');
+  const changed = await service.setInstalments(
+    staff(),
+    profile.id,
+    { instalments: [{ id: one!.id, name: 'One renamed', amount: 6000 }] },
+    'test',
+  );
+  assert.deepEqual(
+    changed.instalments.map((item) => [item.name, item.amount, item.status]),
+    [['One renamed', 6000, 'open']],
+  );
+  assert.equal(requests.find((item) => item.instalmentId === one!.id)?.amount, 6000);
+  assert.equal(requests.find((item) => item.instalmentId === two!.id)?.status, 'cancelled');
+  await assert.rejects(
+    service.setFeePlan(staff(), profile.id, { beforeMatch: 1000, afterMatch: 1000 }, 'test'),
+    code(409, 'USE_INSTALMENTS'),
+  );
+});
+
+await test('instalments: a reported or paid part keeps its amount and place', async () => {
+  const { service, requests } = fixture();
+  const plan = await service.setInstalments(
+    staff(),
+    profile.id,
+    {
+      instalments: [
+        { name: 'One', amount: 5000 },
+        { name: 'Two', amount: 7000 },
+      ],
+    },
+    'test',
+  );
+  const [one, two] = plan.instalments;
+  requests.find((item) => item.instalmentId === one!.id)!.status = 'confirmed';
+  for (const instalments of [
+    [{ id: one!.id, name: 'One', amount: 5500 }],
+    [
+      { id: two!.id, name: 'Two', amount: 7000 },
+      { id: one!.id, name: 'One', amount: 5000 },
+    ],
+    [{ id: two!.id, name: 'Two', amount: 7000 }],
+  ])
+    await assert.rejects(
+      service.setInstalments(staff(), profile.id, { instalments }, 'test'),
+      code(409, 'INSTALMENT_LOCKED'),
+    );
+  const renamed = await service.setInstalments(
+    staff(),
+    profile.id,
+    {
+      instalments: [
+        { id: one!.id, name: 'Paid part', amount: 5000, dueOn: '2027-02-01' },
+        { id: two!.id, name: 'Two', amount: 9000 },
+      ],
+    },
+    'test',
+  );
+  assert.deepEqual(
+    renamed.instalments.map((item) => [item.name, item.status, item.amount]),
+    [
+      ['Paid part', 'paid', 5000],
+      ['Two', 'not_open', 9000],
+    ],
+  );
+  await assert.rejects(
+    service.setInstalments(
+      staff(),
+      profile.id,
+      { instalments: [{ id: 'nope', name: 'X', amount: 1 }] },
+      'test',
+    ),
+    code(404, 'INSTALMENT_NOT_FOUND'),
   );
 });

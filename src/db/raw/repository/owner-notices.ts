@@ -8,7 +8,7 @@ import type { WorkflowEvent } from '../../../bo/event.js';
  *
  * The line is one kind (`client.update`); `what` says which: status_paused, status_active, status_closed,
  * matched, unmatched, verification_revoked, payment_recorded, payment_voided, payment_amount_changed,
- * agreement_set, photo_added, photo_removed, cv_added, cv_removed, review_cancelled, biodata_filled, agent_assigned. `count` carries an amount in
+ * agreement_set, payment_requested, photo_added, photo_removed, cv_added, cv_removed, review_cancelled, biodata_filled, agent_assigned. `count` carries an amount in
  * taka and `name` the agent's name.
  */
 export type OwnerUpdate =
@@ -22,6 +22,7 @@ export type OwnerUpdate =
   | 'payment_voided'
   | 'payment_amount_changed'
   | 'agreement_set'
+  | 'payment_requested'
   | 'photo_added'
   | 'photo_removed'
   | 'cv_added'
@@ -112,6 +113,28 @@ async function toldBy(tx: Transaction, event: WorkflowEvent): Promise<Told[]> {
       );
       return row
         ? [{ profileId: subjectId, what: 'agreement_set', amount: Number(row.amount) }]
+        : [];
+    }
+    // An instalment was opened for payment (flexible instalments, 7 December 2026): its amount and the name the
+    // agent gave it.
+    case 'payment.request_created': {
+      const row = await one(
+        tx,
+        `SELECT q.profile_id, q.amount::bigint AS amount, i.name
+           FROM matrimony.payment_requests q
+           LEFT JOIN matrimony.fee_instalments i ON (i.agency_id, i.id) = (q.agency_id, q.instalment_id)
+          WHERE q.agency_id = $1 AND q.id = $2`,
+        [agencyId, subjectId],
+      );
+      return row
+        ? [
+            {
+              profileId: row.profile_id as string,
+              what: 'payment_requested',
+              amount: Number(row.amount),
+              ...(row.name ? { name: row.name as string } : {}),
+            },
+          ]
         : [];
     }
     case 'photo.uploaded':

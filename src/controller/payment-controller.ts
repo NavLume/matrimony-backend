@@ -12,6 +12,7 @@ import {
   rejectClaimSchema,
   agreementInputSchema,
   feePlanSchema,
+  instalmentPlanSchema,
   receivingAccountSchema,
   deletePaymentSchema,
   paymentInputSchema,
@@ -33,6 +34,7 @@ const stageParams = clientParams.extend({ stage: stageParamSchema });
 const ownPaymentParams = z.object({ paymentId: z.uuid() });
 const requestParams = z.object({ requestId: z.uuid() });
 const claimParams = z.object({ claimId: z.uuid() });
+const instalmentParams = clientParams.extend({ instalmentId: z.uuid() });
 
 function claimFields(header: string | string[] | undefined): unknown {
   if (
@@ -76,6 +78,8 @@ export function registerPaymentController(
     | 'ledger'
     | 'setAgreement'
     | 'setFeePlan'
+    | 'setInstalments'
+    | 'openInstalment'
     | 'getReceivingAccount'
     | 'saveReceivingAccount'
     | 'saveReceivingQr'
@@ -291,6 +295,24 @@ export function registerPaymentController(
       feePlanSchema.parse(req.body),
       req.id,
     ),
+  );
+
+  app.put('/api/v1/staff/clients/:profileId/instalments', { config: staffOnly }, async (req) =>
+    payments.setInstalments(
+      actor(req),
+      clientParams.parse(req.params).profileId,
+      instalmentPlanSchema.parse(req.body),
+      req.id,
+    ),
+  );
+
+  app.post(
+    '/api/v1/staff/clients/:profileId/instalments/:instalmentId/open',
+    { config: staffOnly },
+    async (req) => {
+      const params = instalmentParams.parse(req.params);
+      return payments.openInstalment(actor(req), params.profileId, params.instalmentId, req.id);
+    },
   );
 
   app.put(

@@ -5,12 +5,17 @@ import { countFits, fitCountOf } from '../bo/fit-count.js';
 import { ageOn } from '../bo/profile.js';
 import type { ProfileRecord } from '../bo/profile-state.js';
 import {
+  LOCKED_CARDS,
   TRIAL_SUGGESTIONS,
   fillSlots,
   mayAppearInTrial,
   rankForTrial,
+  systemMayPick,
+  trialDetails,
   trialPhoto,
   type MemberTrial,
+  type TrialCard,
+  type TrialPoolEntry,
   type StaffTrial,
   type TrialPerson,
   type TrialPickInput,
@@ -21,15 +26,29 @@ import { AppError } from '../exception/app-error.js';
 import { journeyState } from './journey-state.js';
 import type { ProfileActor } from './profile-service.js';
 
-const closed = (enabled: boolean): MemberTrial => ({ enabled, open: false, cards: [], more: null });
+const closed = (enabled: boolean): MemberTrial => ({
+  enabled,
+  open: false,
+  cards: [],
+  locked: [],
+  more: null,
+});
+const view = (trial: MemberTrial): MemberTrialView => ({ trial, lockedPhotoKeys: [] });
+
+/** The member's trial with the storage keys of the locked photos, for the process only. */
+export interface MemberTrialView {
+  trial: MemberTrial;
+  lockedPhotoKeys: (string | null)[];
+}
 
 /**
- * The trial before activation (WP10, `bo/trial.ts`). A member reads their three cards and their photos; staff of
- * the client read the picks with suggestions and swap a card. Whether the trial is open comes from the same journey
- * state the dashboard uses (agency switch on, identity verified, search not activated), so the two never disagree.
+ * The three matches of "My matches" (WP10, `bo/trial.ts`). A member reads their three cards, their photos and the
+ * locked row; staff of the client read the picks with suggestions and swap a card. Whether the cards show comes from
+ * the same journey state the dashboard uses (agency switch on, identity verified, preferences given), so the two never
+ * disagree.
  *
- * Nothing here returns more of a picked person to the member than photo, age and education. The photo is decided by
- * `trialPhoto` and served by the process (blurred, or clear with the viewer's member code).
+ * Nothing here returns more of a person to the member than a public "Meet our members" card does. The photo is decided
+ * by `trialPhoto` and served by the process (blurred, or clear with the viewer's member code).
  */
 export class TrialService {
   constructor(
@@ -37,30 +56,39 @@ export class TrialService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async member(actor: ProfileActor): Promise<MemberTrial> {
+  /**
+   * The member's three cards, the locked row after them, and where each locked photo is stored (the process turns
+   * those into blurred pictures; the keys never leave the server).
+   */
+  async member(actor: ProfileActor): Promise<MemberTrialView> {
     if (actor.role !== 'member') throw new AppError(403, 'FORBIDDEN');
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const own = await unit.ownProfile(actor.agencyId, actor.accountId);
-      if (!own) return closed(false);
+      if (!own) return view(closed(false));
       const facts = await unit.stateFacts(actor.agencyId, own.id);
-      if (!facts?.trialEnabled) return closed(false);
-      if (!journeyState(facts).trialOpen) return closed(true);
+      if (!facts?.trialEnabled) return view(closed(false));
+      if (!journeyState(facts).trialOpen) return view(closed(true));
       const client = await unit.lockClient(actor.agencyId, own.id);
       const gender = client?.data.profile.gender;
-      if (!client || !gender) return { enabled: true, open: true, cards: [], more: null };
-      const picks = await this.ensurePicks(unit, actor.agencyId, client, gender);
-      const people = byId(await unit.people(actor.agencyId, [...picks.values()]));
+      if (!client || !gender)
+        return view({ enabled: true, open: true, cards: [], locked: [], more: null });
       const today = this.now();
-      const cards = [...picks.entries()].flatMap(([slot, id]) => {
+      const pool = await unit.pool(actor.agencyId, own.id, gender, POOL_LIMIT);
+      const picks = await this.ensurePicks(unit, actor.agencyId, client, gender, pool);
+      const ids = [...picks.values()];
+      const people = byId(await unit.people(actor.agencyId, ids));
+      const details = await unit.details(actor.agencyId, ids);
+      const cards: TrialCard[] = [...picks.entries()].flatMap(([slot, id]) => {
         const person = people.get(id);
-        if (!person) return [];
+        const data = details.get(id);
+        if (!person || !data) return [];
+        // The cards are open only for a verified viewer.
         return [
           {
             slot,
-            age: person.dateOfBirth ? ageOn(person.dateOfBirth, today) : null,
-            highestDegreeCode: person.highestDegreeCode,
-            // The trial is open only for a verified viewer.
+            ...trialDetails(data, today),
             photo: trialPhoto(person, true),
+            verified: person.verified,
           },
         ];
       });
@@ -69,15 +97,81 @@ export class TrialService {
         own.id,
         cards.map((card) => ({ viewedId: picks.get(card.slot)!, photo: card.photo })),
       );
-      const picked = new Set(picks.values());
-      const pool = await unit.fitPool(actor.agencyId, own.id, gender, POOL_LIMIT);
+      const picked = new Set(ids);
+      const rest = rankForTrial(client.data, pool, today).filter(
+        (entry) => !picked.has(entry.id) && systemMayPick(entry),
+      );
+      const lockedEntries = rest.slice(0, LOCKED_CARDS);
+      const lockedPhotoKeys = await Promise.all(
+        lockedEntries.map((entry) => unit.photoKey(actor.agencyId, entry.id)),
+      );
       const more = countFits(
         client.data,
         {},
         pool.filter((row) => !picked.has(row.id)).map((row) => row.data),
         today,
       );
-      return { enabled: true, open: true, cards, more: fitCountOf(more) };
+      return {
+        trial: {
+          enabled: true,
+          open: true,
+          cards,
+          locked: lockedEntries.map((entry) => ({
+            ...trialDetails(entry.data, today),
+            photo: null,
+          })),
+          more: fitCountOf(more),
+        },
+        lockedPhotoKeys,
+      };
+    });
+  }
+
+  /**
+   * A paid member opens one of their three cards (owner, 7 December 2026: once the fee is paid, no call is needed to
+   * ask). The person joins the member's window, and the answer is their id, so the full profile page and the usual
+   * request work. Before the search is activated: 409 SEARCH_NOT_ACTIVE. Before the member's biodata is live: 409
+   * BIODATA_NOT_LIVE. A person staff removed or the member said no to: 409 PROFILE_NOT_AVAILABLE. A full window: 409
+   * CAP_REACHED.
+   */
+  async open(
+    actor: ProfileActor,
+    slot: TrialSlot,
+    correlationId: string,
+  ): Promise<{ candidateId: string }> {
+    if (actor.role !== 'member') throw new AppError(403, 'FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const own = await unit.ownProfile(actor.agencyId, actor.accountId);
+      if (!own) throw new AppError(404, 'PROFILE_NOT_FOUND');
+      const facts = await unit.stateFacts(actor.agencyId, own.id);
+      if (!facts || !journeyState(facts).activated) throw new AppError(409, 'SEARCH_NOT_ACTIVE');
+      // Profiles open and requests go out only once the member's own biodata is live (checked by the agency).
+      if (own.status !== 'active') throw new AppError(409, 'BIODATA_NOT_LIVE');
+      await unit.lockClient(actor.agencyId, own.id);
+      const pick = (await unit.picks(actor.agencyId, own.id)).find(
+        (row) => row.slot === slot && row.live,
+      );
+      if (!pick) throw new AppError(404, 'PROFILE_NOT_FOUND');
+      const outcome = await unit.releaseToClient(
+        actor.agencyId,
+        own.id,
+        pick.candidateId,
+        // Who chose the person: the adviser who swapped the card in, else the member who opened it.
+        pick.pickedBy?.id ?? actor.accountId,
+      );
+      if (outcome === 'refused') throw new AppError(409, 'PROFILE_NOT_AVAILABLE');
+      if (outcome === 'full') throw new AppError(409, 'CAP_REACHED');
+      await unit.appendEvent({
+        id: randomUUID(),
+        agencyId: actor.agencyId,
+        actorId: actor.accountId,
+        subjectId: own.id,
+        type: 'candidates.released',
+        version: 1,
+        occurredAt: this.now().toISOString(),
+        correlationId,
+      });
+      return { candidateId: pick.candidateId };
     });
   }
 
@@ -250,6 +344,7 @@ export class TrialService {
     agencyId: string,
     client: ProfileRecord,
     gender: string,
+    pool?: readonly TrialPoolEntry[],
   ): Promise<Map<TrialSlot, string>> {
     const rows = await unit.picks(agencyId, client.id);
     const kept = new Map<TrialSlot, string>(
@@ -258,7 +353,7 @@ export class TrialService {
     if (kept.size < 3) {
       const ranked = rankForTrial(
         client.data,
-        await unit.pool(agencyId, client.id, gender, POOL_LIMIT),
+        pool ?? (await unit.pool(agencyId, client.id, gender, POOL_LIMIT)),
         this.now(),
       );
       // A stale person stays out of the new picks too (they are not in the published pool anyway).

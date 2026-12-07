@@ -85,6 +85,14 @@ async function setup(role: 'admin' | 'agent' | 'member' = 'admin') {
         calls.push({ name: 'update', actor, args });
         return story;
       },
+      storyAnswer: async (actor) => {
+        calls.push({ name: 'storyAnswer', actor, args: [] });
+        return { asked: true, answer: null };
+      },
+      answerStory: async (actor, ...args) => {
+        calls.push({ name: 'answerStory', actor, args });
+        return { asked: true, answer: args[0] };
+      },
     },
     registrations: { signInMethods: async () => null },
     identities: {
@@ -201,4 +209,34 @@ await test('an edit takes the whole story without a publish flag, and the story 
     400,
   );
   assert.equal((await call('PUT', '/api/v1/admin/success-stories/not-an-id', NEW)).statusCode, 400);
+});
+
+await test('only a member reads or answers "May we share your story?"; the answer must be true or false', async (t) => {
+  for (const role of ['agent', 'admin'] as const) {
+    const { app, call, calls } = await setup(role);
+    t.after(() => app.close());
+    assert.equal((await call('GET', '/api/v1/me/story-answer')).statusCode, 403, role);
+    assert.equal(
+      (await call('PUT', '/api/v1/me/story-answer', { answer: true })).statusCode,
+      403,
+      role,
+    );
+    assert.equal(calls.length, 0);
+  }
+  const { app, call, calls } = await setup('member');
+  t.after(() => app.close());
+  const read = await call('GET', '/api/v1/me/story-answer');
+  assert.equal(read.statusCode, 200);
+  assert.deepEqual(read.json(), { asked: true, answer: null });
+  const saved = await call('PUT', '/api/v1/me/story-answer', { answer: false });
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(saved.json(), { asked: true, answer: false });
+  assert.equal(calls.at(-1)?.args[0], false);
+  for (const bad of [{}, { answer: 'yes' }, { answer: true, extra: 1 }])
+    assert.equal(
+      (await call('PUT', '/api/v1/me/story-answer', bad)).statusCode,
+      400,
+      JSON.stringify(bad),
+    );
+  assert.equal(calls.length, 2);
 });

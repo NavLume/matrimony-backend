@@ -1371,7 +1371,7 @@ paths:
         identity document waiting more than 2 days (`review_waiting`), a request waiting for the agent's approval more
         than 2 days (`request_in_review`), an approved request unanswered for more than 5 days
         (`request_unanswered`), a published client with an agent and no profile released after 3 days
-        (`no_candidates`), and an accepted request with no meeting or match after 7 days (`no_meeting`). An agent sees
+        (`no_candidates`), an accepted request with no meeting or match after 7 days (`no_meeting`), and an instalment past its due date that is neither paid nor reported (`instalment_due`). An agent sees
         their own clients; an admin sees everyone and a workload line for each agent. At most 300 items.
       security:
         - bearerAuth: []
@@ -2385,7 +2385,57 @@ paths:
         '400': { $ref: '#/components/responses/Error400' }
         '403': { $ref: '#/components/responses/Error403' }
         '404': { $ref: '#/components/responses/TenantNotFound' }
-        '409': { description: AMOUNT_LOCKED when changing a claimed or confirmed amount. }
+        '409': { description: AMOUNT_LOCKED when changing a claimed or confirmed amount. USE_INSTALMENTS once the client has instalments. }
+        '503': { description: PAYMENT_REFERENCE_UNAVAILABLE when the reference cannot be reserved. }
+
+  /api/v1/staff/clients/{profileId}/instalments:
+    put:
+      tags: [Payments]
+      summary: Set a client's instalments
+      description: >-
+        Admin or the assigned agent. 1 to 20 instalments in order, each named by the agent, with an amount and an optional
+        due date. An id keeps an existing instalment; one left out is removed (its open request is cancelled). The first
+        instalment is opened for payment at once (the fee before matching); the others wait until the agent opens them.
+        An instalment that was reported or paid keeps its amount and place.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InstalmentPlan' }
+      responses:
+        '200':
+          description: The updated ledger.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentLedger' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: PROFILE_NOT_FOUND, or INSTALMENT_NOT_FOUND for an unknown id. }
+        '409': { description: INSTALMENT_LOCKED when a reported or paid instalment would change amount or place or be removed. }
+        '503': { description: PAYMENT_REFERENCE_UNAVAILABLE when the reference cannot be reserved. }
+
+  /api/v1/staff/clients/{profileId}/instalments/{instalmentId}/open:
+    post:
+      tags: [Payments]
+      summary: Open an instalment for payment
+      description: Admin or the assigned agent. The client then sees it as due and can pay it. The client is told in the inbox.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: instalmentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The updated ledger.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentLedger' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: PROFILE_NOT_FOUND or INSTALMENT_NOT_FOUND. }
+        '409': { description: INSTALMENT_ALREADY_OPEN. }
         '503': { description: PAYMENT_REFERENCE_UNAVAILABLE when the reference cannot be reserved. }
 
   /api/v1/staff/clients/{profileId}/agreements/{stage}:
@@ -5527,6 +5577,8 @@ paths:
       tags: [My photos]
       summary: Choose who sees my photos clearly
       description: |
+        No longer used by members (owner, 7 December 2026): who sees the photo is the adviser's decision, so this
+        answers 403 `VISIBILITY_STAFF_ONLY`; staff use `/api/v1/staff/clients/{profileId}/visibility`. Kept for older apps.
         `blurred` means other members see the photos blurred (a small, soft picture made by the server, never the clear
         one) until a proposal between them is accepted. `clear` shows them as released. Photos shown clearly carry the
         viewer's member code as a watermark.
@@ -5583,6 +5635,8 @@ paths:
       tags: [My photos]
       summary: Choose who may see me before an introduction
       description: |
+        No longer used by members (owner, 7 December 2026): who sees the photo is the adviser's decision, so this
+        answers 403 `VISIBILITY_STAFF_ONLY`; staff use `/api/v1/staff/clients/{profileId}/visibility`. Kept for older apps.
         Who may see me before my adviser introduces me. One answer sets the website card and the photo privacy
         together, at once and without review:
         1 a blurred card on the website, released families see the photo clearly, and (once the trial exists) members
@@ -6493,11 +6547,52 @@ paths:
         '400': { $ref: '#/components/responses/Error400' }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/me/story-answer:
+    get:
+      tags: [Matches]
+      summary: My answer to "May we share your story?"
+      description: Members only. Asked once the journey is complete (an active match and the after-match fee paid in full); before that asked is false. answer is null until the member answers.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Whether the question applies, and the answer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoryAnswer' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+    put:
+      tags: [Matches]
+      summary: Answer "May we share your story?"
+      description: Members only, once the journey is complete; the answer may be changed later. Yes records the member's side of consent on the match's success story (a draft with the couple's names is started when there is none); no takes it away and hides a published story. An admin still decides what is published. 409 STORY_NOT_ASKED before the journey is complete. Event story.answered.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [answer]
+              properties:
+                answer: { type: boolean }
+      responses:
+        '200':
+          description: The saved answer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoryAnswer' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '409': { description: 'STORY_NOT_ASKED.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/v1/me/trial:
     get:
       tags: [Matches]
-      summary: My three trial cards before activation
-      description: Members only. The trial before activation (WP10), behind the agency setting trial.enabled. Open when the setting is on, the member's identity is verified and the search is not activated yet. The system picks three published profiles of the other gender from the member's preferences (only people who answered 1 or 2 to who may see them, or were not asked, with an approved photo); the adviser may swap any card at any time. A card has only the slot, age, education and how the photo shows; nothing else of the person is returned. Every read is recorded (who, whom, which day, clear or blurred). more is how many other profiles fit, with the same rule as the fit count (1 to 4 only as few). Not cached.
+      summary: My three matches and the locked row
+      description: Members only. The three matches of My matches (WP10), behind the agency setting trial.enabled (on unless the admin turns it off). Open when the member's identity is verified and partner preferences are given; stays open after the fee is paid. The system picks three published profiles of the other gender from the member's preferences (answers 1 or 2 or not asked, with an approved photo, verified people first); the adviser may swap any card at any time. A card carries the same facts as a public Meet our members card plus the slot, how the photo shows (clear unless answer 4) and whether the person is verified; no name, member code or contact. locked is up to three further fits with the same facts and a heavily blurred photo as a data URL. Every read of the three is recorded (who, whom, which day, clear or blurred). more is how many other profiles fit (1 to 4 only as few). Not cached.
       security:
         - bearerAuth: []
       responses:
@@ -6508,6 +6603,33 @@ paths:
               schema: { $ref: '#/components/schemas/MemberTrial' }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/me/trial/{slot}/open:
+    post:
+      tags: [Trial]
+      summary: Open one of the member's three matches after payment
+      description: >-
+        Member only. Once the search is activated (the first instalment paid and the identity verified), the person on the
+        card joins the member's window as a released candidate, so their full profile and the usual connection request
+        work. Answers the person's id for /me/matches/{id}.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: slot, in: path, required: true, schema: { type: integer, enum: [1, 2, 3] } }
+      responses:
+        '200':
+          description: The person's id.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [candidateId]
+                properties:
+                  candidateId: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: PROFILE_NOT_FOUND when the card is empty or the person is no longer published. }
+        '409': { description: SEARCH_NOT_ACTIVE before payment, BIODATA_NOT_LIVE while the member's own biodata is not live yet, PROFILE_NOT_AVAILABLE when staff removed the person or the member said no, CAP_REACHED when the window is full. }
+
   /api/v1/me/trial/{slot}/photo:
     get:
       tags: [Matches]
@@ -8813,6 +8935,7 @@ components:
         amount: { type: integer, description: Whole taka. }
         paidOn: { type: string, format: date }
         method: { type: string, enum: [cash, bank, bkash, other, bangla_qr] }
+        instalment: { type: string, description: "The instalment's name, when the payment went through one." }
         receipt:
           description: Numbered receipt for a payment confirmed through a claim.
           type: object
@@ -9589,7 +9712,7 @@ components:
       additionalProperties: false
       required: [kind, since, client, with, agent]
       properties:
-        kind: { type: string, enum: [review_waiting, request_in_review, request_unanswered, no_candidates, no_meeting] }
+        kind: { type: string, enum: [review_waiting, request_in_review, request_unanswered, no_candidates, no_meeting, instalment_due] }
         since: { type: string, format: date-time }
         client:
           type: object
@@ -9976,23 +10099,80 @@ components:
       type: string
       enum: [clear, blurred, none]
       description: clear only when the pictured person answered 1 and the viewer is verified; none when there is no approved photo.
+    CardWants:
+      type: object
+      additionalProperties: false
+      description: A few words from the person's own partner preferences.
+      required: [ageMin, ageMax, educationMinCode, professionCodes, districtCodes, practiceCodes]
+      properties:
+        ageMin: { type: [integer, 'null'] }
+        ageMax: { type: [integer, 'null'] }
+        educationMinCode: { type: [string, 'null'] }
+        professionCodes: { type: array, items: { type: string } }
+        districtCodes: { type: array, items: { type: string } }
+        practiceCodes: { type: array, items: { type: string } }
     TrialCard:
       type: object
       additionalProperties: false
-      required: [slot, age, highestDegreeCode, photo]
+      description: One of the three matches, with the same facts as a public Meet our members card and the photo.
+      required: [slot, ageBand, professionCode, districtCode, religionCode, countryCode, educationCode, wants, photo, verified]
       properties:
         slot: { type: integer, enum: [1, 2, 3] }
-        age: { type: [integer, 'null'] }
-        highestDegreeCode: { type: [string, 'null'] }
+        ageBand:
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [min, max]
+              properties:
+                min: { type: integer }
+                max: { type: integer }
+            - type: 'null'
+        professionCode: { type: [string, 'null'] }
+        districtCode: { type: [string, 'null'] }
+        religionCode: { type: [string, 'null'] }
+        countryCode: { type: string }
+        educationCode: { type: [string, 'null'] }
+        wants: { $ref: '#/components/schemas/CardWants' }
         photo: { $ref: '#/components/schemas/TrialPhoto' }
+        verified: { type: boolean, description: The person's identity is verified by the agency. }
+    LockedCard:
+      type: object
+      additionalProperties: false
+      description: A further fit shown locked behind the three, never opened. The photo is a heavily blurred picture as a data URL.
+      required: [ageBand, professionCode, districtCode, religionCode, countryCode, educationCode, wants, photo]
+      properties:
+        ageBand:
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [min, max]
+              properties:
+                min: { type: integer }
+                max: { type: integer }
+            - type: 'null'
+        professionCode: { type: [string, 'null'] }
+        districtCode: { type: [string, 'null'] }
+        religionCode: { type: [string, 'null'] }
+        countryCode: { type: string }
+        educationCode: { type: [string, 'null'] }
+        wants: { $ref: '#/components/schemas/CardWants' }
+        photo: { type: [string, 'null'] }
+    StoryAnswer:
+      type: object
+      additionalProperties: false
+      required: [asked, answer]
+      properties:
+        asked: { type: boolean }
+        answer: { type: [boolean, 'null'] }
     MemberTrial:
       type: object
       additionalProperties: false
-      required: [enabled, open, cards, more]
+      required: [enabled, open, cards, locked, more]
       properties:
-        enabled: { type: boolean, description: The agency switched the trial on. }
-        open: { type: boolean, description: 'Enabled, identity verified and the search not activated yet.' }
+        enabled: { type: boolean, description: The agency switched the three matches on (on unless turned off). }
+        open: { type: boolean, description: 'Enabled, identity verified and partner preferences given. Stays open after the fee is paid.' }
         cards: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/TrialCard' } }
+        locked: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/LockedCard' } }
         more:
           description: How many more profiles fit beyond the cards. Null when not open.
           anyOf:
@@ -10056,12 +10236,46 @@ components:
       properties:
         candidateId: { type: string, format: uuid }
         memberCode: { type: string, pattern: '^[Mm][0-9]{7}$', description: 'Trimmed and upper-cased.' }
+    InstalmentPlan:
+      type: object
+      additionalProperties: false
+      required: [instalments]
+      description: The sum of the amounts must be at most 100000000. Ids must not repeat.
+      properties:
+        instalments:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, amount]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string, minLength: 1, maxLength: 60, description: Trimmed. Typed by the agent. }
+              amount: { type: integer, minimum: 1, maximum: 100000000 }
+              dueOn: { type: [string, 'null'], format: date }
+    Instalment:
+      type: object
+      additionalProperties: false
+      required: [id, position, name, amount, dueOn, status, requestId, referenceCode]
+      properties:
+        id: { type: string, format: uuid }
+        position: { type: integer, minimum: 1, maximum: 20, description: '1 is the fee before matching.' }
+        name: { type: string }
+        amount: { type: integer, minimum: 1, maximum: 100000000 }
+        dueOn: { type: [string, 'null'], format: date }
+        status: { type: string, enum: [not_open, open, claimed, paid], description: 'not_open = the agent has not asked for it yet.' }
+        requestId: { type: [string, 'null'], format: uuid }
+        referenceCode: { type: [string, 'null'] }
     PaymentRequest:
       type: object
       additionalProperties: false
-      required: [id, stage, amount, status, referenceCode, createdAt]
+      required: [id, stage, instalmentId, name, amount, status, referenceCode, createdAt]
       properties:
         id: { type: string, format: uuid }
+        instalmentId: { type: [string, 'null'], format: uuid, description: Null for requests made before instalments. }
+        name: { type: [string, 'null'], description: "The instalment's name." }
         stage: { type: string, enum: [registration, success] }
         amount: { type: integer, minimum: 1, maximum: 100000000 }
         status: { type: string, enum: [open, claimed, confirmed, cancelled] }
@@ -10141,8 +10355,9 @@ components:
     PaymentLedger:
       type: object
       additionalProperties: false
-      required: [profile, stages, total, payments, requests, claims]
+      required: [profile, stages, total, payments, instalments, requests, claims]
       properties:
+        instalments: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/Instalment' }, description: 'In order. Empty for a client whose fee was set before instalments.' }
         requests: { type: array, items: { $ref: '#/components/schemas/PaymentRequest' } }
         claims: { type: array, items: { $ref: '#/components/schemas/PaymentClaim' } }
         receivingAccountConfigured: { type: boolean, description: Present only in a staff ledger. }

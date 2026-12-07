@@ -2,6 +2,7 @@ import type { Transaction } from '../../config/database.js';
 import type { AdminStory } from '../../../bo/success-story.js';
 import { profileQueries } from '../query/profile.js';
 import { MAX_PAYMENT_AMOUNT } from '../../../bo/payment.js';
+import type { OwnMatch } from '../../../bo/story-answer.js';
 
 type Row = Record<string, unknown>;
 
@@ -131,6 +132,8 @@ export class CoupleMatchRepository {
                        WHERE t.agency_id = $1 AND t.profile_id = $2 AND t.stage = 'total')
           AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
                            WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.stage = 'success' AND q.status <> 'cancelled')
+          AND NOT EXISTS (SELECT 1 FROM matrimony.fee_instalments i
+                           WHERE i.agency_id = $1 AND i.profile_id = $2 AND i.removed_at IS NULL)
        ON CONFLICT DO NOTHING RETURNING id`,
       [agencyId, profileId, reference, by],
     );
@@ -148,7 +151,10 @@ export class CoupleMatchRepository {
           AND EXISTS (SELECT 1 FROM matrimony.client_agreements r WHERE r.agency_id = $1 AND r.profile_id = $2 AND r.stage = 'registration')
           AND EXISTS (SELECT 1 FROM matrimony.client_agreements t WHERE t.agency_id = $1 AND t.profile_id = $2 AND t.stage = 'total')
           AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
-                           WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.stage = 'success' AND q.status <> 'cancelled')`,
+                           WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.stage = 'success' AND q.status <> 'cancelled')
+          -- A client with instalments has each one opened by their agent, never by the match itself.
+          AND NOT EXISTS (SELECT 1 FROM matrimony.fee_instalments i
+                           WHERE i.agency_id = $1 AND i.profile_id = $2 AND i.removed_at IS NULL)`,
       [agencyId, profileId],
     );
     return result.rows.length > 0;
@@ -170,7 +176,8 @@ export class CoupleMatchRepository {
   ) {
     await tx.query(
       `UPDATE matrimony.payment_requests SET status = 'cancelled', cancelled_by = $3, cancel_reason = 'match_undone'
-        WHERE agency_id = $1 AND profile_id = $2 AND stage = 'success' AND status = 'open'`,
+        WHERE agency_id = $1 AND profile_id = $2 AND stage = 'success' AND status = 'open'
+          AND instalment_id IS NULL`,
       [agencyId, profileId, by],
     );
   }
@@ -183,6 +190,13 @@ export class CoupleMatchRepository {
     amount: number,
     by: string,
   ): Promise<boolean> {
+    // A client with instalments keeps the parts their agent set; the match does not change them.
+    const instalments = await tx.query(
+      `SELECT 1 FROM matrimony.fee_instalments
+        WHERE agency_id = $1 AND profile_id = $2 AND removed_at IS NULL LIMIT 1`,
+      [agencyId, profileId],
+    );
+    if (instalments.rows.length > 0) return true;
     const result = await tx.query(
       `WITH fee_plan AS (
          SELECT registration.amount + $3::bigint AS total
@@ -475,6 +489,96 @@ export class CoupleMatchRepository {
       `UPDATE matrimony.success_stories SET status = 'hidden', updated_at = now()
         WHERE agency_id = $1 AND match_id = $2 AND status <> 'hidden'`,
       [agencyId, matchId],
+    );
+  }
+
+  // ---- the member's own answer about their story (Phase 7, migration 092) ---------------------------------------
+
+  /** The signed-in member's current (not undone) match, with what the story question needs; null when there is none. */
+  async ownMatch(tx: Transaction, agencyId: string, accountId: string): Promise<OwnMatch | null> {
+    const result = await tx.query(
+      `SELECT k.id AS match_id, m.id AS profile_id, (k.profile_a = m.id) AS is_a,
+              pa.full_name AS a_name, pb.full_name AS b_name,
+              (SELECT a.amount FROM matrimony.client_agreements a
+                WHERE a.agency_id = $1 AND a.profile_id = m.id AND a.stage = 'success') AS after_match,
+              COALESCE((SELECT sum(cp.amount) FROM matrimony.payment_requests r
+                          JOIN matrimony.client_payments cp ON (cp.agency_id, cp.request_id) = (r.agency_id, r.id)
+                         WHERE r.agency_id = $1 AND r.profile_id = m.id AND r.stage = 'success'
+                           AND r.status = 'confirmed' AND cp.voided_at IS NULL), 0) AS paid_after,
+              (SELECT sa.answer FROM matrimony.story_answers sa
+                WHERE sa.agency_id = $1 AND sa.match_id = k.id AND sa.profile_id = m.id) AS answer
+         FROM matrimony.member_profiles m
+         JOIN matrimony.couple_matches k
+           ON k.agency_id = m.agency_id AND k.undone_at IS NULL AND (k.profile_a = m.id OR k.profile_b = m.id)
+         JOIN matrimony.member_profiles pa ON pa.agency_id = k.agency_id AND pa.id = k.profile_a
+         JOIN matrimony.member_profiles pb ON pb.agency_id = k.agency_id AND pb.id = k.profile_b
+        WHERE m.agency_id = $1 AND m.owner_account_id = $2
+        ORDER BY k.matched_at DESC
+        LIMIT 1`,
+      [agencyId, accountId],
+    );
+    const row = result.rows[0] as Row | undefined;
+    if (!row) return null;
+    return {
+      matchId: row.match_id as string,
+      profileId: row.profile_id as string,
+      side: row.is_a === true ? 'a' : 'b',
+      names: { a: (row.a_name as string | null) ?? '', b: (row.b_name as string | null) ?? '' },
+      afterMatch: row.after_match === null ? null : Number(row.after_match),
+      paidAfter: Number(row.paid_after),
+      answer: (row.answer as boolean | null) ?? null,
+    };
+  }
+
+  async saveStoryAnswer(
+    tx: Transaction,
+    agencyId: string,
+    a: { matchId: string; profileId: string; answer: boolean; by: string },
+  ): Promise<void> {
+    await tx.query(
+      `INSERT INTO matrimony.story_answers (agency_id, match_id, profile_id, answer, answered_by)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (agency_id, match_id, profile_id)
+       DO UPDATE SET answer = EXCLUDED.answer, answered_by = EXCLUDED.answered_by, answered_at = now()`,
+      [agencyId, a.matchId, a.profileId, a.answer, a.by],
+    );
+  }
+
+  /** The match's success story, locked, unless it was removed; null when there is none. */
+  async storyOfMatch(
+    tx: Transaction,
+    agencyId: string,
+    matchId: string,
+  ): Promise<{ id: string; removed: boolean } | null> {
+    const result = await tx.query(
+      `SELECT id, removed_at IS NOT NULL AS removed FROM matrimony.success_stories
+        WHERE agency_id = $1 AND match_id = $2 FOR UPDATE`,
+      [agencyId, matchId],
+    );
+    const row = result.rows[0] as Row | undefined;
+    return row ? { id: row.id as string, removed: row.removed === true } : null;
+  }
+
+  /**
+   * One side's consent on a match story, from the member's own answer. Taking it away also hides a published story,
+   * since a published story needs both sides' consent.
+   */
+  async setStoryConsent(
+    tx: Transaction,
+    agencyId: string,
+    storyId: string,
+    side: 'a' | 'b',
+    yes: boolean,
+    by: string,
+  ): Promise<void> {
+    const column = side === 'a' ? 'consent_a_at' : 'consent_b_at';
+    await tx.query(
+      `UPDATE matrimony.success_stories
+          SET ${column} = CASE WHEN $3::boolean THEN COALESCE(${column}, now()) END,
+              status = CASE WHEN NOT $3::boolean AND status = 'published' THEN 'hidden' ELSE status END,
+              consent_by = $4, updated_at = now()
+        WHERE agency_id = $1 AND id = $2 AND removed_at IS NULL`,
+      [agencyId, storyId, yes, by],
     );
   }
 }
