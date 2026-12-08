@@ -9625,7 +9625,7 @@ components:
     Journey:
       type: object
       additionalProperties: false
-      required: [profile, state, summary, waiting, events, promises]
+      required: [profile, state, summary, week, waiting, events, promises]
       properties:
         state: { $ref: '#/components/schemas/JourneyState' }
         profile:
@@ -9688,6 +9688,14 @@ components:
             proposalsReceived: { type: integer }
             accepted: { type: integer }
             meetings: { type: integer }
+        week:
+          type: object
+          additionalProperties: false
+          description: The last seven days, counts only, never who
+          required: [sentToYou, shownToFamilies]
+          properties:
+            sentToYou: { type: integer, minimum: 0, description: Profiles the adviser released to the client }
+            shownToFamilies: { type: integer, minimum: 0, description: Distinct families the biodata was shown to (released or trial card) }
         waiting:
           type: object
           additionalProperties: false

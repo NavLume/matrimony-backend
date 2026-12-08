@@ -182,7 +182,19 @@ SELECT
   (SELECT count(*) FROM my WHERE NOT i_sent)::int AS received,
   (SELECT count(*) FROM my WHERE status = 'accepted')::int AS accepted,
   (SELECT count(*) FROM matrimony.meetings t JOIN my m ON m.id = t.interest_id
-    WHERE t.agency_id = $1 AND t.status <> 'cancelled')::int AS meetings`;
+    WHERE t.agency_id = $1 AND t.status <> 'cancelled')::int AS meetings,
+  (SELECT count(*) FROM matrimony.client_candidates c
+    WHERE c.agency_id = $1 AND c.client_profile_id = $2 AND c.state = 'released'
+      AND c.decided_at >= now() - interval '7 days')::int AS week_sent,
+  (SELECT count(DISTINCT f.viewer) FROM (
+     SELECT c.client_profile_id AS viewer FROM matrimony.client_candidates c
+      WHERE c.agency_id = $1 AND c.candidate_profile_id = $2 AND c.state = 'released'
+        AND c.decided_at >= now() - interval '7 days'
+     UNION
+     SELECT v.viewer_profile_id FROM matrimony.trial_views v
+      WHERE v.agency_id = $1 AND v.viewed_profile_id = $2
+        AND v.view_date >= (now() AT TIME ZONE 'Asia/Dhaka')::date - 6
+   ) f)::int AS week_shown`;
 
 // The adviser's name and a number the member can call: the agency's contact phone, else the first office's.
 const CONTACT = `
@@ -345,6 +357,7 @@ export class JourneyRepository {
         accepted: Number(c.accepted),
         meetings: Number(c.meetings),
       },
+      week: { sentToYou: Number(c.week_sent), shownToFamilies: Number(c.week_shown) },
       waiting: { onAgency: wait('agency'), onYou: wait('you'), onOthers: wait('others') },
       events: (events.rows as Row[]).map((row): JourneyEvent => ({
         at: (row.at as Date).toISOString(),

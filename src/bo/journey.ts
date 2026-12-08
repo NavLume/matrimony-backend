@@ -156,6 +156,12 @@ export interface Journey {
     accepted: number;
     meetings: number;
   };
+  /**
+   * The last seven days, counts only (WP11, 8 December 2026). `sentToYou`: profiles the adviser released to the
+   * client. `shownToFamilies`: distinct families the client's biodata was shown to (released into their window, or
+   * seen as one of their three trial cards). Never who.
+   */
+  week: { sentToYou: number; shownToFamilies: number };
   /** What each side owes. The agency's list is what a client is entitled to see answered. */
   waiting: {
     onAgency: JourneyWait[];

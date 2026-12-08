@@ -260,6 +260,33 @@ await test('journey state uses real reviews, receipts and matching milestones', 
     [agencyId, id, partner, agent.accountId],
   );
   await checkStage(5);
+
+  // WP11 (8 December 2026): the week's counts, never who. Released this week counts; an older release does not.
+  const old = await profile(null, 'active');
+  await operator.query(
+    `INSERT INTO matrimony.client_candidates
+     (agency_id,client_profile_id,candidate_profile_id,state,met_count,unmet_count,unknown_count,criteria,decided_at,decided_by)
+     VALUES ($1,$2,$3,'released',0,0,0,'{}',now() - interval '10 days',$4)`,
+    [agencyId, id, old, agent.accountId],
+  );
+  assert.deepEqual((await service.get(member, { kind: 'own' })).week, {
+    sentToYou: 1,
+    shownToFamilies: 0,
+  });
+  // The partner's biodata was shown to one family (the member's window); a trial view by another family adds one,
+  // and the same family seen twice counts once.
+  const viewer = await profile(null, 'active');
+  await operator.query(
+    `INSERT INTO matrimony.trial_views (agency_id,viewer_profile_id,viewed_profile_id,view_date,photo)
+     VALUES ($1,$2,$3,(now() AT TIME ZONE 'Asia/Dhaka')::date,'blurred'),
+            ($1,$4,$3,(now() AT TIME ZONE 'Asia/Dhaka')::date,'blurred')`,
+    [agencyId, viewer, partner, id],
+  );
+  assert.deepEqual((await service.get(admin, { kind: 'client', profileId: partner })).week, {
+    sentToYou: 0,
+    shownToFamilies: 2,
+  });
+
   const interest = randomUUID();
   await operator.query(
     `INSERT INTO matrimony.interests (agency_id,id,sender_profile_id,recipient_profile_id,initiated_by_account_id,status,responded_at,responded_by_account_id)
