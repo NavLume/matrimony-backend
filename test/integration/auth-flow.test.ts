@@ -1392,6 +1392,30 @@ await test('the whole email and password journey over HTTP', async (t) => {
     },
   );
 
+  await t.test(
+    'Phone: the mobile number given at registration signs in with the password, unless two members share it',
+    async () => {
+      const { id, profileId } = await emailAccountProfile('pgiven');
+      await admin.query(
+        'INSERT INTO matrimony.profile_contacts (agency_id,profile_id,phone_e164) VALUES ($1,$2,$3)',
+        [agency, profileId, phoneOf('pgiven')],
+      );
+      const login = as();
+      const back = await phoneLogin(login, 'pgiven', strongPassword);
+      assert.equal(back.statusCode, 200, back.body);
+      assert.equal((await me(login, back.json().accessToken)).json().id, id);
+      assert.equal((await phoneLogin(as(), 'pgiven', 'a wrong password!')).statusCode, 401);
+
+      // A second member with the same contact number: the number finds nobody.
+      const other = await emailAccountProfile('pgiven2');
+      await admin.query(
+        'INSERT INTO matrimony.profile_contacts (agency_id,profile_id,phone_e164) VALUES ($1,$2,$3)',
+        [agency, other.profileId, phoneOf('pgiven')],
+      );
+      assert.equal((await phoneLogin(as(), 'pgiven', strongPassword)).statusCode, 401);
+    },
+  );
+
   await t.test('Phone: adding or changing a number needs a signed-in member', async () => {
     const visit = as();
     for (const url of ['/api/v1/me/phone/start', '/api/v1/me/phone/verify'])
@@ -1933,9 +1957,11 @@ await test('the whole email and password journey over HTTP', async (t) => {
       assert.equal(refused.json().error.code, 'EMAIL_REQUIRED');
       assert.equal((await phoneLogin(as(), 'pstolen', phonePassword)).statusCode, 200);
       assert.equal(
-      (await as()('POST', '/api/v1/me/password', {
-        body: { code: registrationCode, password: newPassword },
-      })).statusCode,
+        (
+          await as()('POST', '/api/v1/me/password', {
+            body: { code: registrationCode, password: newPassword },
+          })
+        ).statusCode,
         401,
       );
       const crossed = await resetByPhone('pstolen', registrationCode, newPassword);

@@ -4,11 +4,31 @@ export const credentialQueries = {
  FROM matrimony.accounts a
  LEFT JOIN matrimony.account_credentials c ON c.agency_id = a.agency_id AND c.account_id = a.id
  WHERE a.agency_id = $1 AND a.email = $2`,
-  // $1 agency, $2 phone (E.164). Only a number a code proved can be used to sign in. Any status.
-  byPhone: `SELECT a.id, a.agency_id, a.role, a.display_name, a.email, a.status, a.locale, c.password_hash
- FROM matrimony.accounts a
+  // $1 agency, $2 phone (E.164). Any status. A number a code proved on the account comes first. Otherwise
+  // the mobile number a member gave at registration (the contact number of the profile they own, owner
+  // report 8 December 2026: someone who registered by email could not sign in with the number they gave),
+  // only when exactly one member account has it, so a shared family number finds nobody. The number only
+  // finds the account; the password still has to match.
+  byPhone: `WITH proved AS (
+   SELECT a.id FROM matrimony.accounts a
+    WHERE a.agency_id = $1 AND a.phone_e164 = $2 AND a.phone_verified_at IS NOT NULL
+ ), given AS (
+   SELECT DISTINCT a.id FROM matrimony.profile_contacts pc
+     JOIN matrimony.member_profiles p ON p.agency_id = pc.agency_id AND p.id = pc.profile_id
+     JOIN matrimony.accounts a ON a.agency_id = p.agency_id AND a.id = p.owner_account_id
+    WHERE pc.agency_id = $1 AND pc.phone_e164 = $2 AND p.erased_at IS NULL
+      AND a.role = 'member' AND a.erased_at IS NULL
+ ), chosen AS (
+   SELECT id FROM proved
+   UNION ALL
+   SELECT id FROM given
+    WHERE NOT EXISTS (SELECT 1 FROM proved) AND (SELECT count(*) FROM given) = 1
+ )
+ SELECT a.id, a.agency_id, a.role, a.display_name, a.email, a.status, a.locale, c.password_hash
+ FROM chosen ch
+ JOIN matrimony.accounts a ON a.agency_id = $1 AND a.id = ch.id
  LEFT JOIN matrimony.account_credentials c ON c.agency_id = a.agency_id AND c.account_id = a.id
- WHERE a.agency_id = $1 AND a.phone_e164 = $2 AND a.phone_verified_at IS NOT NULL`,
+ LIMIT 1`,
   // $1 agency, $2 member ID (upper-case). The account that owns the profile with that ID, so only a
   // client who has a login of their own can use it. Any status.
   byMemberCode: `SELECT a.id, a.agency_id, a.role, a.display_name, a.email, a.status, a.locale, c.password_hash
