@@ -99,6 +99,7 @@ export const NOTIFICATION_GROUP_KINDS: Record<
     'connection_forwarded',
     'connection_review',
     'connection_review_reminder',
+    'connection_sent',
     'connection_unavailable',
     'connection_withdrawn',
     'connection_matched',
@@ -244,6 +245,8 @@ export type NotificationKind =
   | 'connection_review'
   /** Staff: a request has waited for review for a while. */
   | 'connection_review_reminder'
+  /** Staff: a client they look after sent a proposal to another family (the asker's own agent is told). */
+  | 'connection_sent'
   /** A request was withdrawn because the person asked matched with another participant. */
   | 'connection_matched'
   /** A request was withdrawn because the person asked is no longer available (paused or closed). */

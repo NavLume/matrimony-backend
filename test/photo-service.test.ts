@@ -22,6 +22,7 @@ interface Stored extends PhotoFile {
   notes: string | null;
   removed: boolean;
   createdAt: string;
+  contentHash?: string | null;
 }
 
 /** An in-memory stand-in for one transaction's worth of photo storage. */
@@ -99,13 +100,16 @@ class FakeStore {
         if (value.websiteHidden) this.shownOnWebsite.delete(profileId);
       },
       count: async (agencyId, profileId) => this.visible(agencyId, profileId).length,
-      insert: async (agencyId, profileId, photoId, storageKey) => {
+      hasSameFile: async (agencyId, profileId, contentHash) =>
+        this.visible(agencyId, profileId).some((p) => p.contentHash === contentHash),
+      insert: async (agencyId, profileId, photoId, storageKey, _size, _by, contentHash) => {
         if (this.failOnInsert) throw new Error('database down');
         this.photos.push({
           agencyId,
           profileId,
           id: photoId,
           storageKey,
+          contentHash: contentHash ?? null,
           status: 'staged',
           isPrimary: false,
           reviewState: 'pending',
@@ -167,10 +171,16 @@ class MemoryStorage implements FileStorage {
   }
 }
 
-const picture = () =>
-  sharp({ create: { width: 800, height: 600, channels: 3, background: '#996633' } })
+// Each call is a pixel wider, so every upload is a different picture (the same picture twice is refused). A given
+// colour draws one fixed picture, for the tests that send the same one twice.
+let wider = 0;
+const picture = (colour?: string) => {
+  wider += 1;
+  const width = colour ? 800 : 800 + wider;
+  return sharp({ create: { width, height: 600, channels: 3, background: colour ?? '#996633' } })
     .jpeg()
     .toBuffer();
+};
 
 function setup() {
   const store = new FakeStore();
@@ -284,6 +294,27 @@ await test('a member who is over the limit is told before any picture is process
   await rejects(photos.upload(member, Buffer.from('x'), 'c'), 409, 'PHOTO_LIMIT_REACHED');
   assert.equal(storage.puts, before);
   assert.equal((await photos.list(member)).photos.length, MAX_PHOTOS);
+});
+
+await test('the same picture twice on one profile is refused and leaves no files behind', async () => {
+  const { photos, storage, store, member } = setup();
+  const same = await picture('#336699');
+  await photos.upload(member, same, 'c');
+  const files = storage.files.size;
+  // A second tap while a slow upload was still going sends the same picture again.
+  await rejects(photos.upload(member, same, 'c'), 409, 'PHOTO_DUPLICATE');
+  assert.equal(store.photos.length, 1, 'one photo, so one review');
+  assert.equal(storage.files.size, files, 'the files of the refused copy are deleted again');
+  assert.equal(store.events.filter((e) => e.type === 'photo.uploaded').length, 1);
+});
+
+await test('the same picture may be added again once the first was removed', async () => {
+  const { photos, member } = setup();
+  const same = await picture('#663399');
+  const list = await photos.upload(member, same, 'c');
+  await photos.remove(member, list.photos[0]!.id, 'c');
+  const again = await photos.upload(member, same, 'c');
+  assert.equal(again.photos.length, 1);
 });
 
 await test('a removed photo makes room for another', async () => {
@@ -402,7 +433,8 @@ await test('a rejected photo shows the reviewer note and can be removed', async 
 
 await test('the owner can see their own waiting photo, in either size', async () => {
   const { photos, member } = setup();
-  const list = await photos.upload(member, await picture(), 'c');
+  // A fixed picture (800 px wide), so the sizes can be checked.
+  const list = await photos.upload(member, await picture('#996633'), 'c');
   const full = await photos.image(member, list.photos[0]!.id, 'full');
   const thumb = await photos.image(member, list.photos[0]!.id, 'thumb');
   assert.equal((await sharp(full).metadata()).width, 800);

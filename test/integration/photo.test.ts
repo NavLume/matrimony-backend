@@ -26,10 +26,16 @@ const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl || new URL(databaseUrl).pathname !== '/matrimony_scaffold_test')
   throw new Error('Set TEST_DATABASE_URL to the isolated database matrimony_scaffold_test');
 
-const picture = () =>
-  sharp({ create: { width: 640, height: 480, channels: 3, background: '#aa7744' } })
+// Each call is a pixel wider, so every upload is a different picture (the same picture twice is refused). A given
+// colour draws one fixed picture, for the tests that send the same one twice.
+let wider = 0;
+const picture = (colour?: string) => {
+  wider += 1;
+  const width = colour ? 640 : 640 + wider;
+  return sharp({ create: { width, height: 480, channels: 3, background: colour ?? '#aa7744' } })
     .jpeg()
     .toBuffer();
+};
 
 const code = (status: number, name: string) => (error: unknown) =>
   error instanceof AppError && error.status === status && error.code === name;
@@ -238,6 +244,24 @@ await test('member photos on real PostgreSQL with real files', async (t) => {
     assert.equal(rows.rows[0].n, MAX_PHOTOS);
     // No files are left behind by the uploads that lost the race.
     assert.equal((await filesFor(racer.profileId)).length, MAX_PHOTOS * 2);
+  });
+
+  await t.test('the same picture sent twice at once is stored and reviewed only once', async () => {
+    const tapper = await member(agency);
+    const same = await picture('#225588');
+    const results = await Promise.allSettled([
+      photos.upload(tapper.actor, same, 'c'),
+      photos.upload(tapper.actor, same, 'c'),
+    ]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+    const failure = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    assert.ok(code(409, 'PHOTO_DUPLICATE')(failure.reason));
+    const reviews = await admin.query(
+      `SELECT count(*)::int AS n FROM matrimony.profile_reviews WHERE profile_id=$1 AND kind='photo_add'`,
+      [tapper.profileId],
+    );
+    assert.equal(reviews.rows[0].n, 1, 'one review for the agent');
+    assert.equal((await filesFor(tapper.profileId)).length, 2, 'only the kept copy has files');
   });
 
   await t.test('a member only reaches their own photos, and agencies are kept apart', async () => {

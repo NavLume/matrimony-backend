@@ -88,6 +88,11 @@ export class PhotoService {
       // The reservation belongs to the profile it was made for.
       if (profile.id !== reservation.profileId) throw new AppError(409, 'PROFILE_STATE_INVALID');
       await this.requireRoom(unit, actor, profile.id);
+      // The same picture twice (a second tap while a slow upload was still going) would be shown twice and reviewed
+      // twice. The profile row is locked here, so two such uploads at once cannot both pass.
+      if (contentHash && (await unit.hasSameFile(actor.agencyId, profile.id, contentHash))) {
+        throw new AppError(409, 'PHOTO_DUPLICATE');
+      }
       const approvedOnUpload = target.kind === 'client' && actor.role === 'admin';
       await unit.insert(
         actor.agencyId,

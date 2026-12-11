@@ -30,6 +30,8 @@ export interface PhotoUnit {
   applyVisibility(agencyId: string, profileId: string, visibility: Visibility): Promise<void>;
   find(agencyId: string, profileId: string, photoId: string): Promise<PhotoFile | null>;
   count(agencyId: string, profileId: string): Promise<number>;
+  /** Whether the profile already holds (not removed) a photo with this fingerprint. */
+  hasSameFile(agencyId: string, profileId: string, contentHash: string): Promise<boolean>;
   /** Adds the photo as waiting for review, or already approved (an admin's upload for a client). */
   insert(
     agencyId: string,
@@ -72,6 +74,8 @@ export class PhotoDbService {
         repo.applyVisibility(tx, agencyId, profileId, visibility),
       find: (agencyId, profileId, photoId) => repo.find(tx, agencyId, profileId, photoId),
       count: (agencyId, profileId) => repo.count(tx, agencyId, profileId),
+      hasSameFile: (agencyId, profileId, contentHash) =>
+        repo.hasSameFile(tx, agencyId, profileId, contentHash),
       insert: (agencyId, profileId, photoId, key, size, by, hash, approved) =>
         repo.insert(
           tx,

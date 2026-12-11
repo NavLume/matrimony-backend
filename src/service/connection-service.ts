@@ -97,6 +97,7 @@ export class ConnectionService {
       if (!existing) {
         const id = await unit.insert(actor.agencyId, me.id, them.id, actor.accountId, start, note);
         await this.announce(unit, actor.agencyId, start, id, them, me);
+        await this.tellAskerAgent(unit, actor.agencyId, id, me, them);
         await unit.appendEvent(this.event('interest.requested', actor, id, correlationId));
         return { outcome: 'requested', connectionId: id, status: start };
       }
@@ -115,6 +116,7 @@ export class ConnectionService {
           note,
         );
         await this.announce(unit, actor.agencyId, start, existing.id, them, me);
+        await this.tellAskerAgent(unit, actor.agencyId, existing.id, me, them);
         await unit.appendEvent(this.event('interest.requested', actor, existing.id, correlationId));
         return { outcome: 'requested', connectionId: existing.id, status: start };
       }
@@ -637,6 +639,31 @@ export class ConnectionService {
         `${kind}:${connectionId}:${randomUUID()}`,
       );
     }
+  }
+
+  /**
+   * The agent who looks after the client who asked is told too, so they know what their client is doing
+   * (owner, 11 December 2026: a client's proposal never reached their own agent's inbox). Skipped when
+   * the same agent looks after both sides: `announce` has already given them the line to act on.
+   */
+  private async tellAskerAgent(
+    unit: ConnectionUnit,
+    agencyId: string,
+    connectionId: string,
+    asker: ProfileLite,
+    asked: ProfileLite,
+  ) {
+    const agent = asker.assignedAgentId;
+    if (!agent || agent === asked.assignedAgentId) return;
+    await unit.notify(
+      agencyId,
+      agent,
+      'connection_sent',
+      connectionId,
+      asker.id,
+      asked.id,
+      `connection_sent:${connectionId}:${randomUUID()}`,
+    );
   }
 
   /** The client's guardian sees proposals arrive and get answered, to give advice. */

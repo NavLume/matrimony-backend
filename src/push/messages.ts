@@ -68,6 +68,10 @@ const BY_KIND: Record<string, Record<Locale, string>> = {
     bn: 'একটি অনুরোধ আপনার পর্যালোচনার অপেক্ষায় আছে।',
     en: 'A request is waiting for your review.',
   },
+  'interest.sent': {
+    bn: 'আপনার একজন ক্লায়েন্ট একটি প্রস্তাব পাঠিয়েছেন।',
+    en: 'A client of yours sent a proposal.',
+  },
   'interest.review_reminder': {
     bn: 'একটি অনুরোধ আপনার পর্যালোচনার অপেক্ষায় আছে।',
     en: 'A request is waiting for your review.',

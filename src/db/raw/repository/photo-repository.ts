@@ -60,6 +60,16 @@ export class PhotoRepository {
     return Number((result.rows[0] as { n: number }).n);
   }
 
+  async hasSameFile(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+    contentHash: string,
+  ): Promise<boolean> {
+    const result = await tx.query(photoQueries.sameFile, [agencyId, profileId, contentHash]);
+    return result.rows.length > 0;
+  }
+
   async insert(
     tx: Transaction,
     agencyId: string,

@@ -336,6 +336,36 @@ await test('a request is stored once, tells the person asked, and asking again c
   assert.equal(t.events.length, 1);
 });
 
+await test("the asker's own agent is told about the proposal, unless they already look after both sides", async () => {
+  const t = fake([
+    [PROFILE.managed, PROFILE.them],
+    [PROFILE.managed, PROFILE.assisted],
+  ]);
+  const managed = actorOf(ACCOUNT.managedOwner, 'member');
+  await t.service.send(managed, PROFILE.them, 'c');
+  assert.deepEqual(t.notices, [
+    {
+      to: ACCOUNT.admin,
+      kind: 'connection_review',
+      forProfile: PROFILE.them,
+      about: PROFILE.managed,
+    },
+    {
+      to: ACCOUNT.agent,
+      kind: 'connection_sent',
+      forProfile: PROFILE.managed,
+      about: PROFILE.them,
+    },
+  ]);
+  // The same agent looks after the assisted client: the request line is enough, no second line.
+  t.notices.length = 0;
+  await t.service.send(managed, PROFILE.assisted, 'c');
+  assert.deepEqual(
+    t.notices.map((n) => n.kind),
+    ['connection_request'],
+  );
+});
+
 await test('two people asking each other end as one accepted connection, and both are told', async () => {
   const t = fake([
     [PROFILE.me, PROFILE.them],

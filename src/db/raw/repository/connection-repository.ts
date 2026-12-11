@@ -27,6 +27,7 @@ const TEMPLATE_OF: Record<NotificationKind, string> = {
   staff_joined: 'staff.joined',
   connection_review: 'interest.review',
   connection_review_reminder: 'interest.review_reminder',
+  connection_sent: 'interest.sent',
   connection_matched: 'interest.matched',
   connection_unavailable: 'interest.unavailable',
   review_requested: 'profile.review_requested',

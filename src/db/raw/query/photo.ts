@@ -31,6 +31,10 @@ export const photoQueries = {
   count: `SELECT count(*)::int AS n FROM matrimony.profile_photos
  WHERE agency_id = $1 AND profile_id = $2 AND status <> 'removed'`,
 
+  // The same picture already on this profile (a second tap on a slow phone sends it twice).
+  sameFile: `SELECT 1 FROM matrimony.profile_photos
+ WHERE agency_id = $1 AND profile_id = $2 AND content_hash = $3 AND status <> 'removed' LIMIT 1`,
+
   // $1 agency, $2 photo id, $3 profile, $4 storage key, $5 size of the main file, $6 uploader, $7 fingerprint of the file.
   insert: `INSERT INTO matrimony.profile_photos
  (agency_id, id, profile_id, storage_key, mime_type, byte_size, uploaded_by_account_id, content_hash, sort_order)

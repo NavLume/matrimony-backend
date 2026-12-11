@@ -5554,7 +5554,7 @@ paths:
           }
         '409':
           {
-            description: 'PHOTO_LIMIT_REACHED, or PROFILE_STATE_INVALID for a closed profile.',
+            description: 'PHOTO_LIMIT_REACHED, PHOTO_DUPLICATE (the profile already has this exact picture), or PROFILE_STATE_INVALID for a closed profile.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
         '413':
@@ -5831,7 +5831,7 @@ paths:
           }
         '409':
           {
-            description: 'PHOTO_LIMIT_REACHED, or PROFILE_STATE_INVALID for a closed profile.',
+            description: 'PHOTO_LIMIT_REACHED, PHOTO_DUPLICATE (the profile already has this exact picture), or PROFILE_STATE_INVALID for a closed profile.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
         '413': { description: 'PAYLOAD_TOO_LARGE: over 5 MB.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -12558,6 +12558,7 @@ components:
                 staff_joined,
                 connection_review,
                 connection_review_reminder,
+                connection_sent,
                 connection_matched,
                 connection_unavailable,
                 connection_withdrawn,
@@ -13139,7 +13140,7 @@ components:
                 PROFILE_NOT_FOUND, PROFILE_VERSION_CONFLICT, PROFILE_LOCKED,
                 PROFILE_EDIT_REQUIRES_REVIEW, PROFILE_STATE_INVALID, PROFILE_INCOMPLETE,
                 NO_PENDING_REVIEW, NO_CHANGES, MEMBER_CODE_UNAVAILABLE, and for photos:
-                PHOTO_NOT_FOUND, PHOTO_LIMIT_REACHED, PHOTO_NOT_APPROVED, PHOTO_INVALID,
+                PHOTO_NOT_FOUND, PHOTO_LIMIT_REACHED, PHOTO_DUPLICATE, PHOTO_NOT_APPROVED, PHOTO_INVALID,
                 PHOTO_TYPE_UNSUPPORTED, PHOTO_TOO_SMALL, PAYLOAD_TOO_LARGE,
                 UNSUPPORTED_MEDIA_TYPE, and for signing in and email links: INVALID_CREDENTIALS,
                 TOO_MANY_ATTEMPTS (with details.retryAfter, seconds), EMAIL_RATE_LIMITED (with
