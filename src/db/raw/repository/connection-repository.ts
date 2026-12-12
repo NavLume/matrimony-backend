@@ -42,6 +42,7 @@ const TEMPLATE_OF: Record<NotificationKind, string> = {
   lead_callback: 'lead.callback',
   lead_overdue: 'lead.overdue',
   pass_requested: 'candidates.pass_requested',
+  deletion_requested: 'account.deletion_requested',
   client_update: 'client.update',
   concern_reported: 'concern.reported',
   concern_resolved: 'concern.resolved',

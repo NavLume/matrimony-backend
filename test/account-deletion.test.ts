@@ -35,6 +35,12 @@ function fixture(
   }[] = [];
   let scheduled: Date | null = new Date('2026-10-21T00:00:00.000Z');
   let cancelled = true;
+  let waiting = false;
+  let pending: { agentId: string | null; status: string } = {
+    agentId: 'agent-1',
+    status: 'pending',
+  };
+  const decided: { by: string; approve: boolean; reason: string | null }[] = [];
   const process = new AccountDeletionProcess(
     {
       account: async () => ({
@@ -53,6 +59,52 @@ function fixture(
       scheduleClient: async () => scheduled,
       cancelClient: async () => cancelled,
       eraseDueClients: async () => dueClients,
+      createRequest: async () => {
+        if (waiting) return null;
+        waiting = true;
+        return 'request-1';
+      },
+      latestOwn: async () =>
+        waiting
+          ? {
+              status: 'pending' as const,
+              requestedAt: '2026-12-12T00:00:00.000Z',
+              decidedAt: null,
+              declineReason: null,
+            }
+          : null,
+      cancelOwn: async () => {
+        const was = waiting;
+        waiting = false;
+        return was;
+      },
+      list: async () => [],
+      decide: async (_agency, _id, mayDecide, decision) => {
+        const request = {
+          id: 'request-1',
+          accountId,
+          profileId: 'profile-1',
+          memberCode: 'M1234567',
+          name: 'Rahim',
+          agentId: pending.agentId,
+          agentName: null,
+          decidedByName: null,
+          status: pending.status as 'pending',
+          requestedAt: '2026-12-12T00:00:00.000Z',
+          decidedAt: null,
+          declineReason: null,
+        };
+        if (!mayDecide(request)) return { outcome: 'not_found' as const };
+        if (request.status !== 'pending') return { outcome: 'not_pending' as const };
+        decided.push(decision);
+        if (!decision.approve) return { outcome: 'declined' as const, request };
+        requested.push(accountId);
+        return {
+          outcome: 'approved' as const,
+          request,
+          scheduled: new Date('2026-12-12T00:00:00.000Z'),
+        };
+      },
     },
     {
       checkPassword: async (_agency, email, password) => {
@@ -90,6 +142,10 @@ function fixture(
     removedSessions,
     deletedFiles,
     requested,
+    decided,
+    setPending: (value: typeof pending) => {
+      pending = value;
+    },
     setDue: (rows: typeof due) => {
       due = rows;
     },
@@ -115,12 +171,71 @@ await test('the password is asked again, and a wrong one changes nothing', async
   assert.deepEqual(f.removedSessions, []);
 });
 
-await test('a right password hides the account for 14 days, signs the person out and says when', async () => {
+await test('a right password only asks: nothing is hidden or ended until staff decide', async () => {
   const f = fixture();
   const result = await f.process.request(actor, 'the right password', 'req');
-  assert.equal(result.scheduledFor, '2026-10-28T00:00:00.000Z');
+  assert.equal(result.status, 'pending');
+  assert.deepEqual(f.requested, []);
+  assert.deepEqual(f.removedSessions, []);
+  assert.equal(f.events[0]?.type, 'account.deletion_asked');
+  await assert.rejects(
+    f.process.request(actor, 'the right password', 'req'),
+    code(409, 'DELETION_ALREADY_REQUESTED'),
+  );
+});
+
+await test('the member can take back a waiting request, once', async () => {
+  const f = fixture();
+  await f.process.request(actor, 'the right password', 'req');
+  await f.process.withdraw(actor, 'req');
+  assert.equal(f.events.at(-1)?.type, 'account.deletion_withdrawn');
+  await assert.rejects(f.process.withdraw(actor, 'req'), code(404, 'NO_DELETION_REQUEST'));
+});
+
+const agent = { agencyId: agency, accountId: 'agent-1', role: 'agent' };
+const otherAgent = { agencyId: agency, accountId: 'agent-2', role: 'agent' };
+const admin = { agencyId: agency, accountId: 'admin-1', role: 'admin' };
+
+await test("the member's agent approves: the 14 days start, sessions end, and it is recorded", async () => {
+  const f = fixture();
+  const result = await f.process.decide(agent, 'request-1', { approve: true }, 'req');
+  assert.equal(result.scheduledFor, '2026-12-26T00:00:00.000Z');
+  assert.deepEqual(f.requested, [accountId]);
   assert.deepEqual(f.removedSessions, [accountId]);
-  assert.equal(f.events[0]?.type, 'account.deletion_requested');
+  const event = f.events.at(-1);
+  assert.equal(event?.type, 'account.deletion_approved');
+  assert.equal(event?.actorId, 'agent-1');
+});
+
+await test('another agent cannot see or decide it; an admin can decline with a reason', async () => {
+  const f = fixture();
+  await assert.rejects(
+    f.process.decide(otherAgent, 'request-1', { approve: true }, 'req'),
+    code(404, 'DELETION_REQUEST_NOT_FOUND'),
+  );
+  const result = await f.process.decide(
+    admin,
+    'request-1',
+    { approve: false, reason: 'Please call us first' },
+    'req',
+  );
+  assert.equal(result.status, 'declined');
+  assert.deepEqual(f.decided, [{ by: 'admin-1', approve: false, reason: 'Please call us first' }]);
+  assert.deepEqual(f.removedSessions, []);
+  assert.equal(f.events.at(-1)?.type, 'account.deletion_declined');
+});
+
+await test('a decided request cannot be decided again, and members cannot decide', async () => {
+  const f = fixture();
+  f.setPending({ agentId: 'agent-1', status: 'approved' });
+  await assert.rejects(
+    f.process.decide(admin, 'request-1', { approve: true }, 'req'),
+    code(409, 'DELETION_ALREADY_DECIDED'),
+  );
+  await assert.rejects(
+    f.process.decide({ ...actor, role: 'member' }, 'request-1', { approve: true }, 'req'),
+    code(403, 'ROLE_FORBIDDEN'),
+  );
 });
 
 await test('a phone-only member proves it with the phone password', async () => {

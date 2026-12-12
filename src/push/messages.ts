@@ -60,6 +60,10 @@ const BY_KIND: Record<string, Record<Locale, string>> = {
     bn: 'একজন ক্লায়েন্ট একটি প্রস্তাবে না বলেছেন, আপনার অনুমোদনের অপেক্ষায়।',
     en: 'A client said no to a profile. It waits for your approval.',
   },
+  'account.deletion_requested': {
+    bn: 'একজন ক্লায়েন্ট অ্যাকাউন্ট মুছে ফেলতে চেয়েছেন, আপনার সিদ্ধান্তের অপেক্ষায়।',
+    en: 'A client asked to delete their account. It waits for your decision.',
+  },
   'candidates.released': {
     bn: 'আপনার জন্য নতুন পাত্র/পাত্রীর তালিকা এসেছে।',
     en: 'New matches are ready for you.',

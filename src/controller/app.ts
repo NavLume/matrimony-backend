@@ -201,7 +201,7 @@ export interface AppDependencies {
     'status' | 'grant' | 'revoke' | 'preview' | 'accept' | 'setLoginPhone'
   >;
   /** Undefined in tests that do not need it. */
-  deletions?: Pick<AccountDeletionProcess, 'request'>;
+  deletions?: Pick<AccountDeletionProcess, 'request' | 'own' | 'withdraw' | 'staffList' | 'decide'>;
   /** Undefined in tests that do not need it. */
   push?: Pick<PushProcess, 'register' | 'unregister'>;
   /** Undefined in tests that do not need it. */
@@ -488,22 +488,25 @@ export async function buildApp(deps: AppDependencies) {
     });
   }
   const deletions = deps.deletions;
-  if (deletions)
-    // Members only. The password is asked again, and attempts share the sign-in pause.
+  if (deletions) {
+    const request = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['status', 'requestedAt', 'decidedAt', 'declineReason'],
+      properties: {
+        status: { type: 'string' },
+        requestedAt: { type: 'string' },
+        decidedAt: { type: ['string', 'null'] },
+        declineReason: { type: ['string', 'null'] },
+      },
+    } as const;
+    // Members only. The password is asked again, and attempts share the sign-in pause. The request waits for the
+    // member's agent or an admin; nothing changes for the member until then.
     app.post(
       '/api/v1/me/delete-account',
       {
         config: { roles: ['member'], rateLimit: { max: 5, timeWindow: 600000 } },
-        schema: {
-          response: {
-            202: {
-              type: 'object',
-              additionalProperties: false,
-              required: ['scheduledFor'],
-              properties: { scheduledFor: { type: 'string' } },
-            },
-          },
-        },
+        schema: { response: { 202: request } },
       },
       async (req, reply) => {
         const { password } = z
@@ -518,6 +521,80 @@ export async function buildApp(deps: AppDependencies) {
         return reply.code(202).send(result);
       },
     );
+    app.get(
+      '/api/v1/me/delete-account',
+      {
+        config: { roles: ['member'] },
+        schema: {
+          response: {
+            200: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['request'],
+              properties: { request: { anyOf: [request, { type: 'null' }] } },
+            },
+          },
+        },
+      },
+      async (req, reply) => {
+        reply.header('cache-control', 'no-store');
+        return {
+          request: await deletions.own({ agencyId: req.tenant!.id, accountId: req.principal!.id }),
+        };
+      },
+    );
+    app.delete(
+      '/api/v1/me/delete-account',
+      { config: { roles: ['member'] } },
+      async (req, reply) => {
+        await deletions.withdraw(
+          { agencyId: req.tenant!.id, accountId: req.principal!.id },
+          req.id,
+        );
+        return reply.code(204).send();
+      },
+    );
+    const staff = (req: {
+      tenant: { id: string } | null;
+      principal: { id: string; role: string } | null;
+    }) => ({
+      agencyId: req.tenant!.id,
+      accountId: req.principal!.id,
+      role: req.principal!.role,
+    });
+    app.get(
+      '/api/v1/staff/deletion-requests',
+      { config: { roles: ['admin', 'agent'] } },
+      async (req, reply) => {
+        const { state } = z
+          .object({ state: z.enum(['pending', 'decided']).default('pending') })
+          .parse(req.query);
+        reply.header('cache-control', 'no-store');
+        return { items: await deletions.staffList(staff(req), state) };
+      },
+    );
+    const idParam = z.object({ id: z.uuid() });
+    app.post(
+      '/api/v1/staff/deletion-requests/:id/approve',
+      { config: { roles: ['admin', 'agent'] } },
+      async (req) => {
+        const { id } = idParam.parse(req.params);
+        return deletions.decide(staff(req), id, { approve: true }, req.id);
+      },
+    );
+    app.post(
+      '/api/v1/staff/deletion-requests/:id/decline',
+      { config: { roles: ['admin', 'agent'] } },
+      async (req) => {
+        const { id } = idParam.parse(req.params);
+        const { reason } = z
+          .object({ reason: z.string().trim().min(5).max(300) })
+          .strict()
+          .parse(req.body);
+        return deletions.decide(staff(req), id, { approve: false, reason }, req.id);
+      },
+    );
+  }
   registerDeviceAuthController(app, deps.auth, deps.phone, deps.access);
   return app;
 }

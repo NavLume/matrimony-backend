@@ -15,9 +15,16 @@ export const DELETION_GRACE_DAYS = 14;
 export const CLIENT_ERASURE_GRACE_DAYS = 7;
 const DAY_MS = 24 * 3600 * 1000;
 
+/** The staff member deciding: the role decides how far they may see. */
+export interface StaffActor {
+  agencyId: string;
+  accountId: string;
+  role: string;
+}
+
 /**
- * A member deleting their own account. Asking hides the profile, withdraws open requests and signs
- * the person out everywhere. Signing in again within 14 days cancels it. After that the erase job
+ * A member deleting their own account. The member asks (with the password); their agent or an admin approves.
+ * Approving hides the profile, withdraws open requests and signs the person out everywhere. Signing in again within 14 days cancels it. After that the erase job
  * removes everything personal and keeps a bare history (see migration 027).
  */
 export class AccountDeletionProcess {
@@ -31,6 +38,11 @@ export class AccountDeletionProcess {
       | 'scheduleClient'
       | 'cancelClient'
       | 'eraseDueClients'
+      | 'createRequest'
+      | 'latestOwn'
+      | 'cancelOwn'
+      | 'list'
+      | 'decide'
     >,
     private readonly auth: Pick<AuthProcess, 'checkPassword' | 'checkPhonePassword'>,
     private readonly sessions: Pick<SessionRepository, 'removeAll'>,
@@ -57,13 +69,78 @@ export class AccountDeletionProcess {
       await this.auth.checkPhonePassword(actor.agencyId, account.phone, given);
     else throw new AppError(409, 'PASSWORD_REQUIRED');
 
-    const requested = await this.db.request(actor.agencyId, actor.accountId);
-    if (!requested) throw new AppError(409, 'DELETION_NOT_POSSIBLE');
-    await this.sessions.removeAll(actor.accountId);
-    await this.record('account.deletion_requested', actor.agencyId, actor.accountId, correlationId);
-    return {
-      scheduledFor: new Date(requested.getTime() + DELETION_GRACE_DAYS * DAY_MS).toISOString(),
-    };
+    // The request waits for the member's agent or an admin (owner decision, 12 December 2026); nothing is hidden
+    // or ended until then, and the member keeps using the account.
+    const id = await this.db.createRequest(actor.agencyId, actor.accountId);
+    if (!id) throw new AppError(409, 'DELETION_ALREADY_REQUESTED');
+    await this.record('account.deletion_asked', actor.agencyId, actor.accountId, correlationId);
+    const request = await this.db.latestOwn(actor.agencyId, actor.accountId);
+    return request!;
+  }
+
+  /** The member's newest request (waiting, approved, declined or taken back), or null. */
+  own(actor: { agencyId: string; accountId: string }) {
+    return this.db.latestOwn(actor.agencyId, actor.accountId);
+  }
+
+  /** The member takes back a waiting request. */
+  async withdraw(actor: { agencyId: string; accountId: string }, correlationId: string) {
+    if (!(await this.db.cancelOwn(actor.agencyId, actor.accountId)))
+      throw new AppError(404, 'NO_DELETION_REQUEST');
+    await this.record('account.deletion_withdrawn', actor.agencyId, actor.accountId, correlationId);
+  }
+
+  /** Requests for staff: an admin reads every one, an agent those of the clients they look after. */
+  staffList(staff: StaffActor, state: 'pending' | 'decided') {
+    return this.db.list(staff.agencyId, state, staff.role === 'admin' ? null : staff.accountId);
+  }
+
+  /**
+   * The member's agent or an admin decides. Approving starts the 14-day deletion: the profile is hidden, open
+   * requests are withdrawn and every session ends (signing in again within 14 days still cancels it). Declining
+   * needs a reason, which the member reads.
+   */
+  async decide(
+    staff: StaffActor,
+    requestId: string,
+    decision: { approve: true } | { approve: false; reason: string },
+    correlationId: string,
+  ) {
+    if (staff.role !== 'admin' && staff.role !== 'agent') throw new AppError(403, 'ROLE_FORBIDDEN');
+    const result = await this.db.decide(
+      staff.agencyId,
+      requestId,
+      (request) => staff.role === 'admin' || request.agentId === staff.accountId,
+      {
+        by: staff.accountId,
+        approve: decision.approve,
+        reason: decision.approve ? null : decision.reason,
+      },
+    );
+    if (result.outcome === 'not_found') throw new AppError(404, 'DELETION_REQUEST_NOT_FOUND');
+    if (result.outcome === 'not_pending') throw new AppError(409, 'DELETION_ALREADY_DECIDED');
+    if (result.outcome === 'not_possible') throw new AppError(409, 'DELETION_NOT_POSSIBLE');
+    const accountId = result.request.accountId;
+    if (result.outcome === 'approved') await this.sessions.removeAll(accountId);
+    await this.events.record({
+      id: randomUUID(),
+      agencyId: staff.agencyId,
+      actorId: staff.accountId,
+      subjectId: accountId,
+      type:
+        result.outcome === 'approved' ? 'account.deletion_approved' : 'account.deletion_declined',
+      version: 1,
+      occurredAt: new Date().toISOString(),
+      correlationId,
+    });
+    return result.outcome === 'approved'
+      ? {
+          status: 'approved' as const,
+          scheduledFor: new Date(
+            result.scheduled.getTime() + DELETION_GRACE_DAYS * DAY_MS,
+          ).toISOString(),
+        }
+      : { status: 'declined' as const, scheduledFor: null };
   }
 
   /** Called when the person signs in. Does nothing unless a deletion was waiting. */
@@ -183,7 +260,12 @@ export class AccountDeletionProcess {
   }
 
   private record(
-    type: 'account.deletion_requested' | 'account.deletion_cancelled' | 'account.erased',
+    type:
+      | 'account.deletion_requested'
+      | 'account.deletion_cancelled'
+      | 'account.deletion_asked'
+      | 'account.deletion_withdrawn'
+      | 'account.erased',
     agencyId: string,
     accountId: string,
     correlationId: string,

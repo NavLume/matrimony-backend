@@ -294,15 +294,15 @@ paths:
   /api/v1/me/delete-account:
     post:
       tags: [Account]
-      summary: Delete my account (members only)
+      summary: Ask to delete my account (members only)
       description: |
         Bearer token, members only, 5 per 10 minutes. The password is asked again (wrong ones count
-        toward the sign-in pause). The profile is hidden at once, open requests are withdrawn and
-        every session ends. The person has 14 days to change their mind: signing in again cancels
-        the deletion. After that everything personal is erased (name, details, contacts, photos,
-        CV, email, phone, password) and a bare history stays (member code, dates, status history,
-        who approved what, that connections happened). 409 `PASSWORD_REQUIRED` for an account that
-        has no password (a Google-only member sets one with the forgot-password link first).
+        toward the sign-in pause). The request waits for the member's agent or an admin
+        (`/staff/deletion-requests`); until then nothing changes and the member keeps using the account.
+        Approving hides the profile, withdraws open requests and ends every session; signing in again
+        within 14 days cancels the deletion; after that everything personal is erased and a bare history
+        stays. 409 `PASSWORD_REQUIRED` for an account with no password, `DELETION_ALREADY_REQUESTED`
+        when one is already waiting.
       requestBody:
         required: true
         content:
@@ -315,19 +315,106 @@ paths:
                 password: { type: string }
       responses:
         '202':
-          description: Deletion scheduled.
+          description: The request is waiting for the agency.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnDeletionRequest' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '409': { description: 'No password (`PASSWORD_REQUIRED`) or a request already waits (`DELETION_ALREADY_REQUESTED`).' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      tags: [Account]
+      summary: My newest deletion request (members only)
+      responses:
+        '200':
+          description: The newest request, or null.
           content:
             application/json:
               schema:
                 type: object
-                required: [scheduledFor]
+                required: [request]
                 properties:
-                  scheduledFor: { type: string, format: date-time, description: When everything is erased unless the person signs in again. }
+                  request:
+                    oneOf:
+                      - { $ref: '#/components/schemas/OwnDeletionRequest' }
+                      - { type: 'null' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+    delete:
+      tags: [Account]
+      summary: Take back my waiting deletion request (members only)
+      responses:
+        '204': { description: Taken back. }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: 'Nothing is waiting (`NO_DELETION_REQUEST`).' }
+
+  /api/v1/staff/deletion-requests:
+    get:
+      tags: [Account]
+      summary: Account deletion requests (admins all, agents their own clients)
+      parameters:
+        - { name: state, in: query, schema: { type: string, enum: [pending, decided], default: pending } }
+      responses:
+        '200':
+          description: Newest first, at most 200.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/StaffDeletionRequest' } }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+
+  /api/v1/staff/deletion-requests/{id}/approve:
+    post:
+      tags: [Account]
+      summary: Approve a deletion request (the member's agent or an admin)
+      description: Starts the 14-day deletion and ends the member's sessions.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Approved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeletionDecision' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: 'Unknown, or not one of this agent''s clients (`DELETION_REQUEST_NOT_FOUND`).' }
+        '409': { description: 'Already decided (`DELETION_ALREADY_DECIDED`) or the account cannot be deleted now (`DELETION_NOT_POSSIBLE`).' }
+
+  /api/v1/staff/deletion-requests/{id}/decline:
+    post:
+      tags: [Account]
+      summary: Decline a deletion request with a reason the member reads
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { type: string, minLength: 5, maxLength: 300 }
+      responses:
+        '200':
+          description: Declined; the member gets a client_update line (what deletion_declined).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeletionDecision' }
         '400': { $ref: '#/components/responses/Error400' }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
-        '409': { description: The account has no password (`PASSWORD_REQUIRED`) or cannot be deleted now (`DELETION_NOT_POSSIBLE`). }
-        '429': { $ref: '#/components/responses/RateLimited' }
+        '404': { description: '`DELETION_REQUEST_NOT_FOUND`' }
+        '409': { description: '`DELETION_ALREADY_DECIDED`' }
 
   /api/v1/auth/device/register:
     post:
@@ -8611,6 +8698,34 @@ components:
       schema: { type: string }
 
   schemas:
+    OwnDeletionRequest:
+      type: object
+      required: [status, requestedAt, decidedAt, declineReason]
+      properties:
+        status: { type: string, enum: [pending, approved, declined, cancelled] }
+        requestedAt: { type: string, format: date-time }
+        decidedAt: { type: [string, 'null'], format: date-time }
+        declineReason: { type: [string, 'null'] }
+    StaffDeletionRequest:
+      allOf:
+        - { $ref: '#/components/schemas/OwnDeletionRequest' }
+        - type: object
+          required: [id, accountId, profileId, memberCode, name, agentId, agentName, decidedByName]
+          properties:
+            id: { type: string, format: uuid }
+            accountId: { type: string, format: uuid }
+            profileId: { type: [string, 'null'], format: uuid }
+            memberCode: { type: [string, 'null'] }
+            name: { type: string }
+            agentId: { type: [string, 'null'], format: uuid }
+            agentName: { type: [string, 'null'] }
+            decidedByName: { type: [string, 'null'] }
+    DeletionDecision:
+      type: object
+      required: [status, scheduledFor]
+      properties:
+        status: { type: string, enum: [approved, declined] }
+        scheduledFor: { type: [string, 'null'], format: date-time, description: When everything is erased unless the member signs in again. }
     ChatPerson:
       type: object
       additionalProperties: false
@@ -12575,6 +12690,7 @@ components:
                 lead_callback,
                 lead_overdue,
                 pass_requested,
+                deletion_requested,
                 concern_reported,
                 concern_resolved,
                 chat_requested,

@@ -119,6 +119,7 @@ export const NOTIFICATION_GROUP_KINDS: Record<
     'lead_callback',
     'lead_overdue',
     'pass_requested',
+    'deletion_requested',
     'concern_reported',
     'concern_resolved',
     'staff_joined',
@@ -273,6 +274,8 @@ export type NotificationKind =
   | 'lead_overdue'
   /** Staff: a client said "no, thank you" to a profile and it waits for their approval. */
   | 'pass_requested'
+  /** Staff: a client asked to delete their account; it waits for their agent or an admin. `what` is the member code. */
+  | 'deletion_requested'
   /** A client with a login: something staff did that they must know about (the line says what in `what`). */
   | 'client_update'
   /** A member sent a private concern (an admin is told). */
