@@ -67,7 +67,12 @@ async function setup(role: 'admin' | 'agent' | 'member' = 'agent') {
   const image = Buffer.from([1, 2, 3]);
   const clientDetail: ClientDetail = {
     state: emptyState,
-    meta: { serviceMode: 'assisted', assignedAgent: null, owner: null },
+    meta: {
+      serviceMode: 'assisted',
+      assignedAgent: null,
+      owner: null,
+      step: { step: 'biodata', owner: 'you', action: 'fill_biodata' },
+    },
   };
 
   const app = await buildApp({
@@ -133,6 +138,7 @@ async function setup(role: 'admin' | 'agent' | 'member' = 'agent') {
       handOver: record('clients.handOver', { moved: 2 }),
       assignments: record('clients.assignments', []),
       listStaff: record('clients.staff', []),
+      steps: record('clients.steps', { counts: [], tasks: [] }),
     },
     candidates: {
       generate: record('candidates.generate', { considered: 0, proposed: 0, items: [] }),
@@ -223,6 +229,7 @@ const ROUTES: [string, string, unknown, ('admin' | 'agent')[]][] = [
   ['POST', `/api/v1/reviews/${ID}/approve`, {}, ['admin', 'agent']],
   ['POST', `/api/v1/reviews/${ID}/reject`, { note: 'x' }, ['admin', 'agent']],
   ['GET', '/api/v1/staff/clients', undefined, ['admin', 'agent']],
+  ['GET', '/api/v1/staff/clients/steps', undefined, ['admin', 'agent']],
   ['POST', '/api/v1/staff/clients', validClient, ['admin', 'agent']],
   ['GET', `/api/v1/staff/clients/${ID}`, undefined, ['admin', 'agent']],
   ['PUT', `/api/v1/staff/clients/${ID}`, { ...validClient, version: 1 }, ['admin', 'agent']],
@@ -577,7 +584,10 @@ await test('the client list takes filters and refuses nonsense', async (t) => {
     q: 'kar',
     limit: 10,
   });
+  await call('GET', '/api/v1/staff/clients?step=payment');
+  assert.equal((calls[1]?.args[0] as { step?: string }).step, 'payment');
   for (const bad of [
+    'step=somewhere',
     'status=weird',
     'serviceMode=x',
     'assignedTo=someone',

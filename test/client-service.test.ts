@@ -98,6 +98,7 @@ function setup() {
           ? { id: p.assignedAgentId, displayName: names.get(p.assignedAgentId) ?? '?' }
           : null,
         owner: null,
+        step: { step: 'biodata', owner: 'you', action: 'fill_biodata' },
       };
     },
     staff: async () => staff,
@@ -193,6 +194,7 @@ const row = (n: number): ClientListItem => ({
   districtCode: null,
   hasPendingReview: false,
   verified: false,
+  step: { step: 'identity', owner: 'you', action: 'send_id' },
 });
 
 await test('only staff manage clients', async () => {

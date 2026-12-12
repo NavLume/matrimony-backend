@@ -5,6 +5,7 @@ import type {
   ClientMeta,
   StaffMember,
 } from '../../../bo/client.js';
+import { clientStep } from '../../../bo/client-step.js';
 import { clientListRow, clientMetaRow, staffRow } from '../../entity/client.js';
 
 export function mapClientItem(value: unknown): ClientListItem {
@@ -25,10 +26,29 @@ export function mapClientItem(value: unknown): ClientListItem {
     districtCode: row.current_district_code,
     hasPendingReview: row.has_pending_review,
     verified: row.verified,
+    step: clientStep({
+      status: row.status,
+      assisted: row.assisted,
+      verified: row.verified,
+      override: row.override,
+      verificationPending: row.verification_pending,
+      beforeMatch: row.before_match,
+      afterMatch: row.after_match,
+      paidBefore: row.paid_before,
+      paidAfter: row.paid_after,
+      claimPending: row.claim_pending,
+      hasReleased: row.has_released,
+      proposalInReview: row.proposal_in_review,
+      answerWaiting: row.answer_waiting,
+      hasConnection: row.has_connection,
+      meetingUpcoming: row.meeting_upcoming,
+      meetingOverdue: row.meeting_overdue,
+      meetingDone: row.meeting_done,
+    }),
   };
 }
 
-export function mapClientMeta(value: unknown): ClientMeta {
+export function mapClientMeta(value: unknown): Omit<ClientMeta, 'step'> {
   const row = clientMetaRow.parse(value);
   return {
     serviceMode: row.service_mode,

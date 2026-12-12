@@ -73,6 +73,7 @@ export const unusedClients = {
   handOver: unused,
   assignments: unused,
   listStaff: unused,
+  steps: unused,
 };
 
 /** A candidate service that must not be reached, for tests about other routes. */

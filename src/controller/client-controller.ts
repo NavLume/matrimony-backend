@@ -14,6 +14,7 @@ import {
   clientDetailResponse,
   assignmentsResponse,
   clientPageResponse,
+  clientStepsResponse,
   staffListResponse,
   staffMemberResponse,
 } from '../factory/client-response.js';
@@ -49,6 +50,7 @@ export function registerClientController(
     | 'handOver'
     | 'assignments'
     | 'listStaff'
+    | 'steps'
   >,
   phoneChecks?: Pick<ProfileService, 'phoneCheck' | 'confirmPhone'>,
 ) {
@@ -66,6 +68,11 @@ export function registerClientController(
   app.get('/api/v1/staff/clients', { config: staffOnly }, async (req) =>
     clientPageResponse(await clients.list(actor(req), clientListQuerySchema.parse(req.query))),
   );
+
+  app.get('/api/v1/staff/clients/steps', { config: staffOnly }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    return clientStepsResponse(await clients.steps(actor(req)));
+  });
 
   app.post('/api/v1/staff/clients', { config: staffOnly }, async (req, reply) => {
     const created = await clients.create(actor(req), input(req.body), req.id);

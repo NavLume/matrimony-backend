@@ -11,6 +11,7 @@ import type {
 import type { WorkflowEvent } from '../bo/event.js';
 import type { OwnProfileState } from '../bo/profile-state.js';
 import { decodeCursor, encodeCursor } from '../bo/review.js';
+import { STEP_SCAN, summariseSteps, type ClientStepSummary } from '../bo/client-step.js';
 import type { ClientDbService, ClientUnit } from '../db/service/client-db-service.js';
 import { normalizePhone } from '../bo/phone-number.js';
 import { AppError } from '../exception/app-error.js';
@@ -68,10 +69,13 @@ export class ClientService {
       search: query.q || undefined,
     };
     return this.db.inTransaction(actor.agencyId, async (unit) => {
-      const rows = await unit.list(actor.agencyId, filter, isAdmin ? null : actor.accountId, {
-        limit: query.limit,
-        after,
-      });
+      // A step is worked out per row, so a step filter reads a bounded number of rows and keeps the matching ones.
+      const rows = (
+        await unit.list(actor.agencyId, filter, isAdmin ? null : actor.accountId, {
+          limit: query.step ? STEP_SCAN : query.limit,
+          after,
+        })
+      ).filter((row) => !query.step || row.step.step === query.step);
       const items = rows.slice(0, query.limit);
       const last = items.at(-1);
       return {
@@ -81,6 +85,30 @@ export class ClientService {
             ? encodeCursor({ createdAt: last.position, id: last.id })
             : null,
       };
+    });
+  }
+
+  /**
+   * How many clients stand at each step, and the ones waiting on the agent (an admin: everyone's),
+   * for the staff dashboard. Reads at most STEP_SCAN clients, most recently changed first.
+   */
+  async steps(actor: ProfileActor): Promise<ClientStepSummary> {
+    this.requireStaff(actor);
+    const isAdmin = actor.role === 'admin';
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const rows = await unit.list(
+        actor.agencyId,
+        {
+          status: undefined,
+          serviceMode: undefined,
+          agentId: null,
+          unassignedOnly: false,
+          search: undefined,
+        },
+        isAdmin ? null : actor.accountId,
+        { limit: STEP_SCAN, after: null },
+      );
+      return summariseSteps(rows);
     });
   }
 

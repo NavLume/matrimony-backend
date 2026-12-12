@@ -1,3 +1,4 @@
+import type { ClientStepSummary } from '../bo/client-step.js';
 import type {
   AssignmentRecord,
   ClientListItem,
@@ -23,12 +24,25 @@ const item = (c: ClientListItem) => ({
   districtCode: c.districtCode,
   hasPendingReview: c.hasPendingReview,
   verified: c.verified,
+  step: { step: c.step.step, owner: c.step.owner, action: c.step.action },
 });
 
 const meta = (m: ClientMeta) => ({
   serviceMode: m.serviceMode,
   assignedAgent: staffRef(m.assignedAgent),
   owner: staffRef(m.owner),
+  step: { step: m.step.step, owner: m.step.owner, action: m.step.action },
+});
+
+/** The dashboard's step summary. Fields are listed so nothing leaks by accident. */
+export const clientStepsResponse = (summary: ClientStepSummary) => ({
+  counts: summary.counts.map((c) => ({ step: c.step, total: c.total, yours: c.yours })),
+  tasks: summary.tasks.map((t) => ({
+    action: t.action,
+    step: t.step,
+    count: t.count,
+    clients: t.clients.map((c) => ({ id: c.id, memberCode: c.memberCode, fullName: c.fullName })),
+  })),
 });
 
 /** A page of clients as the API returns it. Fields are listed so nothing leaks by accident. */

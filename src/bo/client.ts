@@ -1,3 +1,4 @@
+import { CLIENT_STEPS, type ClientStep } from './client-step.js';
 import { z } from 'zod';
 import { profileInputSchema } from './profile.js';
 import { DEFAULT_PAGE, MAX_PAGE } from './review.js';
@@ -38,6 +39,8 @@ export const clientListQuerySchema = z
       .max(MAX_PAGE, fail('outOfRange'))
       .default(DEFAULT_PAGE),
     after: z.string().max(300, fail('tooLong')).optional(),
+    /** Only clients at this step (`bo/client-step.ts`). */
+    step: z.enum(CLIENT_STEPS, fail('invalidOption')).optional(),
   })
   .strict();
 export type ClientListQuery = z.output<typeof clientListQuerySchema>;
@@ -77,6 +80,8 @@ export interface ClientListItem {
   hasPendingReview: boolean;
   /** The profile carries the Verified mark. */
   verified: boolean;
+  /** Where the client stands and whose move it is (`bo/client-step.ts`). */
+  step: ClientStep;
 }
 
 export interface ClientPage {
@@ -136,4 +141,6 @@ export interface ClientMeta {
   assignedAgent: StaffRef | null;
   /** The member who runs a self-service profile. Null for an assisted client. */
   owner: StaffRef | null;
+  /** Where the client stands and whose move it is. */
+  step: ClientStep;
 }

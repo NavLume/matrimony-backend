@@ -14,6 +14,21 @@ export const clientListRow = z.object({
   current_district_code: z.string().nullable(),
   has_pending_review: z.boolean(),
   verified: z.boolean(),
+  assisted: z.boolean(),
+  override: z.boolean(),
+  verification_pending: z.boolean(),
+  before_match: z.coerce.number().nullable(),
+  after_match: z.coerce.number().nullable(),
+  paid_before: z.coerce.number(),
+  paid_after: z.coerce.number(),
+  claim_pending: z.boolean(),
+  has_released: z.boolean(),
+  proposal_in_review: z.boolean(),
+  answer_waiting: z.boolean(),
+  has_connection: z.boolean(),
+  meeting_upcoming: z.boolean(),
+  meeting_overdue: z.boolean(),
+  meeting_done: z.boolean(),
 });
 
 export const clientMetaRow = z.object({

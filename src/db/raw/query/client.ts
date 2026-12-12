@@ -1,5 +1,52 @@
 // Client management's SQL. Writes to a profile itself (its content, its status) go through the
 // profile queries; this is the list, the lookups around it and the assignment.
+// What `clientStep` (bo/client-step.ts) needs to say where a client stands. Same sources as the
+// member's journey (query/journey-state.ts), read for every row of a page.
+const STEP_FACTS = `p.owner_account_id IS NULL AS assisted,
+ p.matching_override_at IS NOT NULL AS override,
+ EXISTS (SELECT 1 FROM matrimony.profile_verifications v
+   WHERE v.agency_id = p.agency_id AND v.profile_id = p.id AND v.status = 'pending') AS verification_pending,
+ (SELECT g.amount FROM matrimony.client_agreements g
+   WHERE g.agency_id = p.agency_id AND g.profile_id = p.id AND g.stage = 'registration') AS before_match,
+ (SELECT g.amount FROM matrimony.client_agreements g
+   WHERE g.agency_id = p.agency_id AND g.profile_id = p.id AND g.stage = 'success') AS after_match,
+ COALESCE((SELECT sum(cp.amount) FROM matrimony.payment_requests r
+   JOIN matrimony.client_payments cp ON (cp.agency_id, cp.request_id) = (r.agency_id, r.id)
+   WHERE r.agency_id = p.agency_id AND r.profile_id = p.id AND r.stage = 'registration'
+     AND r.status = 'confirmed' AND cp.voided_at IS NULL), 0) AS paid_before,
+ COALESCE((SELECT sum(cp.amount) FROM matrimony.payment_requests r
+   JOIN matrimony.client_payments cp ON (cp.agency_id, cp.request_id) = (r.agency_id, r.id)
+   WHERE r.agency_id = p.agency_id AND r.profile_id = p.id AND r.stage = 'success'
+     AND r.status = 'confirmed' AND cp.voided_at IS NULL), 0) AS paid_after,
+ EXISTS (SELECT 1 FROM matrimony.payment_requests r
+   JOIN matrimony.payment_claims c ON (c.agency_id, c.request_id) = (r.agency_id, r.id)
+   WHERE r.agency_id = p.agency_id AND r.profile_id = p.id AND r.status = 'claimed'
+     AND c.status = 'pending') AS claim_pending,
+ EXISTS (SELECT 1 FROM matrimony.client_candidates c
+   WHERE c.agency_id = p.agency_id AND c.client_profile_id = p.id AND c.state = 'released') AS has_released,
+ EXISTS (SELECT 1 FROM matrimony.interests i
+   WHERE i.agency_id = p.agency_id AND i.sender_profile_id = p.id AND i.status = 'in_review') AS proposal_in_review,
+ EXISTS (SELECT 1 FROM matrimony.interests i
+   WHERE i.agency_id = p.agency_id AND i.recipient_profile_id = p.id AND i.status = 'pending') AS answer_waiting,
+ EXISTS (SELECT 1 FROM matrimony.interests i
+   WHERE i.agency_id = p.agency_id AND i.status = 'accepted'
+     AND (i.sender_profile_id = p.id OR i.recipient_profile_id = p.id)) AS has_connection,
+ EXISTS (SELECT 1 FROM matrimony.meetings t JOIN matrimony.interests i
+     ON i.agency_id = t.agency_id AND i.id = t.interest_id
+   WHERE t.agency_id = p.agency_id AND i.status = 'accepted'
+     AND (i.sender_profile_id = p.id OR i.recipient_profile_id = p.id)
+     AND t.status IN ('proposed', 'scheduled') AND t.scheduled_at >= now()) AS meeting_upcoming,
+ EXISTS (SELECT 1 FROM matrimony.meetings t JOIN matrimony.interests i
+     ON i.agency_id = t.agency_id AND i.id = t.interest_id
+   WHERE t.agency_id = p.agency_id AND i.status = 'accepted'
+     AND (i.sender_profile_id = p.id OR i.recipient_profile_id = p.id)
+     AND t.status IN ('proposed', 'scheduled') AND t.scheduled_at < now()) AS meeting_overdue,
+ EXISTS (SELECT 1 FROM matrimony.meetings t JOIN matrimony.interests i
+     ON i.agency_id = t.agency_id AND i.id = t.interest_id
+   WHERE t.agency_id = p.agency_id AND i.status = 'accepted'
+     AND (i.sender_profile_id = p.id OR i.recipient_profile_id = p.id)
+     AND t.status = 'done') AS meeting_done`;
+
 const ITEM = `p.id, p.member_code, p.full_name, p.status, p.service_mode, p.version, p.updated_at,
  to_char(p.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS position,
  p.assigned_agent_id, a.display_name AS agent_name, p.current_district_code,
@@ -8,7 +55,8 @@ const ITEM = `p.id, p.member_code, p.full_name, p.status, p.service_mode, p.vers
    WHERE r.agency_id = p.agency_id AND r.profile_id = p.id AND r.status = 'pending'
      AND r.kind IN ('initial_submission', 'field_update')
  ) AS has_pending_review,
- p.verified_at IS NOT NULL AS verified`;
+ p.verified_at IS NOT NULL AS verified,
+ ${STEP_FACTS}`;
 
 /**
  * One page of clients, most recently changed first. $1 agency; $2 the agent whose view this is
@@ -29,6 +77,12 @@ export const clientListQuery = `SELECT ${ITEM}
    AND ($8::timestamptz IS NULL OR (p.updated_at, p.id) < ($8::timestamptz, $9::uuid))
  ORDER BY p.updated_at DESC, p.id DESC
  LIMIT $10`;
+
+/** One client in the list's shape, for the step on the client page. $1 agency, $2 profile. */
+export const clientItemQuery = `SELECT ${ITEM}
+ FROM matrimony.member_profiles p
+ LEFT JOIN matrimony.accounts a ON a.agency_id = p.agency_id AND a.id = p.assigned_agent_id
+ WHERE p.agency_id = $1 AND p.id = $2`;
 
 export const clientQueries = {
   // Who looks after a profile and, for a member's own, who the member is.

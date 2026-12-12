@@ -6202,6 +6202,12 @@ paths:
             schema: { type: integer, minimum: 1, maximum: 50, default: 20 },
           }
         - { name: after, in: query, schema: { type: string } }
+        - {
+            name: step,
+            in: query,
+            schema: { $ref: '#/components/schemas/ClientStepName' },
+            description: Only clients at this step.,
+          }
       responses:
         '200':
           description: One page of clients.
@@ -6239,6 +6245,23 @@ paths:
             description: 'AGENT_NOT_AVAILABLE: the agent is not an active admin or agent of this agency.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
+  /api/v1/staff/clients/steps:
+    get:
+      tags: [Clients]
+      summary: How many clients stand at each step, and the agent's tasks
+      description: |
+        An agent reads their own clients, an admin everyone's. Tasks are grouped by kind, most
+        urgent first, each naming its first few clients.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The step summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientStepSummary' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
   /api/v1/staff/clients/{profileId}:
     get:
       tags: [Clients]
@@ -12852,6 +12875,7 @@ components:
           districtCode,
           hasPendingReview,
           verified,
+          step,
         ]
       properties:
         id: { type: string, format: uuid }
@@ -12865,6 +12889,75 @@ components:
         districtCode: { type: [string, 'null'] }
         hasPendingReview: { type: boolean }
         verified: { type: boolean }
+        step: { $ref: '#/components/schemas/ClientStep' }
+    ClientStepName:
+      type: string
+      enum: [biodata, identity, payment, matching, proposals, meeting, matched, paused, closed]
+    ClientStepAction:
+      type: string
+      enum:
+        [
+          review_biodata,
+          fill_biodata,
+          client_fills_biodata,
+          client_fixes_biodata,
+          check_id,
+          send_id,
+          client_sends_id,
+          set_fee,
+          confirm_payment,
+          client_pays,
+          release_matches,
+          approve_proposal,
+          client_answers,
+          client_chooses,
+          arrange_meeting,
+          record_meeting,
+          meeting_planned,
+          follow_up,
+          after_match_fee,
+          done,
+          paused,
+          closed,
+        ]
+    ClientStep:
+      type: object
+      required: [step, owner, action]
+      properties:
+        step: { $ref: '#/components/schemas/ClientStepName' }
+        owner: { type: string, enum: [you, client, none] }
+        action: { $ref: '#/components/schemas/ClientStepAction' }
+    ClientStepSummary:
+      type: object
+      required: [counts, tasks]
+      properties:
+        counts:
+          type: array
+          items:
+            type: object
+            required: [step, total, yours]
+            properties:
+              step: { $ref: '#/components/schemas/ClientStepName' }
+              total: { type: integer }
+              yours: { type: integer }
+        tasks:
+          type: array
+          items:
+            type: object
+            required: [action, step, count, clients]
+            properties:
+              action: { $ref: '#/components/schemas/ClientStepAction' }
+              step: { $ref: '#/components/schemas/ClientStepName' }
+              count: { type: integer }
+              clients:
+                type: array
+                items:
+                  type: object
+                  required: [id, memberCode, fullName]
+                  properties:
+                    id: { type: string, format: uuid }
+                    memberCode: { type: string }
+                    fullName: { type: string }
     ClientPage:
       type: object
       required: [items, next]
@@ -12875,7 +12968,7 @@ components:
         next: { type: [string, 'null'] }
     ClientMeta:
       type: object
-      required: [serviceMode, assignedAgent, owner]
+      required: [serviceMode, assignedAgent, owner, step]
       properties:
         serviceMode: { $ref: '#/components/schemas/ServiceMode' }
         assignedAgent: { anyOf: [{ $ref: '#/components/schemas/StaffRef' }, { type: 'null' }] }
@@ -12884,6 +12977,7 @@ components:
             anyOf: [{ $ref: '#/components/schemas/StaffRef' }, { type: 'null' }],
             description: The member who runs a self-service profile. Null for an assisted client.,
           }
+        step: { $ref: '#/components/schemas/ClientStep' }
     ClientDetail:
       allOf:
         - { $ref: '#/components/schemas/OwnProfileState' }

@@ -98,6 +98,7 @@ export interface AppDependencies {
     | 'handOver'
     | 'assignments'
     | 'listStaff'
+    | 'steps'
   >;
   matches: Pick<MatchProcess, 'page' | 'detail' | 'photo'>;
   connections: Pick<

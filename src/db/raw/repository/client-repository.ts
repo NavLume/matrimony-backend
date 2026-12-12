@@ -8,7 +8,7 @@ import type {
 import type { Transaction } from '../../config/database.js';
 import { parsePublicConfig } from '../../../bo/public-config.js';
 import { mapAssignment, mapClientItem, mapClientMeta, mapStaff } from '../mapper/client.js';
-import { clientListQuery, clientQueries } from '../query/client.js';
+import { clientItemQuery, clientListQuery, clientQueries } from '../query/client.js';
 
 /** What narrows the list. Every part is optional. */
 export interface ClientFilter {
@@ -54,7 +54,9 @@ export class ClientRepository {
 
   async meta(tx: Transaction, agencyId: string, profileId: string): Promise<ClientMeta | null> {
     const result = await tx.query(clientQueries.meta, [agencyId, profileId]);
-    return result.rows[0] ? mapClientMeta(result.rows[0]) : null;
+    if (!result.rows[0]) return null;
+    const item = await tx.query(clientItemQuery, [agencyId, profileId]);
+    return { ...mapClientMeta(result.rows[0]), step: mapClientItem(item.rows[0]).step };
   }
 
   async staff(tx: Transaction, agencyId: string): Promise<StaffMember[]> {
