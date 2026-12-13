@@ -502,7 +502,7 @@ await test('the approval queue and client management on real PostgreSQL', async 
   });
 
   await t.test(
-    'an agent creates a client, who goes through review like anyone, and a colleague approves',
+    'an agent creates a client and sends it: it is live at once and the admins are told',
     async () => {
       const { id, detail } = await clients.create(
         abir.actor,
@@ -539,79 +539,88 @@ await test('the approval queue and client management on real PostgreSQL', async 
         ),
         code(409, 'PROFILE_VERSION_CONFLICT'),
       );
+      // Sending a client staff made publishes it at once (13 December 2026): the review is kept as approved by
+      // the sender, and every other admin gets a "new client" line in the inbox.
       const sent = await clients.submit(abir.actor, id, saved.state.profile!.version, 'c');
-      assert.equal(sent.state.profile?.status, 'pending_review');
-
-      const reviewId = sent.state.pendingReview!.id;
-      // The agent who submitted cannot decide it; an admin can.
-      const mine = await reviews.detail(abir.actor, reviewId);
-      assert.equal(mine.blockedBy, 'own_submission');
-      await assert.rejects(
-        reviews.approve(abir.actor, reviewId, {}, 'c'),
-        code(409, 'REVIEW_OWN_SUBMISSION'),
+      assert.equal(sent.state.profile?.status, 'active');
+      assert.equal(sent.state.pendingReview, null);
+      const review = await admin.query(
+        `SELECT status, kind, submitted_by_account_id, reviewer_account_id
+           FROM matrimony.profile_reviews WHERE profile_id = $1`,
+        [id],
       );
-      await reviews.approve(boss.actor, reviewId, {}, 'c');
+      assert.deepEqual(review.rows, [
+        {
+          status: 'approved',
+          kind: 'initial_submission',
+          submitted_by_account_id: abir.id,
+          reviewer_account_id: abir.id,
+        },
+      ]);
+      const told = await admin.query(
+        `SELECT recipient_account_id, payload->>'what' AS what
+           FROM matrimony.notifications WHERE template_key = 'client.added' AND payload->>'forProfileId' = $1`,
+        [id],
+      );
+      assert.ok(told.rows.some((row) => row.recipient_account_id === boss.id));
+      assert.ok(told.rows.every((row) => row.recipient_account_id !== abir.id));
       assert.equal((await clients.detail(abir.actor, id)).state.profile?.status, 'active');
     },
   );
 
-  await t.test(
-    'a client who is live changes through a request, and is paused and closed by staff',
-    async () => {
-      const { id, detail } = await clients.create(
-        abir.actor,
-        clientInput(undefined, { fullName: `Live ${run}` }),
-        'c',
-      );
-      const sent = await clients.submit(abir.actor, id, detail.state.profile!.version, 'c');
-      await reviews.approve(boss.actor, sent.state.pendingReview!.id, {}, 'c');
-      const live = (await clients.detail(abir.actor, id)).state.profile!;
+  await t.test('staff change a live client directly, and pause and close it', async () => {
+    const { id, detail } = await clients.create(
+      abir.actor,
+      clientInput(undefined, { fullName: `Live ${run}` }),
+      'c',
+    );
+    await clients.submit(abir.actor, id, detail.state.profile!.version, 'c');
+    const live = (await clients.detail(abir.actor, id)).state.profile!;
 
-      await assert.rejects(
-        clients.save(abir.actor, id, clientInput(live.version)),
-        code(409, 'PROFILE_EDIT_REQUIRES_REVIEW'),
-      );
-      const asked = await clients.requestEdit(
-        abir.actor,
-        id,
-        clientInput(live.version, { fullName: `Live ${run}`, heightCm: 175 }),
-        'c',
-      );
-      await reviews.approve(boss.actor, asked.state.pendingReview!.id, {}, 'c');
-      const changed = (await clients.detail(abir.actor, id)).state.profile!;
-      assert.equal(changed.data.profile.heightCm, 175);
+    await assert.rejects(
+      clients.save(abir.actor, id, clientInput(live.version)),
+      code(409, 'PROFILE_EDIT_REQUIRES_REVIEW'),
+    );
+    const asked = await clients.requestEdit(
+      abir.actor,
+      id,
+      clientInput(live.version, { fullName: `Live ${run}`, heightCm: 175 }),
+      'c',
+    );
+    assert.equal(asked.state.pendingReview, null, 'applied at once, nothing waits');
+    const changed = (await clients.detail(abir.actor, id)).state.profile!;
+    assert.equal(changed.data.profile.heightCm, 175);
 
-      const paused = await clients.changeStatus(abir.actor, id, 'paused', changed.version, 'c');
-      assert.equal(paused.state.profile?.status, 'paused');
-      await assert.rejects(
-        clients.changeStatus(abir.actor, id, 'matched', paused.state.profile!.version, 'c'),
-        code(409, 'STATUS_CHANGE_NOT_ALLOWED'),
-      );
-      await assert.rejects(
-        clients.changeStatus(abir.actor, id, 'active', changed.version, 'c'),
-        code(409, 'PROFILE_VERSION_CONFLICT'),
-      );
-      const back = await clients.changeStatus(
-        abir.actor,
-        id,
-        'active',
-        paused.state.profile!.version,
-        'c',
-      );
-      const closed = await clients.changeStatus(
-        abir.actor,
-        id,
-        'closed',
-        back.state.profile!.version,
-        'c',
-      );
-      assert.equal(closed.state.profile?.status, 'closed');
-      await assert.rejects(
-        clients.changeStatus(abir.actor, id, 'active', closed.state.profile!.version, 'c'),
-        code(409, 'STATUS_CHANGE_NOT_ALLOWED'),
-      );
-    },
-  );
+    const paused = await clients.changeStatus(abir.actor, id, 'paused', changed.version, 'c');
+    assert.equal(paused.state.profile?.status, 'paused');
+    await assert.rejects(
+      clients.changeStatus(abir.actor, id, 'matched', paused.state.profile!.version, 'c'),
+      code(409, 'STATUS_CHANGE_NOT_ALLOWED'),
+    );
+    await assert.rejects(
+      clients.changeStatus(abir.actor, id, 'active', changed.version, 'c'),
+      code(409, 'PROFILE_VERSION_CONFLICT'),
+    );
+    const back = await clients.changeStatus(
+      abir.actor,
+      id,
+      'active',
+      paused.state.profile!.version,
+      'c',
+    );
+    const closed = await clients.changeStatus(
+      abir.actor,
+      id,
+      'closed',
+      back.state.profile!.version,
+      'c',
+    );
+    assert.equal(closed.state.profile?.status, 'closed');
+    await assert.rejects(
+      clients.changeStatus(abir.actor, id, 'active', closed.state.profile!.version, 'c'),
+      code(409, 'STATUS_CHANGE_NOT_ALLOWED'),
+    );
+  });
 
   await t.test(
     "staff can see and pause a member's own profile but never change what it says",
@@ -745,17 +754,19 @@ await test('the approval queue and client management on real PostgreSQL', async 
   });
 
   await t.test('the list shows when a request is waiting on a client', async () => {
+    // A client staff send goes live at once, so nothing waits on them.
     const { id, detail } = await clients.create(
       abir.actor,
       clientInput(undefined, { fullName: `Flag ${run}` }),
       'c',
     );
-    const flag = async () =>
-      (await clients.list(abir.actor, clientQuery({ q: `Flag ${run}` }))).items[0]!
-        .hasPendingReview;
-    assert.equal(await flag(), false);
+    const flag = async (q: string) =>
+      (await clients.list(boss.actor, clientQuery({ q }))).items[0]!.hasPendingReview;
     await clients.submit(abir.actor, id, detail.state.profile!.version, 'c');
-    assert.equal(await flag(), true);
+    assert.equal(await flag(`Flag ${run}`), false);
+    // A member's own profile still waits for review.
+    await submittedMember(`Own flag ${run}`);
+    assert.equal(await flag(`Own flag ${run}`), true);
   });
 
   await t.test(

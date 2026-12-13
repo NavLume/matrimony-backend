@@ -169,13 +169,8 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       }),
       'c',
     );
-    const sent = await clients.submit(
-      boss.actor,
-      created.id,
-      await readyForMatching(admin, created.id),
-      'c',
-    );
-    await reviews.approve(boss.actor, sent.state.pendingReview!.id, {}, 'c');
+    // Staff sending a client's biodata publishes it at once (13 December 2026).
+    await clients.submit(boss.actor, created.id, await readyForMatching(admin, created.id), 'c');
     return created.id;
   };
   /** Puts `other` in `of`'s released window. */

@@ -31,6 +31,8 @@ export class FakeStore {
   /** Profiles whose waiting connection requests were withdrawn, and why. */
   withdrawn: { profileId: string; reason: string }[] = [];
   reviews: (ReviewRecord & { profileId: string; submittedBy?: string })[] = [];
+  /** The "new client added" notices staff sending a no-login client's biodata raised for the admins. */
+  clientAdded: { profileId: string; by: string }[] = [];
   events: WorkflowEvent[] = [];
   /** The number staff confirmed, by profile. */
   confirmedPhones = new Map<string, string>();
@@ -138,6 +140,23 @@ export class FakeStore {
           createdAt: new Date().toISOString(),
         };
         this.reviews.push(review);
+        return review;
+      },
+      insertApprovedReview: async (_agencyId, profileId, by, kind, baseVersion, changes) => {
+        const review = {
+          id: randomUUID(),
+          profileId,
+          submittedBy: by,
+          kind,
+          status: 'approved' as const,
+          baseProfileVersion: baseVersion,
+          proposedChanges: structuredClone(changes) as ReviewRecord['proposedChanges'],
+          reviewerNotes: null,
+          reviewedAt: new Date().toISOString(),
+          createdAt: new Date().toISOString(),
+        };
+        this.reviews.push(review);
+        if (kind === 'initial_submission') this.clientAdded.push({ profileId, by });
         return review;
       },
       pendingReview: async (_agencyId, profileId) =>

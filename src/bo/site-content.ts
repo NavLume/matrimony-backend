@@ -11,7 +11,7 @@ import {
 } from './public-config.js';
 
 /** The address of a picture the platform stored for the agency (always one random id, always WebP). */
-const SITE_IMAGE_URL = /^\/api\/v1\/public\/branding\/img-[0-9a-f-]{36}\.webp$/;
+export const SITE_IMAGE_URL = /^\/api\/v1\/public\/branding\/img-[0-9a-f-]{36}\.webp$/;
 
 export const siteImageSlotSchema = z.enum(SITE_IMAGE_SLOTS);
 export type SiteImageSlot = z.output<typeof siteImageSlotSchema>;

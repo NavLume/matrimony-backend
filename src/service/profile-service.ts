@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { canManage, isStaff, STATUS_MOVES } from '../bo/access.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import {
+  applyChanges,
   diffProfileData,
   isEmptyChange,
   missingRequired,
@@ -23,6 +24,7 @@ export interface ProfileActor {
 type EventType = Extract<
   WorkflowEvent['type'],
   | 'profile.submitted'
+  | 'profile.approved'
   | 'profile.edit_requested'
   | 'profile.review_cancelled'
   | 'profile.status_changed'
@@ -238,7 +240,7 @@ export class ProfileService {
     this.requireStaff(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const current = await this.mustFindAssisted(unit, actor, profileId);
-      await this.applySubmit(unit, actor, current, version, correlationId);
+      await this.publishAssisted(unit, actor, current, version, correlationId);
       return this.stateOf(unit, actor.agencyId, profileId);
     });
   }
@@ -252,7 +254,7 @@ export class ProfileService {
     this.requireStaff(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const current = await this.mustFindAssisted(unit, actor, profileId);
-      await this.applyRequestEdit(unit, actor, current, input, correlationId);
+      await this.changeAssisted(unit, actor, current, input, correlationId);
       return this.stateOf(unit, actor.agencyId, profileId);
     });
   }
@@ -351,6 +353,76 @@ export class ProfileService {
       locked.data,
     );
     await unit.appendEvent(this.event('profile.submitted', actor, current.id, correlationId));
+  }
+
+  /**
+   * Staff send the biodata of a client with no login: it goes live at once, with no second person checking it
+   * (owner decision, 13 December 2026). The review is still written, already approved by the sender, so the
+   * client's history reads "sent" and "approved" as before, and every admin is told a new client was added.
+   */
+  private async publishAssisted(
+    unit: ProfileUnit,
+    actor: ProfileActor,
+    current: ProfileRecord,
+    version: number,
+    correlationId: string,
+  ) {
+    this.requireVersion(current, version);
+    if (current.status === 'pending_review') throw new AppError(409, 'PROFILE_LOCKED');
+    if (current.status !== 'draft' && current.status !== 'rejected') {
+      throw new AppError(409, 'PROFILE_STATE_INVALID');
+    }
+    this.requireComplete(current.data);
+
+    await unit.insertApprovedReview(
+      actor.agencyId,
+      current.id,
+      actor.accountId,
+      'initial_submission',
+      current.version,
+      current.data,
+    );
+    await unit.setStatus(actor.agencyId, current.id, 'active');
+    await unit.appendEvent(this.event('profile.submitted', actor, current.id, correlationId));
+    await unit.appendEvent(this.event('profile.approved', actor, current.id, correlationId));
+  }
+
+  /**
+   * Staff change the live biodata of a client with no login: the change applies at once, recorded as an approved
+   * change so the history keeps who changed what.
+   */
+  private async changeAssisted(
+    unit: ProfileUnit,
+    actor: ProfileActor,
+    current: ProfileRecord,
+    input: ProfileInput,
+    correlationId: string,
+  ) {
+    const proposed = dataOf(input);
+    this.requireVersion(current, input.version);
+    if (current.status === 'pending_review') throw new AppError(409, 'PROFILE_LOCKED');
+    if (current.status !== 'active') throw new AppError(409, 'PROFILE_STATE_INVALID');
+    // A change sent before this rule still waits in the queue: it is decided there first.
+    if (await unit.pendingReview(actor.agencyId, current.id)) {
+      throw new AppError(409, 'PROFILE_LOCKED');
+    }
+
+    const changes = diffProfileData(current.data, proposed);
+    if (isEmptyChange(changes)) throw new AppError(422, 'NO_CHANGES');
+    const merged = applyChanges(current.data, changes);
+    this.requireComplete(merged);
+
+    await unit.insertApprovedReview(
+      actor.agencyId,
+      current.id,
+      actor.accountId,
+      'field_update',
+      current.version,
+      changes,
+    );
+    await unit.saveContent(actor.agencyId, current.id, current.status, merged);
+    await unit.appendEvent(this.event('profile.edit_requested', actor, current.id, correlationId));
+    await unit.appendEvent(this.event('profile.approved', actor, current.id, correlationId));
   }
 
   private async applyRequestEdit(

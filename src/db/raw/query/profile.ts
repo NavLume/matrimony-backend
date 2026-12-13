@@ -112,6 +112,12 @@ export const profileQueries = {
   insertReview: `INSERT INTO matrimony.profile_reviews
  (agency_id, profile_id, submitted_by_account_id, kind, base_profile_version, proposed_changes)
  VALUES ($1, $2, $3, $4, $5, $6::jsonb) RETURNING ${REVIEW_COLUMNS}`,
+  // A biodata staff wrote for a client with no login goes live at once: its review is kept, already approved by
+  // the one who sent it (owner decision, 13 December 2026).
+  insertApprovedReview: `INSERT INTO matrimony.profile_reviews
+ (agency_id, profile_id, submitted_by_account_id, kind, base_profile_version, proposed_changes,
+  status, reviewer_account_id, reviewed_at)
+ VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'approved', $3, now()) RETURNING ${REVIEW_COLUMNS}`,
   pendingReview: `SELECT ${REVIEW_COLUMNS} FROM matrimony.profile_reviews
  WHERE agency_id = $1 AND profile_id = $2 AND status = 'pending' AND ${PROFILE_REVIEW_KINDS}`,
   cancelReview: `UPDATE matrimony.profile_reviews SET status = 'cancelled', cancelled_at = now()

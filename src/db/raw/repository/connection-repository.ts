@@ -44,6 +44,7 @@ const TEMPLATE_OF: Record<NotificationKind, string> = {
   pass_requested: 'candidates.pass_requested',
   deletion_requested: 'account.deletion_requested',
   client_update: 'client.update',
+  client_added: 'client.added',
   concern_reported: 'concern.reported',
   concern_resolved: 'concern.resolved',
   chat_requested: 'chat.requested',

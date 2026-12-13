@@ -1,3 +1,4 @@
+import { achievementPhotos, parseAchievements, type Achievements } from '../bo/achievements.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   type ImageFocus,
@@ -506,6 +507,45 @@ export class SiteContentService {
     );
     if (!found) throw new AppError(404, 'NOT_FOUND');
     await this.deleteStored(actor.agencyId, url);
+  }
+
+  /** The achievements page as stored, for the admin's editor (switched off and empty until first saved). */
+  async getAchievements(actor: ProfileActor): Promise<Achievements> {
+    this.adminOnly(actor);
+    const { config } = await this.db.readConfig(actor.agencyId);
+    return parseAchievements(config);
+  }
+
+  /**
+   * Saves the whole achievements page. Pictures the page used before and no longer uses are deleted from storage, so
+   * replacing a portrait does not leave the old one behind.
+   */
+  async setAchievements(actor: ProfileActor, page: Achievements, correlationId: string) {
+    this.adminOnly(actor);
+    let before: string[] = [];
+    await this.db.update(
+      actor.agencyId,
+      (current) => {
+        before = achievementPhotos(parseAchievements(current));
+        return { ...current, achievements: page };
+      },
+      this.event(actor, correlationId),
+    );
+    const kept = new Set(achievementPhotos(page));
+    for (const url of before) if (!kept.has(url)) await this.deleteStored(actor.agencyId, url);
+  }
+
+  /** Stores a picture for the achievements page and returns its address; it is used once the page is saved with it. */
+  async addAchievementImage(actor: ProfileActor, bytes: Buffer): Promise<string> {
+    this.adminOnly(actor);
+    return this.storeSiteImage(actor.agencyId, bytes);
+  }
+
+  /** The page for visitors: null while the admin has it switched off. */
+  async publicAchievements(agencyId: string): Promise<Achievements | null> {
+    const { config } = await this.db.readConfig(agencyId);
+    const page = parseAchievements(config);
+    return page.enabled ? page : null;
   }
 
   private key(agencyId: string, file: string) {

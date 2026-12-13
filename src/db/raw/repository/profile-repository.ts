@@ -8,7 +8,7 @@ import type {
 } from '../../../bo/profile-state.js';
 import type { Transaction } from '../../config/database.js';
 import { mapProfile, mapReview } from '../mapper/profile.js';
-import { notifyReviewers } from './notice.js';
+import { notifyClientAdded, notifyReviewers } from './notice.js';
 import { autoAssign } from '../query/auto-assign.js';
 import { profileQueries } from '../query/profile.js';
 import {
@@ -221,6 +221,32 @@ export class ProfileRepository {
       submittedBy,
       kind === 'initial_submission' ? 'profile' : 'edit',
     );
+    return mapReview(result.rows[0]);
+  }
+
+  /**
+   * A review that is approved as it is written: staff sent a no-login client's biodata (or a change to it), which
+   * goes live without anyone else checking. A first biodata tells every admin that a new client was added.
+   */
+  async insertApprovedReview(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+    submittedBy: string,
+    kind: 'initial_submission' | 'field_update',
+    baseVersion: number,
+    changes: ProposedChanges | ProfileData,
+  ): Promise<ReviewRecord> {
+    const result = await tx.query(profileQueries.insertApprovedReview, [
+      agencyId,
+      profileId,
+      submittedBy,
+      kind,
+      baseVersion,
+      JSON.stringify(changes),
+    ]);
+    if (kind === 'initial_submission')
+      await notifyClientAdded(tx, agencyId, profileId, submittedBy);
     return mapReview(result.rows[0]);
   }
 

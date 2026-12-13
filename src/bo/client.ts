@@ -41,6 +41,8 @@ export const clientListQuerySchema = z
     after: z.string().max(300, fail('tooLong')).optional(),
     /** Only clients at this step (`bo/client-step.ts`). */
     step: z.enum(CLIENT_STEPS, fail('invalidOption')).optional(),
+    /** Only clients whose next move is this side's: `you` (the staff) or `client` (13 December 2026). */
+    owner: z.enum(['you', 'client'], fail('invalidOption')).optional(),
   })
   .strict();
 export type ClientListQuery = z.output<typeof clientListQuerySchema>;

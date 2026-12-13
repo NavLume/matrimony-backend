@@ -2936,6 +2936,81 @@ paths:
         '204': { description: Removed. }
         '404': { description: No such picture. }
 
+  /api/v1/admin/achievements:
+    get:
+      tags: [Site content]
+      summary: The achievements page as stored (admin)
+      description: Switched off and empty until it is first saved.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Achievements' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+    put:
+      tags: [Site content]
+      summary: Save the whole achievements page (admin)
+      description: Parts left empty are dropped (a figure needs a value and a label; a milestone, recognition or team member needs a title or name). Pictures must be addresses returned by the upload; links must be https. Pictures the page no longer uses are deleted. 400 with field codes (`invalid`, `tooLong`, `tooMany`, `invalidOption`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Achievements' }
+      responses:
+        '204': { description: Saved. }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/admin/achievements/images:
+    post:
+      tags: [Site content]
+      summary: Upload a picture for the achievements page (admin)
+      description: Same body and rules as the other site pictures. The address is used once the page is saved with it.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          image/png: { schema: { type: string, format: binary } }
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses:
+        '201':
+          description: The picture's address.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+  /api/v1/public/achievements:
+    get:
+      tags: [Site content]
+      summary: The agency's achievements page for visitors
+      description: The page is null while the admin has it switched off.
+      security: []
+      responses:
+        '200':
+          description: The page, or null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [page]
+                properties:
+                  page:
+                    oneOf:
+                      - { $ref: '#/components/schemas/Achievements' }
+                      - { type: 'null' }
   /api/v1/admin/hero-slides:
     put:
       tags: [Site content]
@@ -6074,6 +6149,12 @@ paths:
             schema: { $ref: '#/components/schemas/ClientStepName' },
             description: Only clients at this step.,
           }
+        - {
+            name: owner,
+            in: query,
+            schema: { type: string, enum: [you, client] },
+            description: Only clients whose next move is the staff's (you) or the client's (client).,
+          }
       responses:
         '200':
           description: One page of clients.
@@ -6229,7 +6310,7 @@ paths:
   /api/v1/staff/clients/{profileId}/submit:
     post:
       tags: [Clients]
-      summary: Send an assisted client's draft for review
+      summary: Publish an assisted client's draft (no review)
       security:
         - bearerAuth: []
       parameters:
@@ -6241,7 +6322,7 @@ paths:
             schema: { $ref: '#/components/schemas/ProfileSubmit' }
       responses:
         '200':
-          description: The profile is now pending review.
+          description: The profile is live (status active). Its review is recorded as already approved by the sender, and every other admin gets a client_added inbox line.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ClientDetail' }
@@ -6270,7 +6351,7 @@ paths:
   /api/v1/staff/clients/{profileId}/edit-requests:
     post:
       tags: [Clients]
-      summary: Ask for changes to a published assisted client
+      summary: Change a published assisted client (applied at once)
       security:
         - bearerAuth: []
       parameters:
@@ -6282,7 +6363,7 @@ paths:
             schema: { $ref: '#/components/schemas/ClientInput' }
       responses:
         '200':
-          description: The state with a waiting field update.
+          description: The changed profile. The change is recorded as an approved field update; nothing waits.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ClientDetail' }
@@ -10491,6 +10572,11 @@ components:
       type: object
       description: The agency's non-secret public settings. Every field is optional; unknown fields are ignored.
       properties:
+        achievements:
+          type: object
+          description: Only whether the achievements page is switched on (the page itself is GET /public/achievements).
+          properties:
+            enabled: { type: boolean }
         name:
           type: string
           description: Display name of the agency. Falls back to the agency's `name`.
@@ -10709,6 +10795,97 @@ components:
             about: { type: string, enum: [left, center, right] }
             cta: { type: string, enum: [left, center, right] }
 
+    Achievements:
+      type: object
+      additionalProperties: false
+      required: [enabled, glance, couples, figures, milestones, recognitions, team, photos]
+      properties:
+        enabled: { type: boolean }
+        title: { $ref: '#/components/schemas/LocalizedText' }
+        intro: { $ref: '#/components/schemas/LocalizedText' }
+        story:
+          type: object
+          additionalProperties: false
+          properties:
+            title: { $ref: '#/components/schemas/LocalizedText' }
+            text: { $ref: '#/components/schemas/LocalizedText' }
+            quote: { $ref: '#/components/schemas/LocalizedText' }
+        glance:
+          type: array
+          maxItems: 12
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              label: { $ref: '#/components/schemas/LocalizedText' }
+              value: { $ref: '#/components/schemas/LocalizedText' }
+        couples:
+          type: array
+          maxItems: 24
+          items: { $ref: '#/components/schemas/LocalizedText' }
+        leader:
+          type: object
+          additionalProperties: false
+          properties:
+            name: { $ref: '#/components/schemas/LocalizedText' }
+            role: { $ref: '#/components/schemas/LocalizedText' }
+            message: { $ref: '#/components/schemas/LocalizedText' }
+            since: { type: string, maxLength: 20 }
+            photo: { type: [string, 'null'] }
+        figures:
+          type: array
+          maxItems: 6
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              value: { type: string, maxLength: 24 }
+              label: { $ref: '#/components/schemas/LocalizedText' }
+        milestones:
+          type: array
+          maxItems: 24
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              year: { type: string, maxLength: 20 }
+              title: { $ref: '#/components/schemas/LocalizedText' }
+              text: { $ref: '#/components/schemas/LocalizedText' }
+        recognitions:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind]
+            properties:
+              kind: { type: string, enum: [award, media, certificate, community, other] }
+              title: { $ref: '#/components/schemas/LocalizedText' }
+              by: { $ref: '#/components/schemas/LocalizedText' }
+              year: { type: string, maxLength: 20 }
+              text: { $ref: '#/components/schemas/LocalizedText' }
+              link: { type: string }
+              photo: { type: [string, 'null'] }
+        team:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              name: { $ref: '#/components/schemas/LocalizedText' }
+              role: { $ref: '#/components/schemas/LocalizedText' }
+              photo: { type: [string, 'null'] }
+        photos:
+          type: array
+          maxItems: 12
+          items:
+            type: object
+            additionalProperties: false
+            required: [url]
+            properties:
+              url: { type: string }
+              caption: { $ref: '#/components/schemas/LocalizedText' }
     SiteContent:
       type: object
       required: [branding, contact, home, auth, images, branches, publishedStories]
@@ -12652,6 +12829,7 @@ components:
                 candidates_released,
                 client_assigned,
                 client_update,
+                client_added,
                 lead_new,
                 payment_claim_received,
                 payment_claim_confirmed,

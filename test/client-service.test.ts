@@ -249,6 +249,27 @@ await test('the list is paged: one more is asked for to know if there is a next 
   await rejects(t.service.list(t.asAdmin, query({ after: 'nonsense' })), 400, 'INVALID_REQUEST');
 });
 
+await test("the list can keep only the clients whose next move is the staff's, or the client's", async () => {
+  const t = setup();
+  const theirs = {
+    ...row(2),
+    step: { step: 'payment', owner: 'client', action: 'client_pays' },
+  } as const;
+  t.setRows([row(1), theirs, row(3)]);
+  const mine = await t.service.list(t.asAdmin, query({ owner: 'you', limit: 20 }));
+  assert.deepEqual(
+    mine.items.map((i) => i.fullName),
+    ['Client 1', 'Client 3'],
+  );
+  // The step is worked out per row, so the filter reads a wide window, not one page.
+  assert.ok((t.calls[0]?.page as { limit: number }).limit > 20);
+  const waiting = await t.service.list(t.asAdmin, query({ owner: 'client' }));
+  assert.deepEqual(
+    waiting.items.map((i) => i.fullName),
+    ['Client 2'],
+  );
+});
+
 await test("an agent's new client is assigned to that agent, and has no login", async () => {
   const t = setup();
   const { id, detail } = await t.service.create(t.asAbir, input(), 'req-1');
@@ -305,7 +326,7 @@ await test("an agent reaches only their own clients; another agent's are not fou
   await rejects(t.service.changeStatus(t.asOther, id, 'closed', 1, 'c'), 404, 'PROFILE_NOT_FOUND');
 });
 
-await test("staff edit a client's draft, send it for review under their own name, and withdraw it", async () => {
+await test("staff edit a client's draft and send it: it goes live at once and the admins are told", async () => {
   const t = setup();
   const { id, detail } = await t.service.create(t.asAbir, input(), 'c');
 
@@ -316,44 +337,61 @@ await test("staff edit a client's draft, send it for review under their own name
   );
   assert.equal(saved.state.profile?.data.profile?.aboutMe, 'Hello');
 
+  // Owner decision 13 December 2026: a client staff made needs no second person's review.
   const sent = await t.service.submit(t.asAbir, id, saved.state.profile!.version, 'c');
-  assert.equal(sent.state.profile?.status, 'pending_review');
-  assert.equal(sent.state.pendingReview?.kind, 'initial_submission');
-  assert.equal(
-    t.store.reviews[0]?.submittedBy,
-    t.ids.abir,
-    "recorded as the staff member's submission",
+  assert.equal(sent.state.profile?.status, 'active');
+  assert.equal(sent.state.pendingReview, null);
+  assert.equal(t.store.reviews.length, 1);
+  assert.equal(t.store.reviews[0]?.kind, 'initial_submission');
+  assert.equal(t.store.reviews[0]?.status, 'approved', 'kept in the history as already approved');
+  assert.equal(t.store.reviews[0]?.submittedBy, t.ids.abir);
+  assert.deepEqual(t.store.clientAdded, [{ profileId: id, by: t.ids.abir }]);
+  assert.deepEqual(
+    t.store.events.slice(-2).map((e) => e.type),
+    ['profile.submitted', 'profile.approved'],
   );
 
-  const back = await t.service.cancelPending(t.asAbir, id, 'c');
-  assert.equal(back.state.profile?.status, 'draft');
-  assert.equal(back.state.pendingReview, null);
+  // Nothing waits, so there is nothing to withdraw, and it cannot be sent again.
+  await rejects(t.service.cancelPending(t.asAbir, id, 'c'), 404, 'NO_PENDING_REVIEW');
+  await rejects(
+    t.service.submit(t.asAbir, id, sent.state.profile!.version, 'c'),
+    409,
+    'PROFILE_STATE_INVALID',
+  );
 });
 
-await test("a published client's change goes through review, like a member's", async () => {
+await test("staff change a published client's biodata directly, recorded as an approved change", async () => {
   const t = setup();
   const { id, detail } = await t.service.create(t.asAbir, input(), 'c');
-  await t.service.submit(t.asAbir, id, detail.state.profile!.version, 'c');
-  // Play the reviewer.
-  const profile = t.store.profiles.get(id)!;
-  profile.status = 'active';
-  profile.version += 1;
-  t.store.reviews[0]!.status = 'approved';
+  const live = await t.service.submit(t.asAbir, id, detail.state.profile!.version, 'c');
+  const version = live.state.profile!.version;
+
+  await rejects(t.service.save(t.asAbir, id, input(version)), 409, 'PROFILE_EDIT_REQUIRES_REVIEW');
+  const changed = await t.service.requestEdit(t.asAbir, id, input(version, { heightCm: 165 }), 'c');
+  assert.equal(changed.state.profile?.status, 'active');
+  assert.equal(changed.state.pendingReview, null);
+  assert.equal(changed.state.profile?.data.profile?.heightCm, 165, 'applied at once');
+  const change = t.store.reviews.at(-1);
+  assert.equal(change?.kind, 'field_update');
+  assert.equal(change?.status, 'approved');
+  assert.deepEqual(change?.proposedChanges, { profile: { heightCm: 165 } });
+  assert.equal(t.store.clientAdded.length, 1, 'a change does not announce a new client again');
 
   await rejects(
-    t.service.save(t.asAbir, id, input(profile.version)),
+    t.service.requestEdit(
+      t.asAbir,
+      id,
+      input(changed.state.profile!.version, { heightCm: 165 }),
+      'c',
+    ),
+    422,
+    'NO_CHANGES',
+  );
+  await rejects(
+    t.service.requestEdit(t.asAbir, id, input(version, { heightCm: 170 }), 'c'),
     409,
-    'PROFILE_EDIT_REQUIRES_REVIEW',
+    'PROFILE_VERSION_CONFLICT',
   );
-  const requested = await t.service.requestEdit(
-    t.asAbir,
-    id,
-    input(profile.version, { heightCm: 165 }),
-    'c',
-  );
-  assert.equal(requested.state.pendingReview?.kind, 'field_update');
-  assert.deepEqual(requested.state.pendingReview?.proposedChanges, { profile: { heightCm: 165 } });
-  assert.equal(requested.state.profile?.data.profile?.heightCm, 160, 'published content unchanged');
 });
 
 await test('staff may only fill in the draft of a member who runs their own profile, never send or change a live one', async () => {

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { achievementsSchema } from '../bo/achievements.js';
 import { IMAGE_FOCUS } from '../bo/public-config.js';
 import { AppError } from '../exception/app-error.js';
 import { z } from 'zod';
@@ -58,6 +59,10 @@ export function registerSiteContentController(
     | 'storyPhotoForAdmin'
     | 'logoFile'
     | 'preview'
+    | 'getAchievements'
+    | 'setAchievements'
+    | 'addAchievementImage'
+    | 'publicAchievements'
     | 'readPreview'
   >,
 ) {
@@ -151,6 +156,31 @@ export function registerSiteContentController(
     await content.removeGalleryImage(actor(req), (req.params as { file: string }).file, req.id);
     return reply.code(204).send();
   });
+
+  // The achievements page: the admin edits it whole; pictures are uploaded first and used once the page is saved.
+  app.get('/api/v1/admin/achievements', { config: adminOnly }, async (req) =>
+    content.getAchievements(actor(req)),
+  );
+  app.put(
+    '/api/v1/admin/achievements',
+    { config: { ...adminOnly, rateLimit: { max: 30, timeWindow: 60000 } }, bodyLimit: 200 * 1024 },
+    async (req, reply) => {
+      await content.setAchievements(actor(req), achievementsSchema.parse(req.body), req.id);
+      return reply.code(204).send();
+    },
+  );
+  app.post('/api/v1/admin/achievements/images', imageBody, async (req, reply) => {
+    if (!Buffer.isBuffer(req.body)) throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE');
+    return reply.code(201).send({ url: await content.addAchievementImage(actor(req), req.body) });
+  });
+  app.get(
+    '/api/v1/public/achievements',
+    { config: { public: true, rateLimit: publicRead } },
+    async (req, reply) =>
+      reply
+        .header('cache-control', 'public, max-age=60')
+        .send({ page: await content.publicAchievements(req.tenant!.id) }),
+  );
 
   // The tall pictures that slide through the first screen.
   app.post('/api/v1/admin/hero-slides', imageBody, async (req, reply) => {

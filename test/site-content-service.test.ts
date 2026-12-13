@@ -11,6 +11,7 @@ import {
 import sharp from 'sharp';
 import type { StoredPreview } from '../src/cache/repository/preview-repository.js';
 import { SiteContentService } from '../src/service/site-content-service.js';
+import { achievementsSchema } from '../src/bo/achievements.js';
 import type { WorkflowEvent } from '../src/bo/event.js';
 
 const AGENCY = '11111111-1111-4111-8111-111111111111';
@@ -621,4 +622,77 @@ await test('counters must be whole, not negative and not huge', () => {
   assert.equal(counters({ members: 100_000_000 }), false);
   assert.equal(counters({ members: '300' }), false);
   assert.equal(counters({ members: 3, plus: true }), false);
+});
+
+await test('the achievements page: only an admin edits it, parts left empty are dropped, and it shows only when on', async () => {
+  const { service } = setup();
+  const page = achievementsSchema.parse({
+    enabled: true,
+    title: { bn: 'আমাদের অর্জন', en: '' },
+    leader: {
+      name: { en: 'Shakawat Hossain Shuvo' },
+      role: { en: 'Managing Director & CEO' },
+      since: '12.12.2012',
+    },
+    figures: [
+      { value: '2012', label: { en: 'Founded' } },
+      { value: '', label: { en: 'Left empty' } },
+    ],
+    milestones: [{ year: '2012', title: { en: 'Founded' } }, { year: '2013' }],
+    recognitions: [{ kind: 'media', title: { en: 'Interview' }, link: 'https://example.com/a' }],
+    team: [{ name: { en: '' } }],
+  });
+  assert.equal(page.figures.length, 1, 'a figure needs both a value and what it counts');
+  assert.equal(page.milestones.length, 1, 'a milestone needs a title');
+  assert.equal(page.team.length, 0);
+  const told = achievementsSchema.parse({
+    enabled: true,
+    story: { quote: { bn: 'আপনি কখনোই সঠিক ম্যাচ থেকে দূরে নন।' } },
+    glance: [{ label: { en: 'Since' }, value: { en: '12.12.2012' } }, { label: { en: 'Empty' } }],
+    couples: [{ en: 'Nowrin & Faruki' }, { en: '' }],
+  });
+  assert.equal(told.glance.length, 1, 'a fact needs both a label and a value');
+  assert.equal(told.couples.length, 1, 'an empty name is dropped');
+  assert.equal(told.couples[0]?.en, 'Nowrin & Faruki');
+  assert.equal(told.story?.quote?.bn, 'আপনি কখনোই সঠিক ম্যাচ থেকে দূরে নন।');
+  assert.deepEqual(page.title, { bn: 'আমাদের অর্জন', en: undefined });
+
+  assert.equal(await service.publicAchievements(AGENCY), null, 'nothing before it is saved');
+  await assert.rejects(() => service.setAchievements(agent, page, 'r'), { code: 'ROLE_FORBIDDEN' });
+  await service.setAchievements(admin, page, 'r');
+  assert.equal((await service.getAchievements(admin)).leader?.since, '12.12.2012');
+  assert.equal((await service.publicAchievements(AGENCY))?.recognitions[0]?.kind, 'media');
+
+  await service.setAchievements(admin, { ...page, enabled: false }, 'r');
+  assert.equal(await service.publicAchievements(AGENCY), null, 'switched off is not shown');
+});
+
+await test("achievement pictures and links must be the platform's own and safe", () => {
+  for (const bad of [
+    { enabled: true, leader: { photo: 'https://evil.example/p.jpg' } },
+    {
+      enabled: true,
+      recognitions: [{ kind: 'media', title: { en: 'x' }, link: 'http://plain.example' }],
+    },
+    { enabled: true, recognitions: [{ kind: 'nonsense', title: { en: 'x' } }] },
+    { enabled: true, photos: [{ url: '/api/v1/public/branding/logo.png' }] },
+  ]) {
+    assert.equal(achievementsSchema.safeParse(bad).success, false, JSON.stringify(bad));
+  }
+});
+
+await test('a picture the achievements page stops using is deleted from storage', async () => {
+  const { service, files } = setup();
+  const photo = await service.addAchievementImage(admin, png400);
+  const second = await service.addAchievementImage(admin, png400);
+  assert.equal(files.size, 2);
+  const page = (url: string) =>
+    achievementsSchema.parse({ enabled: true, leader: { name: { en: 'A' }, photo: url } });
+  await service.setAchievements(admin, page(photo), 'r');
+  await service.setAchievements(admin, page(second), 'r');
+  assert.equal(files.size, 1, 'the replaced portrait is gone');
+  assert.ok([...files.keys()][0]?.endsWith(second.split('/').at(-1)!));
+  await assert.rejects(() => service.addAchievementImage(agent, png400), {
+    code: 'ROLE_FORBIDDEN',
+  });
 });

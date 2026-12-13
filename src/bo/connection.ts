@@ -111,6 +111,7 @@ export const NOTIFICATION_GROUP_KINDS: Record<
     'candidates_released',
     'client_assigned',
     'client_update',
+    'client_added',
     'lead_new',
     'payment_claim_received',
     'payment_claim_confirmed',
@@ -278,6 +279,8 @@ export type NotificationKind =
   | 'deletion_requested'
   /** A client with a login: something staff did that they must know about (the line says what in `what`). */
   | 'client_update'
+  /** Admins: staff added a new client with no login and made the biodata live at once (no review). `what` is the name of the staff member who added it. */
+  | 'client_added'
   /** A member sent a private concern (an admin is told). */
   | 'concern_reported'
   /** The agency handled the member's concern (the reporter is told). */

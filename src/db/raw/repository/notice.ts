@@ -40,6 +40,29 @@ export async function notifyReviewers(
 }
 
 /**
+ * Tells every active admin that staff added a client whose biodata went live without a review (a client with no
+ * login, written by their agent). `what` carries the name of the staff member who added them. Never the adder.
+ */
+export async function notifyClientAdded(
+  tx: Transaction,
+  agencyId: string,
+  profileId: string,
+  adderId: string,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO matrimony.notifications (agency_id, recipient_account_id, event_key, template_key, payload)
+     SELECT $1, a.id, 'client-added:' || $2::text || ':' || gen_random_uuid()::text,
+            'client.added',
+            jsonb_build_object('forProfileId', $2::uuid, 'aboutProfileId', $2::uuid,
+                               'what', COALESCE(adder.display_name, ''))
+       FROM matrimony.accounts a
+       LEFT JOIN matrimony.accounts adder ON adder.agency_id = $1 AND adder.id = $3::uuid
+      WHERE a.agency_id = $1 AND a.role = 'admin' AND a.status = 'active' AND a.id <> $3::uuid`,
+    [agencyId, profileId, adderId],
+  );
+}
+
+/**
  * Tells the people a decision is about: the owner of the profile who signs in, and whoever sent the
  * request when that is someone else (an agent who sent a client's profile). Never the person who
  * decided it. Nobody is told twice.

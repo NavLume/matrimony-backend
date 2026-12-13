@@ -69,13 +69,19 @@ export class ClientService {
       search: query.q || undefined,
     };
     return this.db.inTransaction(actor.agencyId, async (unit) => {
-      // A step is worked out per row, so a step filter reads a bounded number of rows and keeps the matching ones.
+      // A step is worked out per row, so a step or owner filter reads a bounded number of rows and keeps the
+      // matching ones.
+      const scan = Boolean(query.step || query.owner);
       const rows = (
         await unit.list(actor.agencyId, filter, isAdmin ? null : actor.accountId, {
-          limit: query.step ? STEP_SCAN : query.limit,
+          limit: scan ? STEP_SCAN : query.limit,
           after,
         })
-      ).filter((row) => !query.step || row.step.step === query.step);
+      ).filter(
+        (row) =>
+          (!query.step || row.step.step === query.step) &&
+          (!query.owner || row.step.owner === query.owner),
+      );
       const items = rows.slice(0, query.limit);
       const last = items.at(-1);
       return {

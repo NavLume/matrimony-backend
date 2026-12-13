@@ -210,6 +210,11 @@ const publicConfigSchema = z
       .catch(undefined),
     branches: lenientList(branch, MAX_BRANCHES).transform((list) => assignSlugs(list)),
     successStories: lenientList(successStory, 6),
+    /** Only whether the achievements page is on, so the site can link to it (the page is read on its own). */
+    achievements: z
+      .object({ enabled: z.boolean().catch(false) })
+      .optional()
+      .catch(undefined),
   })
   // Anything that is not an object at all becomes an empty config.
   .catch({ branches: [], successStories: [] });

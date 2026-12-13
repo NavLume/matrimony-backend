@@ -5,6 +5,7 @@ import { pino } from 'pino';
 import { Pool } from 'pg';
 import { migrate } from '../../scripts/migrate.js';
 import { clientInputSchema } from '../../src/bo/client.js';
+import { profileInputSchema } from '../../src/bo/profile.js';
 import { Database } from '../../src/db/config/database.js';
 import { CandidateRepository } from '../../src/db/raw/repository/candidate-repository.js';
 import { ClientRepository } from '../../src/db/raw/repository/client-repository.js';
@@ -105,7 +106,7 @@ await test('candidate lists on real PostgreSQL', async (t) => {
     highestDegreeCode: 'bachelors',
     occupationCode: 'salaried',
   };
-  /** A published client: created by staff, sent for review and approved. */
+  /** A published client: created by staff and sent, which publishes it at once (13 December 2026). `approve: false` leaves it a draft. */
   const published = async (
     name: string,
     profile: Record<string, unknown>,
@@ -123,14 +124,8 @@ await test('candidate lists on real PostgreSQL', async (t) => {
       }),
       'c',
     );
-    const sent = await clients.submit(
-      staff.actor,
-      created.id,
-      await readyForMatching(admin, created.id),
-      'c',
-    );
-    if (options.approve !== false)
-      await reviews.approve(staff.actor, sent.state.pendingReview!.id, {}, 'c');
+    const version = await readyForMatching(admin, created.id);
+    if (options.approve !== false) await clients.submit(staff.actor, created.id, version, 'c');
     return created.id;
   };
   const states = async (clientId: string) =>
@@ -491,24 +486,24 @@ await test('candidate lists on real PostgreSQL', async (t) => {
         ),
       );
       const process = new ReviewProcess(reviews, storage, candidates, silent);
-      const created = await clients.create(
-        boss.actor,
-        clientInputSchema(NOW).parse({
-          profile: { fullName: 'Fresh client', ...BASE, gender: 'male' },
+      // A member's own profile still goes through review (a client staff made is published at once).
+      const fresh = await account('member', 'Fresh member');
+      const saved = await profiles.save(
+        fresh.actor,
+        profileInputSchema(NOW).parse({
+          profile: { fullName: 'Fresh member', ...BASE, gender: 'male' },
           contact: { phone: '+8801712345678' },
           preferences: { professionCodes: ['doctor'] },
-          assignedAgentId: abir.id,
         }),
-        'c',
       );
-      const sent = await clients.submit(
-        boss.actor,
-        created.id,
+      const created = { id: saved.profile!.id };
+      const sent = await profiles.submit(
+        fresh.actor,
         await readyForMatching(admin, created.id),
         'c',
       );
       assert.equal(Object.keys(await states(created.id)).length, 0);
-      const detail = await process.approve(boss.actor, sent.state.pendingReview!.id, {}, 'c');
+      const detail = await process.approve(boss.actor, sent.pendingReview!.id, {}, 'c');
       assert.equal(detail.status, 'approved');
       // Nobody pressed the button, yet the list exists.
       assert.ok(Object.keys(await states(created.id)).length >= 3);
@@ -523,22 +518,21 @@ await test('candidate lists on real PostgreSQL', async (t) => {
         },
         silent,
       );
-      const second = await clients.create(
-        boss.actor,
-        clientInputSchema(NOW).parse({
-          profile: { fullName: 'Second client', ...BASE, gender: 'male' },
+      const secondMember = await account('member', 'Second member');
+      const secondSaved = await profiles.save(
+        secondMember.actor,
+        profileInputSchema(NOW).parse({
+          profile: { fullName: 'Second member', ...BASE, gender: 'male' },
           contact: { phone: '+8801712345678' },
-          assignedAgentId: abir.id,
         }),
-        'c',
       );
-      const secondSent = await clients.submit(
-        boss.actor,
-        second.id,
+      const second = { id: secondSaved.profile!.id };
+      const secondSent = await profiles.submit(
+        secondMember.actor,
         await readyForMatching(admin, second.id),
         'c',
       );
-      const done = await failing.approve(boss.actor, secondSent.state.pendingReview!.id, {}, 'c');
+      const done = await failing.approve(boss.actor, secondSent.pendingReview!.id, {}, 'c');
       assert.equal(done.status, 'approved');
       const row = await admin.query(`SELECT status FROM matrimony.member_profiles WHERE id = $1`, [
         second.id,

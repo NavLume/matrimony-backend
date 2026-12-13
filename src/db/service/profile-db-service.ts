@@ -55,6 +55,15 @@ export interface ProfileUnit {
     baseVersion: number,
     changes: ProposedChanges | ProfileData,
   ): Promise<ReviewRecord>;
+  /** A review written as already approved, for a biodata staff wrote for a client with no login. */
+  insertApprovedReview(
+    agencyId: string,
+    profileId: string,
+    submittedBy: string,
+    kind: 'initial_submission' | 'field_update',
+    baseVersion: number,
+    changes: ProposedChanges | ProfileData,
+  ): Promise<ReviewRecord>;
   pendingReview(agencyId: string, profileId: string): Promise<ReviewRecord | null>;
   cancelReview(agencyId: string, reviewId: string): Promise<void>;
   lastDecision(agencyId: string, profileId: string): Promise<ReviewRecord | null>;
@@ -91,6 +100,8 @@ export class ProfileDbService {
         repo.withdrawOpenRequests(tx, agencyId, profileId, reason),
       insertReview: (agencyId, profileId, by, kind, baseVersion, changes) =>
         repo.insertReview(tx, agencyId, profileId, by, kind, baseVersion, changes),
+      insertApprovedReview: (agencyId, profileId, by, kind, baseVersion, changes) =>
+        repo.insertApprovedReview(tx, agencyId, profileId, by, kind, baseVersion, changes),
       pendingReview: (agencyId, profileId) => repo.pendingReview(tx, agencyId, profileId),
       cancelReview: (agencyId, reviewId) => repo.cancelReview(tx, agencyId, reviewId),
       lastDecision: (agencyId, profileId) => repo.lastDecision(tx, agencyId, profileId),
