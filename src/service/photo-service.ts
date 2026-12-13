@@ -212,6 +212,21 @@ export class PhotoService {
     });
   }
 
+  /**
+   * The main approved photo of any profile of the agency, for staff deciding whom to put before a client (owner,
+   * 13 December 2026: an agent must see the person before releasing them). Staff already read these profiles'
+   * names and details in the candidate lists; the member's own visibility answer is about other members and the
+   * public, not the agency. Members and guardians are refused.
+   */
+  async personPhoto(actor: ProfileActor, profileId: string): Promise<{ storageKey: string }> {
+    if (actor.role !== 'admin' && actor.role !== 'agent') throw new AppError(403, 'ROLE_FORBIDDEN');
+    const storageKey = await this.db.inTransaction(actor.agencyId, (unit) =>
+      unit.personPhotoKey(actor.agencyId, profileId),
+    );
+    if (!storageKey) throw new AppError(404, 'PHOTO_NOT_FOUND');
+    return { storageKey };
+  }
+
   // A member's own photos are for members; a client's photos are for staff (anyone else is turned away).
   private requireRole(actor: ProfileActor, target: PhotoTarget) {
     const allowed = target.kind === 'own' ? actor.role === 'member' : actor.role !== 'member';

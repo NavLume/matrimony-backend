@@ -29,7 +29,6 @@ import { PaymentService } from './service/payment-service.js';
 import { ServiceTermsService } from './service/service-terms-service.js';
 import { JourneyService } from './service/journey-service.js';
 import { AttentionService } from './service/attention-service.js';
-import { ConcernService } from './service/concern-service.js';
 import { PrivacyService } from './service/privacy-service.js';
 import { DeclineService } from './service/decline-service.js';
 import { IntroductionService } from './service/introduction-service.js';
@@ -42,8 +41,6 @@ import { PrivacyRepository } from './db/raw/repository/privacy-repository.js';
 import { SettingsService } from './service/settings-service.js';
 import { SettingsDbService } from './db/service/settings-db-service.js';
 import { SettingsRepository } from './db/raw/repository/settings-repository.js';
-import { ConcernDbService } from './db/service/concern-db-service.js';
-import { ConcernRepository } from './db/raw/repository/concern-repository.js';
 import { AttentionDbService } from './db/service/attention-db-service.js';
 import { AttentionRepository } from './db/raw/repository/attention-repository.js';
 import { JourneyDbService } from './db/service/journey-db-service.js';
@@ -103,12 +100,9 @@ import { PaymentRepository } from './db/raw/repository/payment-repository.js';
 import { PushProcess } from './process/push-process.js';
 import { OutsideMessageProcess } from './process/outside-message-process.js';
 import { MessagingService } from './service/messaging-service.js';
-import { FlagService } from './service/flag-service.js';
 import { FunnelService } from './service/funnel-service.js';
 import { FunnelDbService } from './db/service/funnel-db-service.js';
 import { FunnelRepository } from './db/raw/repository/funnel-repository.js';
-import { FlagDbService } from './db/service/flag-db-service.js';
-import { FlagRepository } from './db/raw/repository/flag-repository.js';
 import { MessagingDbService } from './db/service/messaging-db-service.js';
 import { MessagingRepository } from './db/raw/repository/messaging-repository.js';
 import { PushDbService } from './db/service/push-db-service.js';
@@ -481,7 +475,6 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
         new IntroductionDbService(db, new IntroductionRepository()),
       ),
       funnel: new FunnelService(new FunnelDbService(db, new FunnelRepository())),
-      flags: new FlagService(new FlagDbService(db, new FlagRepository(), new EventRepository())),
       messaging: new MessagingService(
         new MessagingDbService(
           db,
@@ -497,9 +490,9 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
         new PrivacyDbService(db, new PrivacyRepository(), new EventRepository()),
         deletions,
       ),
-      concerns: new ConcernService(
-        new ConcernDbService(db, new ConcernRepository(), new EventRepository()),
-      ),
+      // Concerns and fraud flags are switched off (owner decision, 13 December 2026): families call their adviser
+      // instead, so their routes are not registered and answer 404. The code, tables and stored rows stay, so they
+      // can be switched on again by passing `concerns` and `flags` here.
       attention: new AttentionService(new AttentionDbService(db, new AttentionRepository())),
       journey: new JourneyService(new JourneyDbService(db, new JourneyRepository())),
       trials: new TrialProcess(

@@ -792,125 +792,6 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/MemberMeeting' }
 
-  /api/v1/me/concerns:
-    get:
-      tags: [Concerns]
-      summary: My concerns
-      description: Members. The concerns the member sent, newest first, with their state and the outcome the agency wrote. Nobody else sees them except an admin.
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          description: The member's own concerns.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/MyConcernList' }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-    post:
-      tags: [Concerns]
-      summary: Tell the agency about a concern, privately
-      description: |
-        Members, 10 per hour. About a profile (`about: profile` with its `profileId`; 404 `PROFILE_NOT_FOUND` for one that
-        does not exist or is the member's own), the agency's staff, or something else. An admin reads it; an agent too
-        when it is about a profile of a client they look after (without who reported it), and the reporter's own agent when
-        the reporter ticked `shareWithMyAgent` (with who reported it; never for a concern about the agency's staff). Never shown to the family or a guardian. Every active admin gets an inbox line.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ConcernInput' }
-      responses:
-        '201':
-          description: The member's concerns, including the new one.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/MyConcernList' }
-        '400': { $ref: '#/components/responses/Error400' }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: 'PROFILE_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-  /api/v1/staff/concerns:
-    get:
-      tags: [Concerns]
-      summary: The concerns members sent
-      description: |
-        Admins read every concern, with who reported it. An agent reads only the concerns about a profile of a client they look
-        after, without who reported them (`reporter` is null); a concern about the agency's staff or about something else goes
-        to admins alone. Open ones oldest first; resolved ones newest first.
-      security:
-        - bearerAuth: []
-      parameters:
-        - { name: status, in: query, schema: { type: string, enum: [open, resolved], default: open } }
-      responses:
-        '200':
-          description: The concerns in that state.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ConcernList' }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-  /api/v1/staff/concerns/{concernId}/resolve:
-    post:
-      tags: [Concerns]
-      summary: Record what was done about a concern
-      description: Admins, and an agent for a concern they may read. The note is read by the reporter, who gets an inbox line. 404 `CONCERN_NOT_FOUND` when it is not open, or is not one the agent may read.
-      security:
-        - bearerAuth: []
-      parameters:
-        - { name: concernId, in: path, required: true, schema: { type: string, format: uuid } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [note]
-              properties:
-                note: { type: string, minLength: 3, maxLength: 500 }
-      responses:
-        '200':
-          description: The open concerns that remain.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ConcernList' }
-        '400': { $ref: '#/components/responses/Error400' }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: 'CONCERN_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-  /api/v1/staff/clients/{profileId}/concerns:
-    post:
-      tags: [Concerns]
-      summary: Record a concern for a client who has no login
-      description: |
-        A client with no login cannot tell the platform a worry, so staff record it after the client phoned or visited. An admin
-        may record any concern; the client's own agent only one about another member's profile (`memberCode` required, 403
-        `CONCERN_ADMIN_ONLY` otherwise). It is never shared with the agent as a reporter's choice; the client cannot read the
-        outcome, staff tell them. 404 `PROFILE_NOT_FOUND` when the client is not theirs or the member code is unknown or the
-        client's own; 409 `CLIENT_HAS_LOGIN` when the client can report for themselves.
-      security:
-        - bearerAuth: []
-      parameters:
-        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/RecordConcernInput' }
-      responses:
-        '201':
-          description: The open concerns, with the new one.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ConcernList' }
-        '400': { $ref: '#/components/responses/Error400' }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: 'PROFILE_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: 'CLIENT_HAS_LOGIN.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/v1/me/consents:
     get:
       tags: [Privacy]
@@ -1243,81 +1124,6 @@ paths:
               schema: { $ref: '#/components/schemas/MessageUsage' }
         '401': { $ref: '#/components/responses/Error401' }
         '403': { $ref: '#/components/responses/Error403' }
-  /api/v1/staff/flags:
-    get:
-      tags: [Flags]
-      summary: Fraud signals that need a look
-      description: |
-        Warning flags found from what the platform already holds: the same phone number or email on profiles of different
-        people, the same photo, many requests in a day, reports about a profile from at least two people in 90 days, an
-        identity document rejected twice. They are hints, never verdicts: a flag only informs staff and never pauses or
-        blocks a profile, and no member or guardian ever sees one. An admin sees every flag; an agent only those on the
-        clients they look after. `state=open` (default) lists what nobody has decided; `reviewed` what staff marked fine or
-        confirmed. A decided flag returns to open only if new evidence appears after the decision.
-      security:
-        - bearerAuth: []
-      parameters:
-        - { name: state, in: query, schema: { type: string, enum: [open, reviewed], default: open } }
-      responses:
-        '200':
-          description: The flags, newest evidence first.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/FlagList' }
-        '400': { $ref: '#/components/responses/Error400' }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-  /api/v1/staff/clients/{profileId}/flags:
-    get:
-      tags: [Flags]
-      summary: The flags on one client, open or decided
-      description: An admin, or the client's own agent. 404 `PROFILE_NOT_FOUND`.
-      security:
-        - bearerAuth: []
-      parameters:
-        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        '200':
-          description: The flags.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/FlagList' }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: 'PROFILE_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-  /api/v1/staff/clients/{profileId}/flags/{signal}/review:
-    post:
-      tags: [Flags]
-      summary: Mark a flag checked and fine, or confirmed as a problem
-      description: |
-        An admin, or the client's own agent. Confirming does not change the profile: staff act separately (pause, close,
-        report). Deciding again replaces the earlier decision. Recorded as the event `flag.reviewed`. 404
-        `PROFILE_NOT_FOUND`, or `FLAG_NOT_FOUND` when that flag does not apply now.
-      security:
-        - bearerAuth: []
-      parameters:
-        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: signal, in: path, required: true, schema: { type: string, enum: [shared_phone, shared_email, shared_photo, request_burst, reported_by_several, document_rejected_twice] } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [outcome]
-              properties:
-                outcome: { type: string, enum: [fine, confirmed] }
-      responses:
-        '200':
-          description: The client's flags after the decision.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/FlagList' }
-        '400': { $ref: '#/components/responses/Error400' }
-        '401': { $ref: '#/components/responses/Error401' }
-        '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: 'PROFILE_NOT_FOUND or FLAG_NOT_FOUND.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/v1/staff/funnel:
     get:
       tags: [Funnel]
@@ -1743,6 +1549,23 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/FollowUpList' }
 
+  /api/v1/staff/guardians:
+    get:
+      tags: [Guardians]
+      summary: Every open client and where their guardian stands
+      description: |
+        For the agency's guardians page. An agent sees the clients they look after, an admin the whole agency.
+        Closed and erased profiles are left out. At most 2000 rows, sorted by name.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The clients and the count in each state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GuardianOverview' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
   /api/v1/staff/clients/{profileId}/guardian:
     get:
       tags: [Guardians]
@@ -5994,6 +5817,49 @@ paths:
             description: 'PROFILE_NOT_FOUND or PHOTO_NOT_FOUND.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
+  /api/v1/staff/people/{profileId}:
+    get:
+      tags: [Clients]
+      summary: The full biodata of any profile, for staff weighing a candidate
+      description: |
+        Admin or any agent of the agency, whoever looks after the profile, so an agent can read a
+        candidate in full before releasing them to a client. Contact details are never included.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The profile's answers and partner preferences.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffPerson' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: PROFILE_NOT_FOUND. }
+  /api/v1/staff/people/{profileId}/photo:
+    get:
+      tags: [Client photos]
+      summary: The main approved photo of any profile, for staff weighing a candidate
+      description: The image itself (WebP), requested with the access token. Admins and agents, for any profile of the agency that was not erased, so a candidate can be seen before being released or put on a card. Members and guardians are refused.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: size, in: query, schema: { type: string, enum: [thumb, full], default: full } }
+      responses:
+        '200':
+          description: The picture.
+          content:
+            image/webp: { schema: { type: string, format: binary } }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: 'PHOTO_NOT_FOUND (no approved photo, or no such profile).',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
   /api/v1/reviews:
     get:
       tags: [Review queue]
@@ -9332,6 +9198,68 @@ components:
         displayName: { type: string, minLength: 1, maxLength: 120 }
         locale: { type: string, enum: [bn, en] }
         clientAgreed: { type: boolean, description: For a client with no login, the agent confirms the client agreed. }
+    GuardianOverview:
+      type: object
+      additionalProperties: false
+      required: [items, counts]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/GuardianOverviewItem' }
+        counts:
+          type: object
+          additionalProperties: false
+          required: [total, none, awaiting_client, invited, expired, active]
+          properties:
+            total: { type: integer }
+            none: { type: integer }
+            awaiting_client: { type: integer }
+            invited: { type: integer }
+            expired: { type: integer }
+            active: { type: integer }
+    GuardianOverviewItem:
+      type: object
+      additionalProperties: false
+      required: [profileId, memberCode, fullName, profileStatus, clientHasLogin, agent, guardian]
+      properties:
+        profileId: { type: string, format: uuid }
+        memberCode: { type: string }
+        fullName: { type: string }
+        profileStatus: { $ref: '#/components/schemas/ProfileStatus' }
+        clientHasLogin: { type: boolean }
+        agent:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [id, name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+            - { type: 'null' }
+        guardian:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [state, displayName, email, askedAt, consentBasis, consentedAt, expiresAt, acceptedAt, advice]
+              properties:
+                state: { type: string, enum: [awaiting_client, invited, expired, active] }
+                displayName: { type: string }
+                email: { type: string }
+                askedAt: { type: string, format: date-time }
+                consentBasis: { type: [string, 'null'], enum: [client_in_app, agent_recorded, null] }
+                consentedAt: { type: [string, 'null'], format: date-time }
+                expiresAt: { type: [string, 'null'], format: date-time }
+                acceptedAt: { type: [string, 'null'], format: date-time }
+                advice:
+                  type: object
+                  additionalProperties: false
+                  required: [total, supportive, concerned, lastAt]
+                  properties:
+                    total: { type: integer }
+                    supportive: { type: integer }
+                    concerned: { type: integer }
+                    lastAt: { type: [string, 'null'], format: date-time }
+            - { type: 'null' }
     GuardianState:
       type: object
       additionalProperties: false
@@ -11602,6 +11530,25 @@ components:
         childrenCodes: { type: array, items: { $ref: '#/components/schemas/ChildrenStatus' } }
         relocationCodes: { type: array, items: { $ref: '#/components/schemas/RelocationOption' } }
 
+    StaffPerson:
+      type: object
+      additionalProperties: false
+      required: [id, memberCode, status, currentDivisionCode, data]
+      properties:
+        id: { type: string, format: uuid }
+        memberCode: { type: string }
+        status: { $ref: '#/components/schemas/ProfileStatus' }
+        currentDivisionCode: { type: [string, 'null'] }
+        data:
+          type: object
+          additionalProperties: false
+          required: [profile, preferences]
+          properties:
+            profile: { $ref: '#/components/schemas/ProfileContent' }
+            preferences:
+              oneOf:
+                - { $ref: '#/components/schemas/PartnerPreferences' }
+                - { type: 'null' }
     ProfileData:
       type: object
       additionalProperties: false

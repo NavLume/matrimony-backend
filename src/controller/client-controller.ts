@@ -19,6 +19,7 @@ import {
   staffMemberResponse,
 } from '../factory/client-response.js';
 import type { ClientService } from '../service/client-service.js';
+import { personResponse } from '../factory/profile-response.js';
 import type { ProfileActor, ProfileService } from '../service/profile-service.js';
 import './context.js';
 
@@ -52,7 +53,7 @@ export function registerClientController(
     | 'listStaff'
     | 'steps'
   >,
-  phoneChecks?: Pick<ProfileService, 'phoneCheck' | 'confirmPhone'>,
+  phoneChecks?: Pick<ProfileService, 'phoneCheck' | 'confirmPhone' | 'person'>,
 ) {
   const actor = (req: {
     principal: { agencyId: string; id: string; role: ProfileActor['role'] } | null;
@@ -89,6 +90,11 @@ export function registerClientController(
 
   // Whether the client's mobile number has been reached (registering never sends a code for it).
   if (phoneChecks) {
+    // Any profile's biodata, read only and without contact details, for staff weighing a candidate.
+    app.get('/api/v1/staff/people/:profileId', { config: staffOnly }, async (req) =>
+      personResponse(await phoneChecks.person(actor(req), id(req))),
+    );
+
     app.get('/api/v1/staff/clients/:profileId/phone-check', { config: staffOnly }, async (req) =>
       phoneChecks.phoneCheck(actor(req), id(req)),
     );

@@ -86,6 +86,34 @@ export interface GuardianState {
   clientHasLogin: boolean;
 }
 
+/** One client on the agency's guardians page, with where their guardian stands (13 December 2026). */
+export interface GuardianOverviewItem {
+  profileId: string;
+  memberCode: string;
+  fullName: string;
+  /** The profile's own status (draft, active, paused, matched...). */
+  profileStatus: string;
+  clientHasLogin: boolean;
+  agent: { id: string; name: string } | null;
+  guardian: {
+    state: Exclude<GuardianState['state'], 'none'>;
+    displayName: string;
+    email: string;
+    askedAt: string;
+    consentBasis: 'client_in_app' | 'agent_recorded' | null;
+    consentedAt: string | null;
+    expiresAt: string | null;
+    acceptedAt: string | null;
+    advice: { total: number; supportive: number; concerned: number; lastAt: string | null };
+  } | null;
+}
+
+/** The guardians page: every open client the reader may see, and how many are in each state. */
+export interface GuardianOverview {
+  items: GuardianOverviewItem[];
+  counts: Record<GuardianState['state'], number> & { total: number };
+}
+
 /** What the person who opens the invitation link is shown before choosing a password. */
 export interface GuardianPreview {
   displayName: string;

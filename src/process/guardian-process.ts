@@ -39,6 +39,7 @@ export class GuardianProcess {
   constructor(
     private readonly guardians: Pick<
       GuardianService,
+      | 'overview'
       | 'stateForStaff'
       | 'invite'
       | 'resend'
@@ -57,6 +58,10 @@ export class GuardianProcess {
     private readonly mailer: Mailer,
     private readonly logger: Logger,
   ) {}
+
+  overview(actor: ProfileActor) {
+    return this.guardians.overview(actor);
+  }
 
   stateForStaff(actor: ProfileActor, profileId: string) {
     return this.guardians.stateForStaff(actor, profileId);

@@ -136,6 +136,21 @@ export class ProfileService {
     });
   }
 
+  /**
+   * Any profile's biodata, read only, for staff weighing a candidate before putting them before a client (owner,
+   * 13 December 2026). Contact details (phone, email, the permanent address) are left out: they belong to the
+   * client's own agent. Members and guardians are refused.
+   */
+  async person(actor: ProfileActor, profileId: string) {
+    this.requireStaff(actor);
+    const found = await this.db.inTransaction(actor.agencyId, (unit) =>
+      unit.findById(actor.agencyId, profileId, false),
+    );
+    if (!found) throw new AppError(404, 'PROFILE_NOT_FOUND');
+    const { profile, preferences } = found.data;
+    return { ...found, data: { profile, preferences } };
+  }
+
   /** Whether the client's mobile number has been reached, for staff who look after the client. */
   async phoneCheck(actor: ProfileActor, profileId: string): Promise<PhoneCheck> {
     this.requireStaff(actor);

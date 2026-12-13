@@ -431,6 +431,23 @@ await test('staff can see whether a client mobile number was reached, mark it, a
   assert.equal((await service.phoneCheck(agent, id)).confirmed, false);
 });
 
+await test('staff read any profile in full for a candidate details view, without its contact', async () => {
+  const { service, member } = setup();
+  const admin: ProfileActor = { agencyId: agency, accountId: randomUUID(), role: 'admin' };
+  const looker: ProfileActor = { agencyId: agency, accountId: randomUUID(), role: 'agent' };
+  const otherAgent: ProfileActor = { agencyId: agency, accountId: randomUUID(), role: 'agent' };
+  const { id } = await service.createClient(admin, completeInput(), looker.accountId, 'r');
+
+  // An agent who does not look after this profile still reads it (it is someone's candidate).
+  const seen = await service.person(otherAgent, id);
+  assert.equal(seen.id, id);
+  assert.equal(seen.data.profile.fullName, completeProfile.fullName);
+  assert.equal('contact' in seen.data, false, 'contact is never part of the details view');
+
+  await rejects(service.person(member, id), 403, 'ROLE_FORBIDDEN');
+  await rejects(service.person(otherAgent, randomUUID()), 404, 'PROFILE_NOT_FOUND');
+});
+
 await test('a member cannot ask about or mark a number', async () => {
   const { service, member } = setup();
   await rejects(service.phoneCheck(member, randomUUID()), 403, 'ROLE_FORBIDDEN');

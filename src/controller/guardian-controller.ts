@@ -28,6 +28,7 @@ export function registerGuardianController(
   app: FastifyInstance,
   guardians: Pick<
     GuardianProcess,
+    | 'overview'
     | 'stateForStaff'
     | 'invite'
     | 'resend'
@@ -68,6 +69,10 @@ export function registerGuardianController(
   const sends = { rateLimit: { max: 30, timeWindow: 600000 } };
 
   // ---- the agency ----------------------------------------------------------------------------
+  app.get('/api/v1/staff/guardians', { config: staffOnly }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    return guardians.overview(actor(req));
+  });
   app.get('/api/v1/staff/clients/:profileId/guardian', { config: staffOnly }, async (req) =>
     guardians.stateForStaff(actor(req), profileId(req)),
   );

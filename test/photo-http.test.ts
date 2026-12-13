@@ -73,6 +73,10 @@ async function setup(role: 'member' | 'agent' = 'member') {
         calls.push({ name: 'image', actor, args: [photoId, size] });
         return image;
       },
+      personImage: async (actor, profileId, size) => {
+        calls.push({ name: 'personImage', actor, args: [profileId, size] });
+        return image;
+      },
     },
     registrations: { signInMethods: async () => null },
     identities: {
@@ -279,4 +283,19 @@ await test('staff set the answer for a client; a member cannot use the staff rou
   assert.equal(res.statusCode, 200);
   assert.deepEqual(agent.calls.at(-1)?.args.slice(0, 1), [4]);
   assert.deepEqual(agent.calls.at(-1)?.args[2], { kind: 'client', profileId: client });
+});
+
+await test('staff read the main photo of any profile; members are refused before the service', async (t) => {
+  const person = '55555555-5555-4555-8555-555555555555';
+  const agent = await setup('agent');
+  const member = await setup('member');
+  t.after(() => Promise.all([agent.app.close(), member.app.close()]));
+  const res = await agent.call('GET', `/api/v1/staff/people/${person}/photo?size=thumb`);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['content-type'], 'image/webp');
+  assert.match(String(res.headers['cache-control']), /private/);
+  assert.deepEqual(agent.calls.at(-1)?.args, [person, 'thumb']);
+  assert.equal((await agent.call('GET', '/api/v1/staff/people/not-an-id/photo')).statusCode, 400);
+  assert.equal((await member.call('GET', `/api/v1/staff/people/${person}/photo`)).statusCode, 403);
+  assert.equal(member.calls.length, 0);
 });

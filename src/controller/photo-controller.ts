@@ -22,7 +22,14 @@ export function registerPhotoController(
   app: FastifyInstance,
   photos: Pick<
     PhotoProcess,
-    'list' | 'upload' | 'remove' | 'makePrimary' | 'image' | 'setPrivacy' | 'setVisibility'
+    | 'list'
+    | 'upload'
+    | 'remove'
+    | 'makePrimary'
+    | 'image'
+    | 'personImage'
+    | 'setPrivacy'
+    | 'setVisibility'
   >,
 ) {
   const actor = (req: {
@@ -172,4 +179,15 @@ export function registerPhotoController(
         .send(bytes);
     },
   );
+
+  // ---- any profile's main photo, for staff weighing a candidate ------------------------------------
+  app.get('/api/v1/staff/people/:profileId/photo', { config: staffOnly }, async (req, reply) => {
+    const { profileId } = clientParams.parse(req.params);
+    const { size } = imageQuery.parse(req.query);
+    const bytes = await photos.personImage(actor(req), profileId, size);
+    return reply
+      .header('content-type', 'image/webp')
+      .header('cache-control', 'private, max-age=600')
+      .send(bytes);
+  });
 }

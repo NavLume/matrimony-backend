@@ -76,6 +76,10 @@ class FakeStore {
             return { ...p, assignedAgentId: this.assigned.get(p.id) ?? null };
         return null;
       },
+      personPhotoKey: async (agencyId, profileId) => {
+        const shown = this.visible(agencyId, profileId).filter((p) => p.status === 'published');
+        return (shown.find((p) => p.isPrimary) ?? shown[0])?.storageKey ?? null;
+      },
       list: async (agencyId, profileId) =>
         this.visible(agencyId, profileId).map((p) => this.record(p)),
       find: async (agencyId, profileId, photoId) => {
@@ -546,4 +550,22 @@ await test('staff set it for the clients they look after, and nobody else’s', 
   await rejects(service.setVisibility(other, 2, 'c', target), 404, 'PROFILE_NOT_FOUND');
   await rejects(service.setVisibility(member, 2, 'c', target), 403, 'ROLE_FORBIDDEN');
   await rejects(service.setVisibility(agent, 2, 'c'), 403, 'ROLE_FORBIDDEN');
+});
+
+await test('staff see the main approved photo of any profile, members never', async () => {
+  const { photos, store, member, profile } = setup();
+  const agent: ProfileActor = { agencyId: agency, accountId: randomUUID(), role: 'agent' };
+  const admin: ProfileActor = { ...agent, accountId: randomUUID(), role: 'admin' };
+  // Nothing approved yet: no photo for anyone.
+  const waiting = await photos.upload(member, await picture(), 'c');
+  await rejects(photos.personImage(agent, profile.id, 'thumb'), 404, 'PHOTO_NOT_FOUND');
+  store.approve(waiting.photos[0]!.id);
+  // An agent who does not look after this client still sees it, to weigh them as a candidate.
+  assert.ok((await photos.personImage(agent, profile.id, 'thumb')).length > 0);
+  assert.ok((await photos.personImage(admin, profile.id, 'full')).length > 0);
+  await rejects(photos.personImage(member, profile.id, 'thumb'), 403, 'ROLE_FORBIDDEN');
+  const guardian: ProfileActor = { ...member, role: 'guardian' };
+  await rejects(photos.personImage(guardian, profile.id, 'thumb'), 403, 'ROLE_FORBIDDEN');
+  const outsider: ProfileActor = { ...agent, agencyId: otherAgency };
+  await rejects(photos.personImage(outsider, profile.id, 'thumb'), 404, 'PHOTO_NOT_FOUND');
 });

@@ -56,7 +56,10 @@ const detail: ReviewDetail = {
   blockedBy: 'decided',
 };
 
-async function setup(role: 'admin' | 'agent' | 'member' = 'agent') {
+async function setup(
+  role: 'admin' | 'agent' | 'member' = 'agent',
+  extra: Partial<Parameters<typeof buildApp>[0]> = {},
+) {
   const calls: { name: string; args: unknown[] }[] = [];
   const record =
     <T>(name: string, result: T) =>
@@ -195,6 +198,7 @@ async function setup(role: 'admin' | 'agent' | 'member' = 'agent') {
     auth: authFor(async () => ({ ...account, role })),
     access: unusedAccess,
     invitations: unusedInvitations,
+    ...extra,
   });
   const call = (method: 'GET' | 'PUT' | 'POST' | 'DELETE', url: string, payload?: unknown) =>
     app.inject({
@@ -596,4 +600,98 @@ await test('the client list takes filters and refuses nonsense', async (t) => {
   ]) {
     assert.equal((await call('GET', `/api/v1/staff/clients?${bad}`)).statusCode, 400, bad);
   }
+});
+
+await test('staff read a candidate in full by id, without contact; members are refused before the service', async () => {
+  const seen: string[] = [];
+  const person = {
+    id: ID,
+    memberCode: 'M0000001',
+    status: 'active' as const,
+    currentDivisionCode: 'dhaka',
+    version: 4,
+    data: { profile: { fullName: 'Rahim' }, preferences: null },
+  };
+  const phoneChecks = {
+    phoneCheck: async () => {
+      throw new Error('unused');
+    },
+    confirmPhone: async () => {
+      throw new Error('unused');
+    },
+    person: async (_actor: ProfileActor, profileId: string) => {
+      seen.push(profileId);
+      return person;
+    },
+  } as unknown as NonNullable<Parameters<typeof buildApp>[0]['phoneChecks']>;
+
+  const staff = await setup('agent', { phoneChecks });
+  const ok = await staff.call('GET', `/api/v1/staff/people/${ID}`);
+  assert.equal(ok.statusCode, 200);
+  const body = ok.json();
+  assert.equal(body.memberCode, 'M0000001');
+  assert.equal(body.data.profile.fullName, 'Rahim');
+  assert.equal('contact' in body.data, false);
+  assert.deepEqual(seen, [ID]);
+  assert.equal((await staff.call('GET', '/api/v1/staff/people/not-a-uuid')).statusCode, 400);
+  await staff.app.close();
+
+  const member = await setup('member', { phoneChecks });
+  assert.equal((await member.call('GET', `/api/v1/staff/people/${ID}`)).statusCode, 403);
+  assert.deepEqual(seen, [ID]);
+  await member.app.close();
+});
+
+await test('the guardians page route answers staff, uncached, and refuses members before the service', async () => {
+  const asked: string[] = [];
+  const overview = {
+    items: [],
+    counts: { total: 0, none: 0, awaiting_client: 0, invited: 0, expired: 0, active: 0 },
+  };
+  const guardians = new Proxy(
+    {
+      overview: async (who: ProfileActor) => {
+        asked.push(who.role);
+        return overview;
+      },
+    },
+    {
+      get: (target, name) =>
+        name in target
+          ? target[name as keyof typeof target]
+          : async () => {
+              throw new Error('unused');
+            },
+    },
+  ) as unknown as NonNullable<Parameters<typeof buildApp>[0]['guardians']>;
+
+  const staff = await setup('agent', { guardians });
+  const ok = await staff.call('GET', '/api/v1/staff/guardians');
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.headers['cache-control'], 'no-store');
+  assert.deepEqual(ok.json(), overview);
+  await staff.app.close();
+
+  const member = await setup('member', { guardians });
+  assert.equal((await member.call('GET', '/api/v1/staff/guardians')).statusCode, 403);
+  await member.app.close();
+  assert.deepEqual(asked, ['agent']);
+});
+
+await test('concerns and flags are switched off: their routes answer 404 (owner decision, 13 December 2026)', async () => {
+  const staff = await setup('admin');
+  for (const [method, url] of [
+    ['GET', '/api/v1/staff/concerns'],
+    ['GET', '/api/v1/me/concerns'],
+    ['POST', '/api/v1/me/concerns'],
+    ['GET', '/api/v1/staff/flags'],
+    ['GET', `/api/v1/staff/clients/${ID}/flags`],
+    ['POST', `/api/v1/staff/clients/${ID}/concerns`],
+  ] as const)
+    assert.equal(
+      (await staff.call(method, url, method === 'POST' ? {} : undefined)).statusCode,
+      404,
+      url,
+    );
+  await staff.app.close();
 });

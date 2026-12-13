@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AdviceKind } from '../../../bo/guardian.js';
+import type { AdviceKind, GuardianOverviewItem } from '../../../bo/guardian.js';
 import type { Account } from '../../../bo/identity.js';
 import type { Transaction } from '../../config/database.js';
 import { accountRow } from '../../entity/identity.js';
@@ -76,6 +76,79 @@ export class GuardianRepository {
       [agencyId, profileId],
     );
     return profileOf(result.rows[0]);
+  }
+
+  /**
+   * Every open client (not closed, not erased) with their current guardian and what that guardian advised, for the
+   * guardians page. `agentId` limits it to one agent's clients; null is the whole agency. At most 2000 rows.
+   */
+  async overview(
+    tx: Transaction,
+    agencyId: string,
+    agentId: string | null,
+  ): Promise<GuardianOverviewItem[]> {
+    const result = await tx.query(
+      `SELECT p.id, p.member_code, p.full_name, p.status AS profile_status,
+              p.owner_account_id IS NOT NULL AS has_login,
+              p.assigned_agent_id, a.display_name AS agent_name,
+              g.status AS g_status, g.display_name AS g_name, g.email AS g_email,
+              g.created_at AS g_asked, g.consent_basis, g.consented_at, g.expires_at, g.accepted_at,
+              (g.expires_at IS NOT NULL AND g.expires_at <= now()) AS g_expired,
+              adv.total, adv.supportive, adv.concerned, adv.last_at
+         FROM matrimony.member_profiles p
+         LEFT JOIN matrimony.accounts a ON a.agency_id = p.agency_id AND a.id = p.assigned_agent_id
+         LEFT JOIN LATERAL (
+           SELECT * FROM matrimony.profile_guardians g
+            WHERE g.agency_id = p.agency_id AND g.profile_id = p.id AND g.status <> 'removed'
+            ORDER BY g.created_at DESC LIMIT 1
+         ) g ON true
+         LEFT JOIN LATERAL (
+           SELECT count(*)::int AS total,
+                  count(*) FILTER (WHERE ad.advice = 'supportive')::int AS supportive,
+                  count(*) FILTER (WHERE ad.advice = 'concerned')::int AS concerned,
+                  max(ad.advised_at) AS last_at
+             FROM matrimony.guardian_advice ad
+            WHERE ad.agency_id = p.agency_id AND ad.profile_id = p.id
+              AND g.account_id IS NOT NULL AND ad.advised_by = g.account_id
+         ) adv ON true
+        WHERE p.agency_id = $1 AND p.erased_at IS NULL AND p.status <> 'closed'
+          AND ($2::uuid IS NULL OR p.assigned_agent_id = $2::uuid)
+        ORDER BY p.full_name, p.member_code
+        LIMIT 2000`,
+      [agencyId, agentId],
+    );
+    const iso = (value: unknown) => (value ? (value as Date).toISOString() : null);
+    return result.rows.map((row: Row) => ({
+      profileId: row.id as string,
+      memberCode: row.member_code as string,
+      fullName: (row.full_name as string | null) ?? '',
+      profileStatus: row.profile_status as string,
+      clientHasLogin: row.has_login === true,
+      agent: row.assigned_agent_id
+        ? { id: row.assigned_agent_id as string, name: (row.agent_name as string | null) ?? '' }
+        : null,
+      guardian: row.g_status
+        ? {
+            state:
+              row.g_status === 'invited' && row.g_expired === true
+                ? 'expired'
+                : (row.g_status as 'awaiting_client' | 'invited' | 'active'),
+            displayName: row.g_name as string,
+            email: row.g_email as string,
+            askedAt: iso(row.g_asked)!,
+            consentBasis: (row.consent_basis as 'client_in_app' | 'agent_recorded' | null) ?? null,
+            consentedAt: iso(row.consented_at),
+            expiresAt: iso(row.expires_at),
+            acceptedAt: iso(row.accepted_at),
+            advice: {
+              total: (row.total as number | null) ?? 0,
+              supportive: (row.supportive as number | null) ?? 0,
+              concerned: (row.concerned as number | null) ?? 0,
+              lastAt: iso(row.last_at),
+            },
+          }
+        : null,
+    }));
   }
 
   async ownProfile(tx: Transaction, agencyId: string, accountId: string) {

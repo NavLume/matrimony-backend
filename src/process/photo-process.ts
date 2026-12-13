@@ -39,6 +39,7 @@ export class PhotoProcess {
       | 'locate'
       | 'setPrivacy'
       | 'setVisibility'
+      | 'personPhoto'
     >,
     private readonly storage: FileStorage,
     private readonly process: (input: Buffer) => Promise<ProcessedImage>,
@@ -126,6 +127,14 @@ export class PhotoProcess {
     target?: PhotoTarget,
   ): Promise<Buffer> {
     const { storageKey } = await this.photos.locate(actor, photoId, target);
+    const data = await this.storage.get(variantKey(storageKey, variant));
+    if (!data) throw new AppError(404, 'PHOTO_NOT_FOUND');
+    return data;
+  }
+
+  /** The bytes of one size of any profile's main approved photo, for staff (see `PhotoService.personPhoto`). */
+  async personImage(actor: ProfileActor, profileId: string, variant: PhotoVariant): Promise<Buffer> {
+    const { storageKey } = await this.photos.personPhoto(actor, profileId);
     const data = await this.storage.get(variantKey(storageKey, variant));
     if (!data) throw new AppError(404, 'PHOTO_NOT_FOUND');
     return data;

@@ -44,6 +44,7 @@ export const unusedPhotos = {
   setPrivacy: unused,
   setVisibility: unused,
   image: unused,
+  personImage: unused,
 };
 
 /** A review process that must not be reached, for tests about other routes. */

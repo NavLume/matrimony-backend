@@ -291,3 +291,59 @@ await test('the guardian sees whom they look after', async () => {
   assert.equal(ward.fullName, 'Rahim');
   await assert.rejects(() => service.ward(actor('agent', SALMA)), code(403, 'ROLE_FORBIDDEN'));
 });
+
+await test('the guardians page: an agent sees their own clients, an admin the agency, members never', async () => {
+  const asked: (string | null)[] = [];
+  const guardian = (state: 'awaiting_client' | 'invited' | 'expired' | 'active') => ({
+    state,
+    displayName: 'Abdul',
+    email: 'father@example.test',
+    askedAt: '2026-10-20T10:00:00.000Z',
+    consentBasis: null,
+    consentedAt: null,
+    expiresAt: null,
+    acceptedAt: null,
+    advice: { total: 0, supportive: 0, concerned: 0, lastAt: null },
+  });
+  const item = (n: number, g: ReturnType<typeof guardian> | null) => ({
+    profileId: ID(500 + n),
+    memberCode: `M${n}`,
+    fullName: `Client ${n}`,
+    profileStatus: 'active',
+    clientHasLogin: true,
+    agent: { id: SALMA, name: 'Salma' },
+    guardian: g,
+  });
+  const unit = {
+    overview: async (_agency: string, agentId: string | null) => {
+      asked.push(agentId);
+      return [
+        item(1, null),
+        item(2, guardian('active')),
+        item(3, guardian('expired')),
+        item(4, null),
+      ];
+    },
+  };
+  const service = new GuardianService({
+    inTransaction: async <T>(_a: string, work: (u: GuardianUnit) => Promise<T>) =>
+      work(unit as unknown as GuardianUnit),
+  });
+
+  const mine = await service.overview(actor('agent', SALMA));
+  assert.deepEqual(mine.counts, {
+    total: 4,
+    none: 2,
+    awaiting_client: 0,
+    invited: 0,
+    expired: 1,
+    active: 1,
+  });
+  assert.equal(mine.items.length, 4);
+  await service.overview(actor('admin', ADMIN));
+  assert.deepEqual(asked, [SALMA, null], 'an agent is limited to their clients, an admin is not');
+
+  for (const role of ['member', 'guardian'] as const)
+    await assert.rejects(service.overview(actor(role, OWNER)), code(403, 'ROLE_FORBIDDEN'));
+  assert.equal(asked.length, 2);
+});

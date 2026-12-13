@@ -40,6 +40,13 @@ export class PhotoRepository {
     return applyVisibility(tx, agencyId, profileId, visibility);
   }
 
+  /** The storage key of a profile's main approved photo, or null (none, or the profile was erased). */
+  async personPhotoKey(tx: Transaction, agencyId: string, profileId: string) {
+    const result = await tx.query(photoQueries.personPhoto, [agencyId, profileId]);
+    const row = result.rows[0] as { storage_key: string } | undefined;
+    return row ? row.storage_key : null;
+  }
+
   async list(tx: Transaction, agencyId: string, profileId: string): Promise<PhotoRecord[]> {
     const result = await tx.query(photoQueries.list, [agencyId, profileId]);
     return result.rows.map(mapPhoto);

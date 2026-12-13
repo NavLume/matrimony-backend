@@ -230,7 +230,14 @@ export interface AppDependencies {
   identities: Pick<IdentityService, 'tenant'>;
   photos: Pick<
     PhotoProcess,
-    'list' | 'upload' | 'remove' | 'makePrimary' | 'image' | 'setPrivacy' | 'setVisibility'
+    | 'list'
+    | 'upload'
+    | 'remove'
+    | 'makePrimary'
+    | 'image'
+    | 'personImage'
+    | 'setPrivacy'
+    | 'setVisibility'
   >;
   /** Live notifications: who to hear about and the unread count to send. */
   live: NotificationLive;
@@ -240,7 +247,7 @@ export interface AppDependencies {
   >;
   profiles: Pick<ProfileService, 'get' | 'save' | 'submit' | 'requestEdit' | 'cancelPending'>;
   /** Whether a client's mobile number was reached; the routes exist only when it is given. */
-  phoneChecks?: Pick<ProfileService, 'phoneCheck' | 'confirmPhone'>;
+  phoneChecks?: Pick<ProfileService, 'phoneCheck' | 'confirmPhone' | 'person'>;
   ready: () => Promise<void>;
   /** How long a connection may sit idle before the server closes it; only tests change it. */
   connectionTimeoutMs?: number;

@@ -5,6 +5,7 @@ import {
   GUARDIAN_INVITE_DAYS,
   type AdviceInput,
   type GuardianInvite,
+  type GuardianOverview,
   type GuardianPreview,
   type GuardianState,
   type WardSummary,
@@ -62,6 +63,27 @@ export class GuardianService {
       const profile = await this.managed(unit, actor, profileId);
       return this.read(unit, actor.agencyId, profile);
     });
+  }
+
+  /**
+   * The guardians page: every open client the reader looks after (an admin: the whole agency) and where each one's
+   * guardian stands, with counts per state.
+   */
+  async overview(actor: ProfileActor): Promise<GuardianOverview> {
+    this.staffOnly(actor);
+    const items = await this.db.inTransaction(actor.agencyId, (unit) =>
+      unit.overview(actor.agencyId, actor.role === 'admin' ? null : actor.accountId),
+    );
+    const counts = {
+      total: items.length,
+      none: 0,
+      awaiting_client: 0,
+      invited: 0,
+      expired: 0,
+      active: 0,
+    };
+    for (const item of items) counts[item.guardian?.state ?? 'none'] += 1;
+    return { items, counts };
   }
 
   /** Asks for a guardian. `tokenHash` is stored only when the invitation can go out at once. */
