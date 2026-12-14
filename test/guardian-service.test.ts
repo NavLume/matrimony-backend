@@ -27,7 +27,12 @@ const code = (status: number, name: string) => (error: unknown) =>
 const invite = { email: 'father@example.test', displayName: 'Abdul', locale: 'en' as const };
 
 function setup(
-  options: { login?: boolean; existingEmail?: boolean; proposal?: string | null } = {},
+  options: {
+    login?: boolean;
+    existingEmail?: boolean;
+    proposal?: string | null;
+    managedFor?: string;
+  } = {},
 ) {
   const login = options.login ?? true;
   const profile: GuardedProfile = {
@@ -37,6 +42,7 @@ function setup(
     serviceMode: login ? 'self_service' : 'assisted',
     ownerAccountId: login ? OWNER : null,
     assignedAgentId: SALMA,
+    managedFor: options.managedFor ?? 'self',
   };
   const state = {
     guardian: null as GuardianRow | null,
@@ -346,4 +352,38 @@ await test('the guardians page: an agent sees their own clients, an admin the ag
   for (const role of ['member', 'guardian'] as const)
     await assert.rejects(service.overview(actor(role, OWNER)), code(403, 'ROLE_FORBIDDEN'));
   assert.equal(asked.length, 2);
+});
+
+await test('a profile a parent registered and signs in to needs no guardian: asking is refused', async () => {
+  const { service, state } = setup({ managedFor: 'child' });
+  const before = await service.stateForStaff(actor('agent', SALMA), CLIENT);
+  assert.equal(before.notNeeded, true);
+  await assert.rejects(
+    service.invite(actor('agent', SALMA), CLIENT, invite, 'hash', 'r'),
+    code(409, 'GUARDIAN_NOT_NEEDED'),
+  );
+  await assert.rejects(
+    service.approve(actor('member', OWNER), 'hash', 'r'),
+    code(409, 'GUARDIAN_NOT_NEEDED'),
+  );
+  assert.equal(state.guardian, null);
+  assert.equal(state.events.length, 0);
+});
+
+await test('a client with no login may still have a guardian whoever the profile is for', async () => {
+  const { service } = setup({ login: false, managedFor: 'child' });
+  const result = await service.invite(
+    actor('agent', SALMA),
+    CLIENT,
+    { ...invite, clientAgreed: true },
+    'hash',
+    'r',
+  );
+  assert.equal(result.state.notNeeded, false);
+  assert.equal(result.state.state, 'invited');
+});
+
+await test('a client who registered for themselves is told a guardian is possible', async () => {
+  const { service } = setup();
+  assert.equal((await service.stateForClient(actor('member', OWNER))).notNeeded, false);
 });

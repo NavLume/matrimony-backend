@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { canManage } from '../bo/access.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import {
+  familyRunsAccount,
   GUARDIAN_INVITE_DAYS,
   type AdviceInput,
   type GuardianInvite,
@@ -44,6 +45,7 @@ export interface InvitationToSend {
  * - The client agrees first. A client who signs in agrees in the app and the invitation is sent then;
  *   for a client with no login the agent confirms the client agreed, and who did so is kept.
  * - One guardian per profile. An address that already has an account is never invited.
+ * - None for a profile a family member registered for someone else and signs in to: they are the family already.
  * - A guardian is linked to one profile and only advises on proposals the client received.
  * - The client or the agency can remove the guardian at any time; a removed guardian sees nothing.
  */
@@ -97,6 +99,7 @@ export class GuardianService {
     this.staffOnly(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.managed(unit, actor, profileId, true);
+      if (familyRunsAccount(profile)) throw new AppError(409, 'GUARDIAN_NOT_NEEDED');
       if (await unit.current(actor.agencyId, profile.id, true))
         throw new AppError(409, 'GUARDIAN_EXISTS');
       if (await unit.accountExists(actor.agencyId, input.email))
@@ -195,6 +198,7 @@ export class GuardianService {
   ): Promise<{ state: GuardianState; send: InvitationToSend }> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const own = await this.ownProfile(unit, actor, true);
+      if (familyRunsAccount(own)) throw new AppError(409, 'GUARDIAN_NOT_NEEDED');
       const current = await unit.current(actor.agencyId, own.id, true);
       if (!current || current.status !== 'awaiting_client')
         throw new AppError(404, 'GUARDIAN_NOT_FOUND');
@@ -347,6 +351,7 @@ export class GuardianService {
     profile: GuardedProfile,
   ): Promise<GuardianState> {
     const clientHasLogin = profile.ownerAccountId !== null;
+    const notNeeded = familyRunsAccount(profile);
     const g: GuardianRow | null = await unit.current(agencyId, profile.id);
     if (!g)
       return {
@@ -357,6 +362,7 @@ export class GuardianService {
         consentBasis: null,
         consentedAt: null,
         clientHasLogin,
+        notNeeded,
       };
     return {
       state: g.status === 'invited' && g.expired ? 'expired' : (g.status as GuardianState['state']),
@@ -366,6 +372,7 @@ export class GuardianService {
       consentBasis: g.consentBasis,
       consentedAt: g.consentedAt,
       clientHasLogin,
+      notNeeded,
     };
   }
 

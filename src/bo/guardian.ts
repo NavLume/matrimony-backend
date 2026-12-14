@@ -84,6 +84,22 @@ export interface GuardianState {
   consentedAt: string | null;
   /** Whether the client has a login: then their agreement is given in the app. */
   clientHasLogin: boolean;
+  /** True when a family member registered the profile and runs the account themselves: no guardian is needed. */
+  notNeeded: boolean;
+}
+
+/**
+ * A family member (a parent, a sibling, a relative) who registered the profile for someone else signs in to it
+ * themselves, so a separate guardian login would only repeat them (owner decision, 14 December 2026). A client with no
+ * login, or one who registered for themselves, may still have a guardian.
+ */
+export function familyRunsAccount(profile: {
+  ownerAccountId: string | null;
+  managedFor: string | null;
+}): boolean {
+  return (
+    profile.ownerAccountId !== null && profile.managedFor !== null && profile.managedFor !== 'self'
+  );
 }
 
 /** One client on the agency's guardians page, with where their guardian stands (13 December 2026). */
@@ -94,6 +110,8 @@ export interface GuardianOverviewItem {
   /** The profile's own status (draft, active, paused, matched...). */
   profileStatus: string;
   clientHasLogin: boolean;
+  /** See `GuardianState.notNeeded`. */
+  guardianNotNeeded: boolean;
   agent: { id: string; name: string } | null;
   guardian: {
     state: Exclude<GuardianState['state'], 'none'>;

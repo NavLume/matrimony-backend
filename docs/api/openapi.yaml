@@ -1586,7 +1586,8 @@ paths:
       tags: [Guardians]
       summary: Ask for a guardian for a client
       description: |
-        One guardian per profile (409 `GUARDIAN_EXISTS`); an address that already has an account is
+        Refused with 409 `GUARDIAN_NOT_NEEDED` for a profile a family member registered for someone else
+        and signs in to. One guardian per profile (409 `GUARDIAN_EXISTS`); an address that already has an account is
         refused (409 `EMAIL_IN_USE`). The client must agree first. For a client who signs in the state is
         `awaiting_client` and nothing is sent until they agree in the app. For a client with no login the
         agent confirms with `clientAgreed: true` (400 otherwise), who and when is kept, and the email goes out now.
@@ -1605,7 +1606,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GuardianState' }
-        '409': { description: GUARDIAN_EXISTS or EMAIL_IN_USE. }
+        '409': { description: GUARDIAN_NOT_NEEDED, GUARDIAN_EXISTS or EMAIL_IN_USE. }
     delete:
       tags: [Guardians]
       summary: Cancel the request or end the guardian
@@ -1676,6 +1677,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/GuardianState' }
         '404': { description: Nothing waits for my agreement (`GUARDIAN_NOT_FOUND`). }
+        '409': { description: The account is run by the family who registered it (`GUARDIAN_NOT_NEEDED`). }
 
   /api/v1/auth/guardian-invitation/preview:
     post:
@@ -9301,13 +9303,14 @@ components:
     GuardianOverviewItem:
       type: object
       additionalProperties: false
-      required: [profileId, memberCode, fullName, profileStatus, clientHasLogin, agent, guardian]
+      required: [profileId, memberCode, fullName, profileStatus, clientHasLogin, guardianNotNeeded, agent, guardian]
       properties:
         profileId: { type: string, format: uuid }
         memberCode: { type: string }
         fullName: { type: string }
         profileStatus: { $ref: '#/components/schemas/ProfileStatus' }
         clientHasLogin: { type: boolean }
+        guardianNotNeeded: { type: boolean }
         agent:
           oneOf:
             - type: object
@@ -9344,7 +9347,7 @@ components:
     GuardianState:
       type: object
       additionalProperties: false
-      required: [state, displayName, email, expiresAt, consentBasis, consentedAt, clientHasLogin]
+      required: [state, displayName, email, expiresAt, consentBasis, consentedAt, clientHasLogin, notNeeded]
       properties:
         state: { type: string, enum: [none, awaiting_client, invited, expired, active] }
         displayName: { type: [string, 'null'] }
@@ -9353,6 +9356,9 @@ components:
         consentBasis: { type: [string, 'null'], enum: [client_in_app, agent_recorded, null] }
         consentedAt: { type: [string, 'null'], format: date-time }
         clientHasLogin: { type: boolean }
+        notNeeded:
+          type: boolean
+          description: A family member registered the profile for someone else and signs in to it, so no guardian is asked for.
     GuardianPreview:
       type: object
       additionalProperties: false

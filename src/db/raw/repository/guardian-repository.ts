@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { AdviceKind, GuardianOverviewItem } from '../../../bo/guardian.js';
+import {
+  familyRunsAccount,
+  type AdviceKind,
+  type GuardianOverviewItem,
+} from '../../../bo/guardian.js';
 import type { Account } from '../../../bo/identity.js';
 import type { Transaction } from '../../config/database.js';
 import { accountRow } from '../../entity/identity.js';
@@ -14,6 +18,8 @@ export interface GuardedProfile {
   serviceMode: 'self_service' | 'assisted';
   ownerAccountId: string | null;
   assignedAgentId: string | null;
+  /** Who the profile was registered for: `self`, or `child`, `sibling`, `relative`, `other` (someone else). */
+  managedFor: string | null;
 }
 
 export interface GuardianRow {
@@ -39,7 +45,7 @@ export interface LinkedGuardian {
   clientName: string;
 }
 
-const PROFILE = `p.id, p.full_name, p.member_code, p.service_mode, p.owner_account_id, p.assigned_agent_id`;
+const PROFILE = `p.id, p.full_name, p.member_code, p.service_mode, p.owner_account_id, p.assigned_agent_id, p.managed_for`;
 const profileOf = (row: Row | undefined): GuardedProfile | null =>
   row
     ? {
@@ -49,6 +55,7 @@ const profileOf = (row: Row | undefined): GuardedProfile | null =>
         serviceMode: row.service_mode as GuardedProfile['serviceMode'],
         ownerAccountId: (row.owner_account_id as string | null) ?? null,
         assignedAgentId: (row.assigned_agent_id as string | null) ?? null,
+        managedFor: (row.managed_for as string | null) ?? null,
       }
     : null;
 
@@ -89,7 +96,7 @@ export class GuardianRepository {
   ): Promise<GuardianOverviewItem[]> {
     const result = await tx.query(
       `SELECT p.id, p.member_code, p.full_name, p.status AS profile_status,
-              p.owner_account_id IS NOT NULL AS has_login,
+              p.owner_account_id IS NOT NULL AS has_login, p.managed_for,
               p.assigned_agent_id, a.display_name AS agent_name,
               g.status AS g_status, g.display_name AS g_name, g.email AS g_email,
               g.created_at AS g_asked, g.consent_basis, g.consented_at, g.expires_at, g.accepted_at,
@@ -124,6 +131,10 @@ export class GuardianRepository {
       fullName: (row.full_name as string | null) ?? '',
       profileStatus: row.profile_status as string,
       clientHasLogin: row.has_login === true,
+      guardianNotNeeded: familyRunsAccount({
+        ownerAccountId: row.has_login === true ? 'login' : null,
+        managedFor: (row.managed_for as string | null) ?? null,
+      }),
       agent: row.assigned_agent_id
         ? { id: row.assigned_agent_id as string, name: (row.agent_name as string | null) ?? '' }
         : null,
