@@ -28,6 +28,12 @@ import type { ProfileActor } from './profile-service.js';
  * - A member whose own profile is not published yet gets an empty window and their status, so the
  *   page can say what to wait for.
  */
+/** Before a proposal is accepted: every field except the name and photo, which keep the staff's choice. */
+const biodataFields = (visible: readonly VisibleField[]): VisibleField[] =>
+  VISIBLE_FIELDS.filter(
+    (field) => (field !== 'fullName' && field !== 'photo') || visible.includes(field),
+  );
+
 export class MatchService {
   constructor(
     private readonly db: Pick<MatchDbService, 'inTransaction'>,
@@ -106,30 +112,25 @@ export class MatchService {
       const visible = await this.visibleFields(unit, actor.agencyId, own.id);
       let found = await unit.person(actor.agencyId, own.id, candidateId, visible, this.now());
       if (!found) throw new AppError(404, 'PROFILE_NOT_FOUND');
-      // Once two people are connected, each may read everything the other saved (contact stays separate:
-      // it is shown only after the person shares it, and the address never).
+      // A released profile (or one asking this client, or connected) shows the full biodata: release already needs
+      // the client's first payment, so a paying client never waits for it (owner, 15 December 2026). Until the
+      // proposal is accepted the name and the photo stay as staff chose; contact stays separate (shown only once
+      // shared, which an acceptance now does) and the address never.
       const connected = found.link?.status === 'accepted';
-      if (connected) {
-        const all = await unit.person(
-          actor.agencyId,
-          own.id,
-          candidateId,
-          VISIBLE_FIELDS,
-          this.now(),
-        );
+      const fields = connected ? [...VISIBLE_FIELDS] : biodataFields(visible);
+      if (fields.length !== visible.length) {
+        const all = await unit.person(actor.agencyId, own.id, candidateId, fields, this.now());
         if (all) found = all;
       }
       const contact = found.link?.theyShared
         ? await unit.sharedContact(actor.agencyId, own.id, candidateId)
         : null;
-      const details = connected
-        ? await unit.fullDetails(actor.agencyId, own.id, candidateId)
-        : null;
+      const details = await unit.fullDetails(actor.agencyId, own.id, candidateId);
       return {
         profile: found.item,
         connection: found.link,
         contact,
-        visibleFields: connected ? [...VISIBLE_FIELDS] : [...visible],
+        visibleFields: fields,
         details,
       };
     });

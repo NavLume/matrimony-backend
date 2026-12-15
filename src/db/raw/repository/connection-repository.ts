@@ -143,6 +143,7 @@ export class ConnectionRepository {
     accountId: string,
     status: 'in_review' | 'pending',
     note: string | null,
+    viaAdviser = false,
   ): Promise<string> {
     const result = await tx.query(connectionQueries.insert, [
       agencyId,
@@ -151,6 +152,7 @@ export class ConnectionRepository {
       accountId,
       status,
       note,
+      viaAdviser,
     ]);
     return (result.rows[0] as { id: string }).id;
   }
@@ -164,6 +166,7 @@ export class ConnectionRepository {
     accountId: string,
     status: 'in_review' | 'pending',
     note: string | null,
+    viaAdviser = false,
   ): Promise<boolean> {
     const result = await tx.query(connectionQueries.repend, [
       agencyId,
@@ -173,6 +176,7 @@ export class ConnectionRepository {
       accountId,
       status,
       note,
+      viaAdviser,
     ]);
     return result.rows.length > 0;
   }
@@ -307,6 +311,7 @@ export class ConnectionRepository {
     status: 'accepted' | 'declined',
     accountId: string,
     reason: string | null = null,
+    viaAdviser = false,
   ): Promise<boolean> {
     const result = await tx.query(connectionQueries.respond, [
       agencyId,
@@ -314,6 +319,7 @@ export class ConnectionRepository {
       status,
       accountId,
       status === 'declined' ? reason : null,
+      status === 'accepted' && viaAdviser,
     ]);
     return result.rows.length > 0;
   }

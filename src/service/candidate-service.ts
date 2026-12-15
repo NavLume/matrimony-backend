@@ -10,7 +10,15 @@ import {
   type PassInput,
   type PassedItem,
 } from '../bo/candidate.js';
+import {
+  BROWSE_PAGE_SIZE,
+  filtersOf,
+  pickBlockOf,
+  type BrowsePage,
+  type BrowseQuery,
+} from '../bo/candidate-browse.js';
 import type { WorkflowEvent } from '../bo/event.js';
+import { ageOn } from '../bo/profile.js';
 import { countFits, fitCountOf, type FitAnswers, type FitCount } from '../bo/fit-count.js';
 import { compareFit, pairFit } from '../bo/matching.js';
 import type { MatchingReadiness, ReadinessOverrideInput } from '../bo/readiness.js';
@@ -200,6 +208,129 @@ export class CandidateService {
         ready.length === 0
           ? []
           : await unit.markReleased(actor.agencyId, client.id, ready, actor.accountId);
+      if (done.length > 0) {
+        await unit.appendEvent(this.event('candidates.released', actor, client.id, correlationId));
+      }
+      return { done, skipped: input.candidateIds.filter((id) => !done.includes(id)) };
+    });
+  }
+
+  /**
+   * Staff search every published profile of the other gender for a client (owner, 15 December 2026), past the
+   * client's preferences: each with its two-way fit, where it stands for this client and whether it may be released
+   * by hand now. Read only; the client is not told anything.
+   */
+  async browse(actor: ProfileActor, profileId: string, query: BrowseQuery): Promise<BrowsePage> {
+    this.requireStaff(actor);
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const client = await unit.readClient(actor.agencyId, profileId);
+      if (!client || !canManage(actor, client)) throw new AppError(404, 'PROFILE_NOT_FOUND');
+      if (client.status !== 'active') throw new AppError(409, 'PROFILE_NOT_PUBLISHED');
+      const gender = client.data.profile.gender;
+      if (!gender) throw new AppError(422, 'CLIENT_GENDER_REQUIRED');
+      const today = this.now();
+      const rows = await unit.browse(
+        actor.agencyId,
+        client.id,
+        gender,
+        filtersOf(query),
+        POOL_LIMIT,
+      );
+      if (rows.length >= POOL_LIMIT) {
+        this.logger.warn(
+          { code: 'CANDIDATE_BROWSE_LIMIT', agencyId: actor.agencyId },
+          'browse bound',
+        );
+      }
+      const scored = rows.map((row) => ({
+        row,
+        fit: pairFit(client.data, row.record.data, today),
+      }));
+      if (query.sort === 'fit') {
+        scored.sort((a, b) =>
+          compareFit(
+            { ...a.fit, createdAt: a.row.record.createdAt, id: a.row.record.id },
+            { ...b.fit, createdAt: b.row.record.createdAt, id: b.row.record.id },
+          ),
+        );
+      }
+      const start = (query.page - 1) * BROWSE_PAGE_SIZE;
+      const settings = await this.settingsOf(unit, actor.agencyId, client.id);
+      return {
+        items: scored.slice(start, start + BROWSE_PAGE_SIZE).map(({ row, fit }) => {
+          const profile = row.record.data.profile;
+          return {
+            candidateId: row.record.id,
+            memberCode: row.record.memberCode,
+            fullName: profile.fullName ?? '',
+            age: profile.dateOfBirth ? ageOn(profile.dateOfBirth, today) : null,
+            religionCode: profile.religionCode ?? null,
+            currentDistrictCode: profile.currentDistrictCode ?? null,
+            highestDegreeCode: profile.highestDegreeCode ?? null,
+            professionCode: profile.professionCode ?? null,
+            occupationCode: profile.occupationCode ?? null,
+            maritalStatus: profile.maritalStatus ?? null,
+            heightCm: profile.heightCm ?? null,
+            hasPhoto: row.hasPhoto,
+            verified: row.verified,
+            ready: row.ready,
+            state: row.state,
+            handPicked: row.handPicked,
+            met: fit.met,
+            unmet: fit.unmet,
+            unknown: fit.unknown,
+            blocked: pickBlockOf(row),
+          };
+        }),
+        total: scored.length,
+        page: query.page,
+        pageSize: BROWSE_PAGE_SIZE,
+        room: Math.max(settings.cap - settings.releasedCount, 0),
+      };
+    });
+  }
+
+  /**
+   * Staff release people they chose themselves from the search straight into the client's window (owner,
+   * 15 December 2026). The same gates as a release: the client must be ready (identity and first instalment), each
+   * person must be published, of the other gender and ready themselves, and the window's cap holds (nothing moves
+   * if it would be exceeded). Someone the client said no to never comes back this way; a plain removal by staff can.
+   */
+  async pick(
+    actor: ProfileActor,
+    profileId: string,
+    input: CandidateIdsInput,
+    correlationId: string,
+  ): Promise<ReleaseOutcome> {
+    this.requireStaff(actor);
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const client = await this.lockManaged(unit, actor, profileId);
+      if (client.status !== 'active') throw new AppError(409, 'PROFILE_NOT_PUBLISHED');
+      const gender = client.data.profile.gender;
+      if (!gender) throw new AppError(422, 'CLIENT_GENDER_REQUIRED');
+      await this.mustBeReady(unit, actor.agencyId, client.id, true);
+      const { cap } = await this.settingsOf(unit, actor.agencyId, client.id);
+      const room = cap - (await unit.releasedCount(actor.agencyId, client.id));
+      const people = await unit.pickable(actor.agencyId, client.id, gender, input.candidateIds);
+      if (people.length > room)
+        throw new AppError(409, 'CAP_REACHED', { cap, room: Math.max(room, 0) });
+      const today = this.now();
+      const done = await unit.handPick(
+        actor.agencyId,
+        client.id,
+        people.map((person) => {
+          const fit = pairFit(client.data, person.data, today);
+          return {
+            candidateId: person.id,
+            met: fit.met,
+            unmet: fit.unmet,
+            unknown: fit.unknown,
+            forward: fit.forward,
+            reverse: fit.reverse,
+          };
+        }),
+        actor.accountId,
+      );
       if (done.length > 0) {
         await unit.appendEvent(this.event('candidates.released', actor, client.id, correlationId));
       }

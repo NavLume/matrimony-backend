@@ -420,7 +420,9 @@ await test('the trial before activation on real PostgreSQL (WP10)', async (t) =>
       await candidates.release(agent, client.id, { candidateIds: [first!] }, 'corr-z');
       const detail = await matches.detail(member, first!);
       assert.equal(detail.profile.candidateId, first);
-      assert.equal(detail.details, null, 'released is not connected: the full details stay closed');
+      // A released profile shows the full biodata (15 December 2026); contact stays closed until accepted.
+      assert.notEqual(detail.details, null, 'released: the full biodata opens');
+      assert.equal(detail.contact, null);
     },
   );
 });

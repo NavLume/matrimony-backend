@@ -156,7 +156,12 @@ const noteSchema = z
   .refine((text) => text.split(/\s+/).length <= MAX_NOTE_WORDS, fail('tooLong'));
 
 export const sendRequestSchema = z
-  .object({ candidateId: z.uuid(fail('invalid')), note: noteSchema.optional() })
+  .object({
+    candidateId: z.uuid(fail('invalid')),
+    note: noteSchema.optional(),
+    /** Talk through the adviser instead of sharing contact details when the request is accepted. */
+    contactViaAdviser: z.boolean(fail('invalid')).optional(),
+  })
   .strict();
 
 export const reviewSchema = z
@@ -172,10 +177,16 @@ export const respondSchema = z
     response: z.enum(['accept', 'decline'], fail('invalidOption')),
     /** Why, when declining. Optional and private to the agency (see bo/decline.ts). */
     reason: declineReasonSchema.optional(),
+    /** When accepting: talk through the adviser instead of sharing contact details at once. */
+    contactViaAdviser: z.boolean(fail('invalid')).optional(),
   })
   .strict()
   .refine((value) => value.reason === undefined || value.response === 'decline', {
     path: ['reason'],
+    message: 'invalid',
+  })
+  .refine((value) => value.contactViaAdviser !== true || value.response === 'accept', {
+    path: ['contactViaAdviser'],
     message: 'invalid',
   });
 

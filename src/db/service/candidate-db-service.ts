@@ -6,6 +6,7 @@ import type {
   ProposalRow,
 } from '../../bo/candidate.js';
 import type { MatchingReadiness } from '../../bo/readiness.js';
+import type { BrowseFilters, BrowseRow } from '../../bo/candidate-browse.js';
 import type { WorkflowEvent } from '../../bo/event.js';
 import type { ProfileRecord } from '../../bo/profile-state.js';
 import type { VisibleField } from '../../bo/release.js';
@@ -30,6 +31,25 @@ export interface CandidateUnit {
     limit: number,
   ): Promise<ProfileRecord[]>;
   saveProposals(agencyId: string, clientId: string, rows: readonly ProposalRow[]): Promise<void>;
+  browse(
+    agencyId: string,
+    clientId: string,
+    clientGender: string,
+    filters: BrowseFilters,
+    limit: number,
+  ): Promise<BrowseRow[]>;
+  pickable(
+    agencyId: string,
+    clientId: string,
+    clientGender: string,
+    ids: readonly string[],
+  ): Promise<ProfileRecord[]>;
+  handPick(
+    agencyId: string,
+    clientId: string,
+    rows: readonly ProposalRow[],
+    accountId: string,
+  ): Promise<string[]>;
   list(
     agencyId: string,
     clientId: string,
@@ -106,6 +126,12 @@ export class CandidateDbService {
       pool: (agencyId, clientId, gender, limit) => repo.pool(tx, agencyId, clientId, gender, limit),
       fitPool: (agencyId, ownId, gender, limit) => repo.fitPool(tx, agencyId, ownId, gender, limit),
       saveProposals: (agencyId, clientId, rows) => repo.saveProposals(tx, agencyId, clientId, rows),
+      browse: (agencyId, clientId, gender, filters, limit) =>
+        repo.browse(tx, agencyId, clientId, gender, filters, limit),
+      pickable: (agencyId, clientId, gender, ids) =>
+        repo.pickable(tx, agencyId, clientId, gender, ids),
+      handPick: (agencyId, clientId, rows, accountId) =>
+        repo.handPick(tx, agencyId, clientId, rows, accountId),
       list: (agencyId, clientId, state, limit, today) =>
         repo.list(tx, agencyId, clientId, state, limit, today),
       settings: (agencyId, clientId) => repo.settings(tx, agencyId, clientId),

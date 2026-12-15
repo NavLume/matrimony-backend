@@ -3201,7 +3201,7 @@ paths:
         - { name: religion, in: query, required: false, schema: { type: string } }
         - { name: profession, in: query, required: false, schema: { type: string } }
         - { name: country, in: query, required: false, schema: { $ref: '#/components/schemas/Country' } }
-        - { name: degree, in: query, required: false, schema: { type: string, enum: [ssc, hsc, diploma, bachelors, masters, phd, other] } }
+        - { name: degree, in: query, required: false, schema: { $ref: '#/components/schemas/Degree' } }
         - { name: abroad, in: query, required: false, description: 'Living outside Bangladesh (`1` or `true`).', schema: { type: string, enum: ['1', 'true'] } }
         - { name: university, in: query, required: false, description: The id of a university keyword the admin made (see `/public/explore`); an id nobody made matches nobody., schema: { type: string, maxLength: 40 } }
         - { name: ageMin, in: query, required: false, schema: { type: integer, minimum: 18, maximum: 100 } }
@@ -7896,6 +7896,85 @@ paths:
             description: 'CAP_REACHED.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
+  /api/v1/staff/clients/{profileId}/candidates/browse:
+    get:
+      tags: [Clients]
+      summary: Search every published profile for a client
+      description: |
+        Staff only (admin, or the client's agent). Every published profile of the other gender, past the client's
+        preferences, so staff can choose people themselves. Each comes with its two-way fit, where it stands for this
+        client and whether it may be released by hand now (blocked). No contact details. Twenty a page.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 80 }, description: 'Part of a name, or a whole member code.' }
+        - { name: ageMin, in: query, required: false, schema: { type: integer } }
+        - { name: ageMax, in: query, required: false, schema: { type: integer } }
+        - { name: religion, in: query, required: false, schema: { type: string } }
+        - { name: district, in: query, required: false, schema: { type: string } }
+        - { name: marital, in: query, required: false, schema: { type: string } }
+        - { name: profession, in: query, required: false, schema: { type: string } }
+        - { name: education, in: query, required: false, schema: { $ref: '#/components/schemas/EducationLevel' }, description: 'The lowest level wanted; higher levels count too.' }
+        - { name: show, in: query, required: false, schema: { type: string, enum: [ready, all], default: ready } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [fit, newest], default: fit } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+      responses:
+        '200':
+          description: One page of profiles.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CandidateBrowsePage' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: 'PROFILE_NOT_FOUND, also when an agent may not manage the client.',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+        '409':
+          {
+            description: 'PROFILE_NOT_PUBLISHED.',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+  /api/v1/staff/clients/{profileId}/candidates/pick:
+    post:
+      tags: [Clients]
+      summary: Release people chosen by hand
+      description: |
+        Staff only. Releases people chosen from the search straight into the client's window, marked as handPicked.
+        The client must be ready (MATCHING_NOT_READY); each person must be published, of the other gender and ready
+        themselves; someone the client said no to never comes back this way. Others come back in skipped. If more
+        would move than there is room for, nothing moves (CAP_REACHED). A client who signs in is told.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CandidateIdsInput' }
+      responses:
+        '200':
+          description: What moved and what did not.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CandidateOutcome' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404':
+          {
+            description: 'PROFILE_NOT_FOUND, also when an agent may not manage the client.',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
+        '409':
+          {
+            description: 'CAP_REACHED, MATCHING_NOT_READY or PROFILE_NOT_PUBLISHED.',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
+          }
   /api/v1/staff/clients/{profileId}/candidates/remove:
     post:
       tags: [Clients]
@@ -11469,10 +11548,10 @@ components:
     EducationLevel:
       type: string
       description: Lowest to highest.
-      enum: [ssc, hsc, diploma, bachelors, masters, phd]
+      enum: [below_ssc, ssc, hsc, diploma, bachelors, engineering, medical, masters, mphil, phd]
     Degree:
       type: string
-      enum: [ssc, hsc, diploma, bachelors, masters, phd, other]
+      enum: [below_ssc, ssc, hsc, diploma, bachelors, engineering, medical, masters, mphil, phd, other]
     Occupation:
       type: string
       enum: [salaried, business, self_employed, student, homemaker, unemployed, other]
@@ -12357,6 +12436,49 @@ components:
         age: { type: [integer, 'null'] }
         passedAt: { type: string, format: date-time }
         byClient: { type: boolean, description: 'True when the client said it themselves; false when staff recorded it for them.' }
+    CandidateBrowsePage:
+      type: object
+      additionalProperties: false
+      required: [items, total, page, pageSize, room]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CandidateBrowseItem' } }
+        total: { type: integer, description: Every profile that matched, before paging. }
+        page: { type: integer }
+        pageSize: { type: integer }
+        room: { type: integer, description: How many more the client's window can take now. }
+    CandidateBrowseItem:
+      type: object
+      additionalProperties: false
+      required:
+        [candidateId, memberCode, fullName, age, religionCode, currentDistrictCode, highestDegreeCode, professionCode, occupationCode, maritalStatus, heightCm, hasPhoto, verified, ready, state, handPicked, met, unmet, unknown, blocked]
+      properties:
+        candidateId: { type: string, format: uuid }
+        memberCode: { type: string }
+        fullName: { type: string }
+        age: { type: [integer, 'null'] }
+        religionCode: { type: [string, 'null'] }
+        currentDistrictCode: { type: [string, 'null'] }
+        highestDegreeCode: { type: [string, 'null'] }
+        professionCode: { type: [string, 'null'] }
+        occupationCode: { type: [string, 'null'] }
+        maritalStatus: { type: [string, 'null'] }
+        heightCm: { type: [integer, 'null'] }
+        hasPhoto: { type: boolean }
+        verified: { type: boolean }
+        ready: { type: boolean, description: ID verified and the first instalment paid, or let through by an admin. }
+        state:
+          description: Where the person stands in this client's list; null when never proposed.
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/CandidateState'
+        handPicked: { type: boolean }
+        met: { type: integer }
+        unmet: { type: integer }
+        unknown: { type: integer }
+        blocked:
+          description: Why the person cannot be released by hand now; null when they can.
+          type: [string, 'null']
+          enum: [released, passed, not_ready, null]
     CandidateItem:
       type: object
       additionalProperties: false
@@ -12379,6 +12501,7 @@ components:
           forward,
           reverse,
           proposedAt,
+          handPicked,
           pass,
           connection,
         ]
@@ -12411,6 +12534,7 @@ components:
           description: The client measured against the candidate's own preferences.
           items: { $ref: '#/components/schemas/CriterionResult' }
         proposedAt: { type: string, format: date-time }
+        handPicked: { type: boolean, description: Staff released this person by hand from the search of every profile. }
         pass:
           description: The client said no, thank you to this profile (state passed, or removed after it). by is the staff member who recorded it for the client, null when the client pressed it.
           oneOf:
@@ -12591,13 +12715,15 @@ components:
           anyOf:
             - type: object
               additionalProperties: false
-              required: [id, status, direction, iSharedContact, theySharedContact]
+              required: [id, status, direction, iSharedContact, theySharedContact, iUseAdviser, theyUseAdviser]
               properties:
                 id: { type: string, format: uuid }
                 status: { type: string, enum: [in_review, pending, accepted, declined, withdrawn] }
                 direction: { type: string, enum: [sent, received] }
                 iSharedContact: { type: boolean }
                 theySharedContact: { type: boolean }
+                iUseAdviser: { type: boolean, description: The viewer chose to talk through their adviser instead of sharing contact. }
+                theyUseAdviser: { type: boolean, description: The other person chose to talk through their adviser instead of sharing contact. }
             - { type: 'null' }
         contact:
           anyOf:
@@ -12613,7 +12739,7 @@ components:
             - { type: 'null' }
         visibleFields: { type: array, items: { $ref: '#/components/schemas/VisibleField' } }
         details:
-          description: Everything else the person saved, only once the connection is accepted. Never contact or address.
+          description: Everything else the person saved, for any profile the member may look at (released, asking them, or connected). Never contact or address.
           anyOf:
             - type: object
               additionalProperties: false
@@ -12681,6 +12807,9 @@ components:
             maxLength: 300,
             description: At most 40 words. Shown to the person asked once the request is approved.,
           }
+        contactViaAdviser:
+          type: boolean
+          description: Talk through the adviser instead of sharing contact details when the request is accepted. Default false (shared on acceptance).
     ConnectionResponseInput:
       type: object
       additionalProperties: false
@@ -12691,6 +12820,9 @@ components:
           type: string
           enum: [religion, age, location, education_work, family, no_chemistry, not_ready, other, prefer_not_to_say]
           description: Why, only with a decline (400 with an accept). Optional and private to the agency; the other family never sees it.
+        contactViaAdviser:
+          type: boolean
+          description: Only with an accept (400 with a decline). Accepting shares both sides' contact details at once, except a side who chose to talk through their adviser.
     ConnectionResult:
       type: object
       additionalProperties: false

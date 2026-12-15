@@ -452,9 +452,9 @@ await test('the approval queue and client management on real PostgreSQL', async 
     } while (after);
     assert.equal(new Set(seen).size, seen.length, 'no request twice');
     for (const id of made) assert.ok(seen.includes(id), 'every request is there');
-    // The longest wait first.
+    // The newest first (owner, 15 December 2026; it used to be the longest wait first).
     const times = (await waiting(boss.actor)).map((i) => i.createdAt);
-    assert.deepEqual(times, [...times].sort());
+    assert.deepEqual(times, [...times].sort().reverse());
   });
 
   await t.test('another agency never sees these requests or clients', async () => {

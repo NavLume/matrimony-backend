@@ -178,10 +178,12 @@ export const DEFAULT_EXPLORE: ExploreSettings = {
     {
       key: 'education',
       visible: true,
-      keywords: ['phd', 'masters', 'bachelors', 'diploma', 'hsc'].map((value) => ({
-        field: 'degree' as const,
-        value,
-      })),
+      keywords: ['phd', 'masters', 'medical', 'engineering', 'bachelors', 'diploma', 'hsc'].map(
+        (value) => ({
+          field: 'degree' as const,
+          value,
+        }),
+      ),
     },
     {
       key: 'place',

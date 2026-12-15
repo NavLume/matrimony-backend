@@ -22,6 +22,7 @@ export function mapCandidate(value: unknown, today: Date): CandidateItem {
     forward: row.criteria.forward,
     reverse: row.criteria.reverse,
     proposedAt: row.proposed_at.toISOString(),
+    handPicked: row.hand_picked === true,
     pass: row.passed_at
       ? {
           at: row.passed_at.toISOString(),

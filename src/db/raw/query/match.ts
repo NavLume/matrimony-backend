@@ -110,6 +110,7 @@ export const matchQueries = {
        x.id AS connection_id, x.status AS connection_status,
        (x.sender_profile_id = $2) AS connection_sent,
        (x.sender_contact_consent_at IS NOT NULL) AS from_shared, (x.recipient_contact_consent_at IS NOT NULL) AS to_shared,
+       (x.sender_contact_via_adviser IS TRUE) AS from_via_adviser, (x.recipient_contact_via_adviser IS TRUE) AS to_via_adviser,
        (m.verified_at IS NOT NULL) AS verified, m.verified_checks, m.managed_for, m.service_mode${selectionFor(visible)}
   FROM matrimony.member_profiles m
   LEFT JOIN matrimony.interests x ON x.agency_id = m.agency_id
@@ -119,7 +120,8 @@ export const matchQueries = {
  WHERE ${VIEWABLE}`,
 
   // $1 agency, $2 client, $3 the other person. Everything the other person saved apart from contact and
-  // address, but only while a connection between the two is accepted.
+  // address, for anyone the client may look at (released to them, asking them, or connected; 15 December 2026:
+  // a released profile shows the full biodata, since release already needs the client's first payment).
   fullDetails: `SELECT m.weight_kg, m.complexion_code, m.blood_group, m.sect_code, m.country_code, m.current_city,
        m.institution_name, m.field_of_study, m.graduation_year, m.job_title, m.employer_name,
        m.father_name, m.father_occupation, m.mother_name, m.mother_occupation, m.sibling_count,
@@ -131,11 +133,7 @@ export const matchQueries = {
        p.smoking_codes, p.children_codes, p.relocation_codes
   FROM matrimony.member_profiles m
   LEFT JOIN matrimony.partner_preferences p ON p.agency_id = m.agency_id AND p.profile_id = m.id
- WHERE m.agency_id = $1 AND m.id = $3 AND m.status = 'active'
-   AND EXISTS (SELECT 1 FROM matrimony.interests x
-                WHERE x.agency_id = m.agency_id AND x.status = 'accepted'
-                  AND ((x.sender_profile_id = $2 AND x.recipient_profile_id = m.id)
-                    OR (x.sender_profile_id = m.id AND x.recipient_profile_id = $2)))`,
+ WHERE ${VIEWABLE}`,
 
   // $1 agency, $2 client profile, $3 candidate. Whether the client may look at this profile at all.
   viewable: `SELECT m.id FROM matrimony.member_profiles m WHERE ${VIEWABLE}`,

@@ -17,8 +17,8 @@ const QUEUE_KINDS = `r.kind IN ('initial_submission', 'field_update', 'photo_add
 const VISIBLE = `($4::uuid IS NULL OR p.assigned_agent_id = $4 OR p.assigned_agent_id IS NULL)`;
 
 /**
- * One page of the queue. Waiting requests are oldest first (the longest wait is served first);
- * decided ones are newest first. $1 agency, $2 status, $3 kind or null, $4 viewer, $5 and $6 the
+ * One page of the queue, newest first in every tab (owner, 15 December 2026; waiting requests used
+ * to be oldest first). $1 agency, $2 status, $3 kind or null, $4 viewer, $5 and $6 the
  * position after which to continue (both null for the first page), $7 how many to fetch.
  */
 // A CV waiting for a decision is listed beside the requests, with its own kind. Its states map

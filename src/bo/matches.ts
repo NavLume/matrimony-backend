@@ -159,6 +159,10 @@ export interface ConnectionLink extends ConnectionSummary {
   iShared: boolean;
   /** The other person has shared theirs with the viewer. */
   theyShared: boolean;
+  /** The viewer chose to talk through their adviser instead of sharing contact on acceptance. */
+  iUseAdviser: boolean;
+  /** The other person chose to talk through their adviser instead of sharing contact on acceptance. */
+  theyUseAdviser: boolean;
 }
 
 /** What another person chose to share, once a connection is accepted. Never the permanent address. */

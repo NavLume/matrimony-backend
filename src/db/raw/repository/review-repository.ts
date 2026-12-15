@@ -29,7 +29,8 @@ export class ReviewRepository {
     },
     viewer: string | null,
   ): Promise<QueueItem[]> {
-    const direction = query.status === 'pending' ? 'ASC' : 'DESC';
+    // Newest first in every tab, waiting ones too (owner, 15 December 2026: the latest on top).
+    const direction = 'DESC';
     const result = await tx.query(listQuery(direction), [
       agencyId,
       query.status,

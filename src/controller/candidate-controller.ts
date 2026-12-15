@@ -1,10 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { candidateListQuerySchema, passInputSchema } from '../bo/candidate.js';
+import { browseQuerySchema } from '../bo/candidate-browse.js';
 import { fitCountQuerySchema } from '../bo/fit-count.js';
 import { readinessOverrideSchema } from '../bo/readiness.js';
 import { candidateIdsSchema, settingsInputSchema } from '../bo/release.js';
 import {
+  browseResponse,
   candidateListResponse,
   generationResponse,
   outcomeResponse,
@@ -26,6 +28,8 @@ export function registerCandidateController(
   candidates: Pick<
     CandidateService,
     | 'generate'
+    | 'browse'
+    | 'pick'
     | 'list'
     | 'settings'
     | 'saveSettings'
@@ -84,6 +88,22 @@ export function registerCandidateController(
       outcomeResponse(
         await candidates.release(actor(req), id(req), candidateIdsSchema.parse(req.body), req.id),
       ),
+  );
+
+  // Every published profile, past the client's preferences, for staff to choose from by hand (15 December 2026).
+  app.get(
+    '/api/v1/staff/clients/:profileId/candidates/browse',
+    { config: staffOnly },
+    async (req) =>
+      browseResponse(
+        await candidates.browse(actor(req), id(req), browseQuerySchema.parse(req.query)),
+      ),
+  );
+
+  app.post('/api/v1/staff/clients/:profileId/candidates/pick', { config: staffOnly }, async (req) =>
+    outcomeResponse(
+      await candidates.pick(actor(req), id(req), candidateIdsSchema.parse(req.body), req.id),
+    ),
   );
 
   app.post(

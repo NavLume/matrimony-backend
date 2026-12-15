@@ -29,8 +29,24 @@ export const BLOOD_GROUPS = [
 export const RELIGIONS = ['islam', 'hinduism', 'buddhism', 'christianity', 'other'] as const;
 export const SECTS = ['sunni', 'shia', 'other'] as const;
 
-/** Lowest to highest. */
-export const EDUCATION_LEVELS = ['ssc', 'hsc', 'diploma', 'bachelors', 'masters', 'phd'] as const;
+/**
+ * Lowest to highest: a "lowest education" preference takes this level and everything after it.
+ * The professional degrees (engineering, medical) sit between a bachelor's and a master's, so
+ * "at least a bachelor's" includes them. New codes may only be inserted at their rank; stored
+ * answers keep their meaning because codes are never renamed.
+ */
+export const EDUCATION_LEVELS = [
+  'below_ssc',
+  'ssc',
+  'hsc',
+  'diploma',
+  'bachelors',
+  'engineering',
+  'medical',
+  'masters',
+  'mphil',
+  'phd',
+] as const;
 export const DEGREES = [...EDUCATION_LEVELS, 'other'] as const;
 
 export const OCCUPATIONS = [

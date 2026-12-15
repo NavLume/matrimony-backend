@@ -182,6 +182,8 @@ async function setup(
       passedOwn: record('candidates.passedOwn', []),
       fitCount: record('candidates.fitCount', null),
       unpass: record('candidates.unpass', undefined),
+      browse: record('candidates.browse', { items: [], total: 0, page: 1, pageSize: 20, room: 50 }),
+      pick: record('candidates.pick', { done: [], skipped: [] }),
     },
     matches: unusedMatches,
     connections: unusedConnections,
@@ -279,6 +281,13 @@ const ROUTES: [string, string, unknown, ('admin' | 'agent')[]][] = [
     { candidateIds: [ID] },
     ['admin', 'agent'],
   ],
+  ['GET', `/api/v1/staff/clients/${ID}/candidates/browse`, undefined, ['admin', 'agent']],
+  [
+    'POST',
+    `/api/v1/staff/clients/${ID}/candidates/pick`,
+    { candidateIds: [ID] },
+    ['admin', 'agent'],
+  ],
 ];
 
 await test('members cannot reach any staff route, and nobody can without signing in', async (t) => {
@@ -321,6 +330,41 @@ await test('a candidate list takes a state and a size, and refuses nonsense', as
   }
   assert.equal((await call('GET', '/api/v1/staff/clients/not-an-id/candidates')).statusCode, 400);
   assert.equal(calls.length, 2);
+});
+
+await test('the search of every profile takes its filters, pages and refuses nonsense', async (t) => {
+  const { app, call, calls } = await setup('agent');
+  t.after(() => app.close());
+  const res = await call(
+    'GET',
+    `/api/v1/staff/clients/${ID}/candidates/browse?q=rahim&ageMin=25&ageMax=35&religion=islam&education=masters&show=all&sort=newest&page=2`,
+  );
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(Object.keys(res.json()).sort(), ['items', 'page', 'pageSize', 'room', 'total']);
+  const query = calls[0]?.args[1] as Record<string, unknown>;
+  assert.equal(query.ageMin, 25);
+  assert.equal(query.show, 'all');
+  assert.equal(query.page, 2);
+  for (const bad of [
+    'religion=x',
+    'ageMin=10',
+    'ageMin=40&ageMax=30',
+    'page=0',
+    'sort=x',
+    'extra=1',
+  ]) {
+    assert.equal(
+      (await call('GET', `/api/v1/staff/clients/${ID}/candidates/browse?${bad}`)).statusCode,
+      400,
+      bad,
+    );
+  }
+  assert.equal(
+    (await call('POST', `/api/v1/staff/clients/${ID}/candidates/pick`, { candidateIds: [] }))
+      .statusCode,
+    400,
+  );
+  assert.equal(calls.length, 1);
 });
 
 await test('the fit count is a number for members, takes the five quick answers, and refuses the rest', async (t) => {

@@ -59,8 +59,9 @@ const REMINDER_BATCH = 100;
  *   withdrawn request can be asked again.
  * - The person asked is told in their inbox. A client managed by an agent has no login, so the agent
  *   is told, and answers for them from the client's page.
- * - Contact details stay private. After acceptance each side may share theirs with the other, and
- *   only that side can say so.
+ * - Contact details stay private until both sides say yes. Accepting shares both sides' details at once
+ *   (15 December 2026), except a side who chose to talk through their adviser (asked when sending and when
+ *   answering); that side may still share later, and only that side can say so.
  * - Both profiles are locked in a fixed order while a request is made or answered, so two people
  *   asking each other at the same moment cannot create two connections or deadlock.
  * - Every change is an event in the same transaction.
@@ -77,6 +78,7 @@ export class ConnectionService {
     candidateId: string,
     correlationId: string,
     note: string | null = null,
+    viaAdviser = false,
   ): Promise<SendResult> {
     this.requireMember(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
@@ -95,7 +97,15 @@ export class ConnectionService {
         them.serviceMode === 'assisted' ? 'pending' : 'in_review';
       const existing = await unit.pair(actor.agencyId, me.id, them.id);
       if (!existing) {
-        const id = await unit.insert(actor.agencyId, me.id, them.id, actor.accountId, start, note);
+        const id = await unit.insert(
+          actor.agencyId,
+          me.id,
+          them.id,
+          actor.accountId,
+          start,
+          note,
+          viaAdviser,
+        );
         await this.announce(unit, actor.agencyId, start, id, them, me);
         await this.tellAskerAgent(unit, actor.agencyId, id, me, them);
         await unit.appendEvent(this.event('interest.requested', actor, id, correlationId));
@@ -114,6 +124,7 @@ export class ConnectionService {
           actor.accountId,
           start,
           note,
+          viaAdviser,
         );
         await this.announce(unit, actor.agencyId, start, existing.id, them, me);
         await this.tellAskerAgent(unit, actor.agencyId, existing.id, me, them);
@@ -128,8 +139,16 @@ export class ConnectionService {
       if (existing.status === 'in_review') {
         return { outcome: 'unchanged', connectionId: existing.id, status: 'in_review' };
       }
-      // Pending from them: their request to me and mine to them meet, which is an accepted connection.
-      await unit.respond(actor.agencyId, existing.id, 'accepted', actor.accountId);
+      // Pending from them: their request to me and mine to them meet, which is an accepted connection
+      // (contact shared as for any acceptance, with my adviser choice as the person answering).
+      await unit.respond(
+        actor.agencyId,
+        existing.id,
+        'accepted',
+        actor.accountId,
+        null,
+        viaAdviser,
+      );
       await unit.releaseBoth(
         actor.agencyId,
         existing.fromProfileId,
@@ -150,11 +169,21 @@ export class ConnectionService {
     accept: boolean,
     correlationId: string,
     reason?: DeclineReason,
+    viaAdviser = false,
   ): Promise<void> {
     this.requireMember(actor);
     await this.db.inTransaction(actor.agencyId, async (unit) => {
       const own = await this.publishedOwn(unit, actor);
-      await this.decide(unit, actor, own.id, connectionId, accept, correlationId, reason);
+      await this.decide(
+        unit,
+        actor,
+        own.id,
+        connectionId,
+        accept,
+        correlationId,
+        reason,
+        viaAdviser,
+      );
     });
   }
 
@@ -312,11 +341,21 @@ export class ConnectionService {
     accept: boolean,
     correlationId: string,
     reason?: DeclineReason,
+    viaAdviser = false,
   ): Promise<void> {
     this.requireStaff(actor);
     await this.db.inTransaction(actor.agencyId, async (unit) => {
       await this.managed(unit, actor, clientId, false);
-      await this.decide(unit, actor, clientId, connectionId, accept, correlationId, reason);
+      await this.decide(
+        unit,
+        actor,
+        clientId,
+        connectionId,
+        accept,
+        correlationId,
+        reason,
+        viaAdviser,
+      );
     });
   }
 
@@ -503,6 +542,7 @@ export class ConnectionService {
     accept: boolean,
     correlationId: string,
     reason?: DeclineReason,
+    viaAdviser = false,
   ) {
     const { connection, profiles } = await this.lockedParty(
       unit,
@@ -519,6 +559,7 @@ export class ConnectionService {
         accept ? 'accepted' : 'declined',
         actor.accountId,
         accept ? null : (reason ?? null),
+        accept && viaAdviser,
       ))
     ) {
       throw new AppError(409, 'CONNECTION_NOT_PENDING');

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pino } from 'pino';
 import type { ProposalRow } from '../src/bo/candidate.js';
+import { browseQuerySchema, filtersOf, type BrowseFilters } from '../src/bo/candidate-browse.js';
 import { profileInputSchema } from '../src/bo/profile.js';
 import type { ProfileRecord } from '../src/bo/profile-state.js';
 import type { CandidateUnit } from '../src/db/service/candidate-db-service.js';
@@ -60,6 +61,8 @@ function fake(
   standing?: { agreementRecorded: boolean; feePaid: boolean; verified: boolean },
 ) {
   const saved: ProposalRow[][] = [];
+  const picked: ProposalRow[][] = [];
+  const browsed: BrowseFilters[] = [];
   const asked: { gender: string; limit: number }[] = [];
   const job = { claimed: false };
   const unit: CandidateUnit = {
@@ -72,6 +75,23 @@ function fake(
     fitPool: async () => pool,
     saveProposals: async (_a, _c, rows) => {
       saved.push([...rows]);
+    },
+    browse: async (_a, _c, _g, filters) => {
+      browsed.push(filters);
+      return pool.map((person, i) => ({
+        record: person,
+        ready: i !== 1,
+        verified: true,
+        hasPhoto: false,
+        state: i === 2 ? ('released' as const) : null,
+        handPicked: false,
+        passedAt: null,
+      }));
+    },
+    pickable: async (_a, _c, _g, ids) => pool.filter((person) => ids.includes(person.id)),
+    handPick: async (_a, _c, rows) => {
+      picked.push([...rows]);
+      return rows.map((row) => row.candidateId);
     },
     list: async () => [],
     settings: async () => null,
@@ -104,7 +124,7 @@ function fake(
     pino({ level: 'silent' }),
     () => today,
   );
-  return { service, saved, asked };
+  return { service, saved, asked, picked, browsed };
 }
 
 const doctorWoman = { gender: 'female', professionCode: 'doctor', dateOfBirth: '1998-01-01' };
@@ -331,4 +351,74 @@ await test('the fit count is for members only and has nothing to count without a
   assert.equal(await fake(null, []).service.fitCount(member, {}), null);
   const noGender = record({ dateOfBirth: '1992-01-01' });
   assert.equal(await fake(noGender, []).service.fitCount(member, {}), null);
+});
+
+await test('staff search every published profile: best fit first, with what blocks a pick', async () => {
+  const client = record(clientMan, { professionCodes: ['doctor'] });
+  const engineer = record({
+    gender: 'female',
+    professionCode: 'engineer',
+    dateOfBirth: '1998-01-01',
+  });
+  const notReady = record(doctorWoman);
+  const shown = record(doctorWoman);
+  const doctor = record(doctorWoman);
+  const { service, browsed } = fake(client, [engineer, notReady, shown, doctor]);
+  const page = await service.browse(agent, client.id, browseQuerySchema.parse({}));
+  assert.equal(page.total, 4);
+  assert.equal(page.room, 50);
+  // The doctors meet the client's wish, so they come before the engineer, newest first among equals.
+  assert.equal(page.items.at(-1)?.candidateId, engineer.id);
+  const byId = new Map(page.items.map((item) => [item.candidateId, item]));
+  assert.equal(byId.get(notReady.id)?.blocked, 'not_ready');
+  assert.equal(byId.get(shown.id)?.blocked, 'released');
+  assert.equal(byId.get(doctor.id)?.blocked, null);
+  assert.equal(browsed[0]?.readyOnly, true);
+
+  const stranger: ProfileActor = { ...agent, accountId: '55555555-5555-4555-8555-555555555555' };
+  await assert.rejects(
+    service.browse(stranger, client.id, browseQuerySchema.parse({})),
+    (e) => e instanceof AppError && e.status === 404,
+  );
+  await assert.rejects(
+    service.browse(member, client.id, browseQuerySchema.parse({})),
+    (e) => e instanceof AppError && e.status === 403,
+  );
+});
+
+await test('the search reads a member code, escapes a name and widens a minimum education', () => {
+  const byCode = filtersOf(browseQuerySchema.parse({ q: ' m1234567 ' }));
+  assert.equal(byCode.memberCode, 'M1234567');
+  assert.equal(byCode.nameLike, null);
+  const byName = filtersOf(browseQuerySchema.parse({ q: '50%_rahim', show: 'all' }));
+  assert.equal(byName.nameLike, '50\\%\\_rahim');
+  assert.equal(byName.readyOnly, false);
+  const education = filtersOf(browseQuerySchema.parse({ education: 'masters' }));
+  assert.deepEqual(education.educationLevels, ['masters', 'mphil', 'phd']);
+  assert.throws(() => browseQuerySchema.parse({ ageMin: '40', ageMax: '30' }));
+  assert.throws(() => browseQuerySchema.parse({ religion: 'unknown' }));
+  assert.equal(browseQuerySchema.parse({ ageMin: '', district: '' }).ageMin, undefined);
+});
+
+await test('a hand pick releases the chosen people with their fit, within the cap, once the client is ready', async () => {
+  const client = record(clientMan);
+  const a = record(doctorWoman);
+  const b = record(doctorWoman);
+  const ready = fake(client, [a, b]);
+  const outcome = await ready.service.pick(
+    agent,
+    client.id,
+    { candidateIds: [a.id, '99999999-9999-4999-8999-999999999999'] },
+    'c1',
+  );
+  assert.deepEqual(outcome.done, [a.id]);
+  assert.deepEqual(outcome.skipped, ['99999999-9999-4999-8999-999999999999']);
+  assert.equal(ready.picked[0]?.[0]?.candidateId, a.id);
+
+  const unpaid = fake(client, [a], { agreementRecorded: true, feePaid: false, verified: true });
+  await assert.rejects(
+    unpaid.service.pick(agent, client.id, { candidateIds: [a.id] }, 'c2'),
+    (e) => e instanceof AppError && e.code === 'MATCHING_NOT_READY',
+  );
+  assert.equal(unpaid.picked.length, 0);
 });

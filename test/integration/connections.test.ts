@@ -7,6 +7,7 @@ import { migrate } from '../../scripts/migrate.js';
 import { clientInputSchema } from '../../src/bo/client.js';
 import { connectionListQuerySchema, notificationQuerySchema } from '../../src/bo/connection.js';
 import { matchQuerySchema } from '../../src/bo/matches.js';
+import { browseQuerySchema } from '../../src/bo/candidate-browse.js';
 import { profileInputSchema } from '../../src/bo/profile.js';
 import { Database } from '../../src/db/config/database.js';
 import { CandidateRepository } from '../../src/db/raw/repository/candidate-repository.js';
@@ -220,8 +221,8 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
   const orphan = await assisted('Olive Client', 'female', null);
   // A request now waits for review. Most of what these tests check begins once an admin has approved it,
   // so `ask` sends the request and approves it; the review itself is tested on its own further down.
-  const ask = async (actor: ProfileActor, to: string) => {
-    const sent = await connections.send(actor, to, 'c');
+  const ask = async (actor: ProfileActor, to: string, viaAdviser = false) => {
+    const sent = await connections.send(actor, to, 'c', null, viaAdviser);
     if (sent.outcome === 'requested' && sent.status === 'in_review') {
       await connections.review(boss.actor, sent.connectionId, true, 'c');
       return { ...sent, status: 'pending' as const };
@@ -238,7 +239,8 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
     // only this request counts below.
     await connections.markRead(m1.actor, null);
     await connections.markRead(m2.actor, null);
-    const sent = await ask(m1.actor, m2.profileId);
+    // Both sides choose the adviser here, so the contact-sharing steps below start from nothing shared.
+    const sent = await ask(m1.actor, m2.profileId, true);
     assert.equal(sent.outcome, 'requested');
     const again = await ask(m1.actor, m2.profileId);
     assert.deepEqual([again.outcome, again.connectionId], ['unchanged', sent.connectionId]);
@@ -316,7 +318,7 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       connections.respond(m1.actor, id, true, 'c'),
       refused(404, 'CONNECTION_NOT_FOUND'),
     );
-    await connections.respond(m2.actor, id, true, 'c');
+    await connections.respond(m2.actor, id, true, 'c', undefined, true);
     await assert.rejects(
       connections.respond(m2.actor, id, false, 'c'),
       refused(409, 'CONNECTION_NOT_PENDING'),
@@ -403,6 +405,36 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       const seenByM1 = await matches.detail(m1.actor, m2.profileId);
       assert.equal(seenByM1.contact?.phone, '+8801711111111');
       assert.equal(JSON.stringify(seenByM1).includes('SECRET'), false);
+    },
+  );
+
+  await t.test(
+    'accepting shares both contacts at once, a side who chose the adviser excepted, and the biodata opens on release',
+    async () => {
+      const a = await member('Accept Abir', 'male');
+      const b = await member('Accept Bithi', 'female');
+      await release(a.profileId, b.profileId);
+      // Released, not connected: the full biodata is there, contact is not.
+      const before = await matches.detail(a.actor, b.profileId);
+      assert.notEqual(before.details, null);
+      assert.equal(before.contact, null);
+      const sent = await ask(a.actor, b.profileId);
+      await connections.respond(b.actor, sent.connectionId, true, 'c');
+      const seenByA = await matches.detail(a.actor, b.profileId);
+      const seenByB = await matches.detail(b.actor, a.profileId);
+      assert.notEqual(seenByA.contact, null);
+      assert.notEqual(seenByB.contact, null);
+      assert.deepEqual([seenByA.connection?.iShared, seenByA.connection?.theyShared], [true, true]);
+
+      const c = await member('Adviser Chayan', 'male');
+      const d = await member('Adviser Dola', 'female');
+      await release(c.profileId, d.profileId);
+      const asked = await ask(c.actor, d.profileId);
+      await connections.respond(d.actor, asked.connectionId, true, 'c', undefined, true);
+      const seenByC = await matches.detail(c.actor, d.profileId);
+      assert.equal(seenByC.contact, null, 'D chose the adviser: their contact stays closed');
+      assert.equal(seenByC.connection?.theyUseAdviser, true);
+      assert.notEqual((await matches.detail(d.actor, c.profileId)).contact, null);
     },
   );
 
@@ -832,7 +864,8 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
         refused(404, 'CONNECTION_NOT_FOUND'),
       );
 
-      await connections.staffRespond(abir.actor, z, connectionId, true, 'c');
+      // Staff accept for her choosing the adviser, so her contact waits for staff to share it.
+      await connections.staffRespond(abir.actor, z, connectionId, true, 'c', undefined, true);
       assert.equal((await connectionRows(m1.profileId, z))[0].status, 'accepted');
       assert.ok(
         (await interestLines(m1.actor, inbox())).items.some(
@@ -1033,6 +1066,86 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
         )
       ).rows;
       assert.deepEqual([row.state, row.pass_reason, row.passed_at], ['released', null, null]);
+    },
+  );
+
+  await t.test(
+    'staff search every profile and release by hand: marked, told once, never someone the client said no to',
+    async () => {
+      const me = await member('Hand Hasan', 'male');
+      const her = await member('Hand Hena', 'female');
+      const other = await member('Hand Hira', 'female');
+      // The search finds her by her member code, with no proposal yet, and she may be picked.
+      const code = (
+        await admin.query(`SELECT member_code FROM matrimony.member_profiles WHERE id = $1`, [
+          her.profileId,
+        ])
+      ).rows[0].member_code as string;
+      const found = await candidates.browse(
+        boss.actor,
+        me.profileId,
+        browseQuerySchema.parse({ q: code.toLowerCase() }),
+      );
+      assert.deepEqual(
+        found.items.map((i) => [i.candidateId, i.blocked]),
+        [[her.profileId, null]],
+      );
+      // Other agencies and the same gender never show.
+      const all = await candidates.browse(
+        boss.actor,
+        me.profileId,
+        browseQuerySchema.parse({ show: 'all' }),
+      );
+      assert.ok(all.items.every((i) => i.candidateId !== me.profileId));
+
+      const outcome = await candidates.pick(
+        boss.actor,
+        me.profileId,
+        { candidateIds: [her.profileId] },
+        'c',
+      );
+      assert.deepEqual(outcome.done, [her.profileId]);
+      const [row] = (
+        await admin.query(
+          `SELECT state, hand_picked, decided_by FROM matrimony.client_candidates
+          WHERE client_profile_id = $1 AND candidate_profile_id = $2`,
+          [me.profileId, her.profileId],
+        )
+      ).rows;
+      assert.deepEqual([row.state, row.hand_picked, row.decided_by], ['released', true, boss.id]);
+      const told = await admin.query(
+        `SELECT count(*)::int AS n FROM matrimony.notifications
+          WHERE template_key = 'candidates.released' AND payload->>'forProfileId' = $1`,
+        [me.profileId],
+      );
+      assert.equal(told.rows[0].n, 1);
+      // Picking her again does nothing; the search now says she is already in the window.
+      assert.deepEqual(
+        (await candidates.pick(boss.actor, me.profileId, { candidateIds: [her.profileId] }, 'c'))
+          .done,
+        [],
+      );
+      const after = await candidates.browse(
+        boss.actor,
+        me.profileId,
+        browseQuerySchema.parse({ q: code }),
+      );
+      assert.equal(after.items[0]?.blocked, 'released');
+
+      // Someone the client said no to never comes back by hand; a plain removal by staff may be undone.
+      await candidates.passOwn(me.actor, her.profileId, {}, 'c');
+      assert.deepEqual(
+        (await candidates.pick(boss.actor, me.profileId, { candidateIds: [her.profileId] }, 'c'))
+          .done,
+        [],
+      );
+      await release(me.profileId, other.profileId);
+      await candidates.remove(boss.actor, me.profileId, { candidateIds: [other.profileId] }, 'c');
+      assert.deepEqual(
+        (await candidates.pick(boss.actor, me.profileId, { candidateIds: [other.profileId] }, 'c'))
+          .done,
+        [other.profileId],
+      );
     },
   );
 });

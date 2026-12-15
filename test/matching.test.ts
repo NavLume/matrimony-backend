@@ -86,6 +86,11 @@ await test('ordered lists: a minimum education and an income range', () => {
     education: 'unmet',
     income: 'unmet',
   });
+  // The professional degrees rank above a bachelor's; "below SSC" ranks under everything.
+  assert.deepEqual(check({ highestDegreeCode: 'engineering' }).education, 'met');
+  assert.deepEqual(check({ highestDegreeCode: 'medical' }).education, 'met');
+  assert.deepEqual(check({ highestDegreeCode: 'mphil' }).education, 'met');
+  assert.deepEqual(check({ highestDegreeCode: 'below_ssc' }).education, 'unmet');
   // "other" is a degree that cannot be ranked, so it is unknown rather than unmet.
   assert.deepEqual(check({ highestDegreeCode: 'other' }), {
     education: 'unknown',

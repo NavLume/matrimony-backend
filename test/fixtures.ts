@@ -80,6 +80,8 @@ export const unusedClients = {
 /** A candidate service that must not be reached, for tests about other routes. */
 export const unusedCandidates = {
   generate: unused,
+  browse: unused,
+  pick: unused,
   list: unused,
   settings: unused,
   saveSettings: unused,

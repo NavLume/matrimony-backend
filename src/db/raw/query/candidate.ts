@@ -39,6 +39,66 @@ export const candidateQueries = {
 
   clientRead: `${WITH_PREFERENCES} WHERE m.agency_id = $1 AND m.id = $2`,
 
+  // $1 agency, $2 client, $3 the client's gender, $4 limit, then filters each null when not used: $5 member code,
+  // $6 name text (already escaped for LIKE), $7 youngest age, $8 oldest age, $9 religion, $10 district, $11 marital
+  // status, $12 profession, $13 education levels allowed, $14 only people who may be shown now. Every published profile
+  // of the other gender for staff picking by hand (owner, 15 December 2026), with where it stands for this client.
+  // Scored in memory like the pool; newest first so the bound keeps the newest people.
+  browse: `SELECT p.*, ${CANDIDATE_READY} AS ready, m.verified_at IS NOT NULL AS verified,
+        EXISTS (SELECT 1 FROM matrimony.profile_photos ph
+                 WHERE ph.agency_id = m.agency_id AND ph.profile_id = m.id AND ph.status = 'published') AS has_photo,
+        c.state AS candidate_state, COALESCE(c.hand_picked, false) AS hand_picked,
+        to_char(c.passed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS passed_at_text
+ FROM (${WITH_PREFERENCES}
+        WHERE m.agency_id = $1 AND m.status = 'active' AND m.id <> $2
+          AND m.gender IS NOT NULL AND m.gender <> $3
+          AND ($5::text IS NULL OR m.member_code = $5)
+          AND ($6::text IS NULL OR m.full_name ILIKE '%' || $6 || '%')
+          AND ($7::int IS NULL OR m.date_of_birth <= (current_date - make_interval(years => $7)))
+          AND ($8::int IS NULL OR m.date_of_birth > (current_date - make_interval(years => $8 + 1)))
+          AND ($9::text IS NULL OR m.religion_code = $9)
+          AND ($10::text IS NULL OR m.current_district_code = $10)
+          AND ($11::text IS NULL OR m.marital_status = $11)
+          AND ($12::text IS NULL OR m.profession_code = $12)
+          AND ($13::text[] IS NULL OR m.highest_degree_code = ANY($13::text[]))
+          AND (NOT $14::boolean OR ${CANDIDATE_READY})
+        ORDER BY m.created_at DESC, m.id
+        LIMIT $4) p
+ JOIN matrimony.member_profiles m ON m.agency_id = $1 AND m.id = p.id
+ LEFT JOIN matrimony.client_candidates c
+   ON c.agency_id = $1 AND c.client_profile_id = $2 AND c.candidate_profile_id = p.id`,
+
+  // $1 agency, $2 client, $3 the client's gender, $4 candidates. Those of the asked-for people staff may release by
+  // hand now: published, the other gender, ready themselves, not already in the window, and never one the client said
+  // no to (a pass, or a removal after a pass). A plain removal by staff may be undone this way: staff chose again.
+  pickable: `${WITH_PREFERENCES}
+ WHERE m.agency_id = $1 AND m.status = 'active' AND m.id <> $2
+   AND m.gender IS NOT NULL AND m.gender <> $3
+   AND m.id = ANY($4::uuid[])
+   AND ${CANDIDATE_READY}
+   AND NOT EXISTS (
+     SELECT 1 FROM matrimony.client_candidates c
+      WHERE c.agency_id = m.agency_id AND c.client_profile_id = $2 AND c.candidate_profile_id = m.id
+        AND (c.state IN ('released', 'passed') OR c.passed_at IS NOT NULL))
+ FOR SHARE OF m`,
+
+  // $1 agency, $2 client, $3 who, then parallel arrays: candidate ids, met, unmet, unknown, criteria (jsonb).
+  // Straight into the window, marked as the agent's own pick. Only a row that is new, proposed, lapsed or removed
+  // (with no pass) moves, so a concurrent release or pass is never overwritten.
+  handPick: `INSERT INTO matrimony.client_candidates
+   (agency_id, client_profile_id, candidate_profile_id, state, met_count, unmet_count, unknown_count, criteria,
+    decided_by, decided_at, hand_picked)
+ SELECT $1::uuid, $2::uuid, t.candidate, 'released', t.met, t.unmet, t.unknown, t.criteria, $3::uuid, now(), true
+   FROM unnest($4::uuid[], $5::int[], $6::int[], $7::int[], $8::jsonb[])
+     AS t(candidate, met, unmet, unknown, criteria)
+ ON CONFLICT (agency_id, client_profile_id, candidate_profile_id) DO UPDATE
+   SET state = 'released', met_count = EXCLUDED.met_count, unmet_count = EXCLUDED.unmet_count,
+       unknown_count = EXCLUDED.unknown_count, criteria = EXCLUDED.criteria, decided_by = EXCLUDED.decided_by,
+       decided_at = now(), hand_picked = true, updated_at = now()
+ WHERE matrimony.client_candidates.state IN ('proposed', 'lapsed', 'removed')
+   AND matrimony.client_candidates.passed_at IS NULL
+ RETURNING candidate_profile_id AS id`,
+
   // $1 agency, $2 client, $3 the client's gender, $4 limit. Published profiles of the other gender
   // that staff have not already released or removed for this client.
   pool: `${WITH_PREFERENCES}
@@ -83,7 +143,7 @@ export const candidateQueries = {
         m.profession_code, m.occupation_code, m.current_district_code, m.religion_code,
         m.marital_status, m.status AS profile_status,
         x.status AS connection_status,
-        c.pass_reason, c.passed_at, c.passed_by_client, pb.display_name AS passed_by_name,
+        c.pass_reason, c.passed_at, c.passed_by_client, pb.display_name AS passed_by_name, c.hand_picked,
         CASE WHEN x.sender_profile_id = c.client_profile_id THEN 'sent' ELSE 'received' END AS connection_direction
    FROM matrimony.client_candidates c
    JOIN matrimony.member_profiles m ON m.agency_id = c.agency_id AND m.id = c.candidate_profile_id

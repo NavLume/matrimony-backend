@@ -33,4 +33,5 @@ export const candidateRow = z.object({
   passed_at: z.date().nullable().optional(),
   passed_by_client: z.boolean().nullable().optional(),
   passed_by_name: z.string().nullable().optional(),
+  hand_picked: z.boolean().optional(),
 });

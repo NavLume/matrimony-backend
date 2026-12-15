@@ -88,7 +88,13 @@ type Notice = { to: string; kind: string; forProfile: string; about: string };
 function fake(window: [string, string][] = [[PROFILE.me, PROFILE.them]]) {
   const connections = new Map<
     string,
-    ConnectionRecord & { by: string; note: string | null; reminders: number; due?: boolean }
+    ConnectionRecord & {
+      by: string;
+      note: string | null;
+      reminders: number;
+      due?: boolean;
+      fromVia?: boolean;
+    }
   >();
   const notices: Notice[] = [];
   const reasons: (string | null | undefined)[] = [];
@@ -124,6 +130,7 @@ function fake(window: [string, string][] = [[PROFILE.me, PROFILE.them]]) {
       by: string,
       status: 'in_review' | 'pending',
       note: string | null,
+      viaAdviser = false,
     ) => {
       counter += 1;
       const cid = id(1000 + counter);
@@ -137,6 +144,7 @@ function fake(window: [string, string][] = [[PROFILE.me, PROFILE.them]]) {
         by,
         note,
         reminders: 0,
+        fromVia: viaAdviser,
       });
       return cid;
     },
@@ -237,10 +245,16 @@ function fake(window: [string, string][] = [[PROFILE.me, PROFILE.them]]) {
       status: 'accepted' | 'declined',
       _by: string,
       reason?: string | null,
+      viaAdviser = false,
     ) => {
       const c = connections.get(cid);
       if (!c || c.status !== 'pending') return false;
       c.status = status;
+      // As the SQL does: an acceptance shares both sides, except a side who chose the adviser.
+      if (status === 'accepted') {
+        if (!viaAdviser) c.toShared = true;
+        if (c.fromVia === false) c.fromShared = true;
+      }
       reasons.push(reason);
       return true;
     },
@@ -488,15 +502,19 @@ await test('a request can be withdrawn by the asker only, and asked again by eit
   assert.equal(t.connections.get(connectionId)?.fromProfileId, PROFILE.them);
 });
 
-await test('contact is shared only inside an accepted connection, and only by one side at a time', async () => {
+await test('a side who chose the adviser may still share by hand, only inside an accepted connection', async () => {
   const t = fake();
-  const { connectionId } = await t.service.send(me, PROFILE.them, 'c');
+  const { connectionId } = await t.service.send(me, PROFILE.them, 'c', null, true);
   await assert.rejects(
     t.service.shareContact(me, connectionId, 'c'),
     refused(409, 'CONNECTION_NOT_ACCEPTED'),
   );
   await t.service.review(admin, connectionId, true, 'c');
-  await t.service.respond(them, connectionId, true, 'c');
+  await t.service.respond(them, connectionId, true, 'c', undefined, true);
+  assert.deepEqual(
+    [t.connections.get(connectionId)!.fromShared, t.connections.get(connectionId)!.toShared],
+    [false, false],
+  );
   await t.service.shareContact(me, connectionId, 'c');
   const stored = t.connections.get(connectionId)!;
   assert.deepEqual([stored.fromShared, stored.toShared], [true, false]);
@@ -752,5 +770,44 @@ await test('a reason is only taken with a decline, and only from the pick-list',
   assert.equal(
     respondSchema.safeParse({ response: 'decline', reason: 'she is rude' }).success,
     false,
+  );
+});
+
+await test('accepting shares both sides contact at once, except a side who chose the adviser', async () => {
+  const t = fake();
+  const both = await t.service.send(me, PROFILE.them, 'c');
+  await t.service.review(admin, both.connectionId, true, 'c');
+  await t.service.respond(them, both.connectionId, true, 'c');
+  const c = t.connections.get(both.connectionId);
+  assert.equal(c?.fromShared, true);
+  assert.equal(c?.toShared, true);
+
+  const u = fake();
+  const adviser = await u.service.send(me, PROFILE.them, 'c', null, true);
+  await u.service.review(admin, adviser.connectionId, true, 'c');
+  await u.service.respond(them, adviser.connectionId, true, 'c', undefined, false);
+  assert.equal(u.connections.get(adviser.connectionId)?.fromShared, false);
+  assert.equal(u.connections.get(adviser.connectionId)?.toShared, true);
+
+  const v = fake();
+  const mine = await v.service.send(me, PROFILE.them, 'c');
+  await v.service.review(admin, mine.connectionId, true, 'c');
+  await v.service.respond(them, mine.connectionId, true, 'c', undefined, true);
+  assert.equal(v.connections.get(mine.connectionId)?.fromShared, true);
+  assert.equal(v.connections.get(mine.connectionId)?.toShared, false);
+});
+
+await test('the adviser choice is only taken with an accept', () => {
+  assert.equal(
+    respondSchema.safeParse({ response: 'accept', contactViaAdviser: true }).success,
+    true,
+  );
+  assert.equal(
+    respondSchema.safeParse({ response: 'decline', contactViaAdviser: true }).success,
+    false,
+  );
+  assert.equal(
+    respondSchema.safeParse({ response: 'decline', contactViaAdviser: false }).success,
+    true,
   );
 });

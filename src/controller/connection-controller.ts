@@ -68,7 +68,13 @@ export function registerConnectionController(
     sendResponse(
       await (async () => {
         const body = sendRequestSchema.parse(req.body);
-        return connections.send(actor(req), body.candidateId, req.id, body.note ?? null);
+        return connections.send(
+          actor(req),
+          body.candidateId,
+          req.id,
+          body.note ?? null,
+          body.contactViaAdviser === true,
+        );
       })(),
     ),
   );
@@ -90,6 +96,7 @@ export function registerConnectionController(
         body.response === 'accept',
         req.id,
         body.reason,
+        body.contactViaAdviser === true,
       );
       return reply.code(204).send();
     },
@@ -180,6 +187,7 @@ export function registerConnectionController(
         body.response === 'accept',
         req.id,
         body.reason,
+        body.contactViaAdviser === true,
       );
       return reply.code(204).send();
     },

@@ -28,6 +28,8 @@ export const profileDetailResponse = (detail: ProfileDetail) => ({
     direction: detail.connection.direction,
     iSharedContact: detail.connection.iShared,
     theySharedContact: detail.connection.theyShared,
+    iUseAdviser: detail.connection.iUseAdviser,
+    theyUseAdviser: detail.connection.theyUseAdviser,
   },
   contact: detail.contact && {
     name: detail.contact.name,

@@ -51,17 +51,19 @@ export const connectionQueries = {
   pair: `SELECT ${CONNECTION} FROM matrimony.interests WHERE ${BETWEEN}`,
   byId: `SELECT ${CONNECTION} FROM matrimony.interests WHERE agency_id = $1 AND id = $2`,
 
-  // $1 agency, $2 from, $3 to, $4 who, $5 where it starts (in_review or pending), $6 the note or null.
+  // $1 agency, $2 from, $3 to, $4 who, $5 where it starts (in_review or pending), $6 the note or null,
+  // $7 whether the asker wants to talk through their adviser instead of sharing contact on acceptance.
   insert: `INSERT INTO matrimony.interests (agency_id, sender_profile_id, recipient_profile_id, initiated_by_account_id,
-                                        status, note, review_started_at)
- VALUES ($1, $2, $3, $4, $5::text, $6::text, CASE WHEN $5::text = 'in_review' THEN now() END) RETURNING id`,
+                                        status, note, review_started_at, sender_contact_via_adviser)
+ VALUES ($1, $2, $3, $4, $5::text, $6::text, CASE WHEN $5::text = 'in_review' THEN now() END, $7::boolean) RETURNING id`,
 
   // A withdrawn request asked again, by either side. $1 agency, $2 interest, $3 from, $4 to, $5 who,
-  // $6 where it starts, $7 the note or null. The review and reminder history starts again too.
+  // $6 where it starts, $7 the note or null, $8 the asker's adviser choice. The review and reminder history starts again too.
   repend: `UPDATE matrimony.interests
    SET sender_profile_id = $3, recipient_profile_id = $4, status = $6::text, initiated_by_account_id = $5,
        note = $7::text, responded_by_account_id = NULL, responded_at = NULL, sender_contact_consent_at = NULL,
-       recipient_contact_consent_at = NULL, reviewed_by_account_id = NULL, reviewed_at = NULL,
+       recipient_contact_consent_at = NULL, sender_contact_via_adviser = $8::boolean,
+       recipient_contact_via_adviser = false, reviewed_by_account_id = NULL, reviewed_at = NULL,
        review_started_at = CASE WHEN $6::text = 'in_review' THEN now() END, reminders_sent = 0,
        last_reminded_at = NULL, created_at = now(), updated_at = now()
  WHERE agency_id = $1 AND id = $2 AND status = 'withdrawn' RETURNING id`,
@@ -135,10 +137,20 @@ export const connectionQueries = {
   markReminded: `UPDATE matrimony.interests SET reminders_sent = reminders_sent + 1, last_reminded_at = $3::timestamptz
  WHERE agency_id = $1 AND id = $2 AND status = 'in_review' RETURNING id`,
 
-  // $1 agency, $2 interest, $3 accepted or declined, $4 who, $5 why it was declined (or null). Only a request still waiting can be answered.
+  // $1 agency, $2 interest, $3 accepted or declined, $4 who, $5 why it was declined (or null), $6 whether the person
+  // answering talks through their adviser instead. Only a request still waiting can be answered.
+  // An acceptance shares both sides' contact details at once (15 December 2026), except a side who chose the adviser;
+  // a request made before that rule (sender choice NULL) never shares the asker's contact automatically.
   respond: `UPDATE matrimony.interests
    SET status = $3, responded_by_account_id = $4, responded_at = now(), updated_at = now(),
-       decline_reason = $5
+       decline_reason = $5,
+       recipient_contact_via_adviser = ($3 = 'accepted' AND $6::boolean),
+       recipient_contact_consent_at = CASE WHEN $3 = 'accepted' AND NOT $6::boolean
+                                           THEN COALESCE(recipient_contact_consent_at, now())
+                                           ELSE recipient_contact_consent_at END,
+       sender_contact_consent_at = CASE WHEN $3 = 'accepted' AND sender_contact_via_adviser IS FALSE
+                                        THEN COALESCE(sender_contact_consent_at, now())
+                                        ELSE sender_contact_consent_at END
  WHERE agency_id = $1 AND id = $2 AND status = 'pending' RETURNING id`,
 
   // $1 agency, $2 interest, $3 the profile that asked. A request can be taken back while it waits for review too.

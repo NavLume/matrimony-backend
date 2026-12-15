@@ -1,4 +1,5 @@
 import type { CandidateItem, CandidateList, GenerationResult } from '../bo/candidate.js';
+import type { BrowsePage } from '../bo/candidate-browse.js';
 import type { ReleaseOutcome, ReleaseSettings } from '../bo/release.js';
 
 const item = (c: CandidateItem) => ({
@@ -19,6 +20,8 @@ const item = (c: CandidateItem) => ({
   forward: c.forward.map((r) => ({ key: r.key, outcome: r.outcome })),
   reverse: c.reverse.map((r) => ({ key: r.key, outcome: r.outcome })),
   proposedAt: c.proposedAt,
+  handPicked: c.handPicked,
+  pass: c.pass,
   connection: c.connection,
 });
 
@@ -42,4 +45,34 @@ export const settingsResponse = (settings: ReleaseSettings) => ({
 export const outcomeResponse = (outcome: ReleaseOutcome) => ({
   done: outcome.done,
   skipped: outcome.skipped,
+});
+
+/** The search of every published profile, for staff. Fields are listed so no contact detail can leak. */
+export const browseResponse = (page: BrowsePage) => ({
+  total: page.total,
+  page: page.page,
+  pageSize: page.pageSize,
+  room: page.room,
+  items: page.items.map((b) => ({
+    candidateId: b.candidateId,
+    memberCode: b.memberCode,
+    fullName: b.fullName,
+    age: b.age,
+    religionCode: b.religionCode,
+    currentDistrictCode: b.currentDistrictCode,
+    highestDegreeCode: b.highestDegreeCode,
+    professionCode: b.professionCode,
+    occupationCode: b.occupationCode,
+    maritalStatus: b.maritalStatus,
+    heightCm: b.heightCm,
+    hasPhoto: b.hasPhoto,
+    verified: b.verified,
+    ready: b.ready,
+    state: b.state,
+    handPicked: b.handPicked,
+    met: b.met,
+    unmet: b.unmet,
+    unknown: b.unknown,
+    blocked: b.blocked,
+  })),
 });

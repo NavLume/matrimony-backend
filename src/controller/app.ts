@@ -121,6 +121,8 @@ export interface AppDependencies {
   candidates: Pick<
     CandidateService,
     | 'generate'
+    | 'browse'
+    | 'pick'
     | 'list'
     | 'settings'
     | 'saveSettings'

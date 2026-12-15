@@ -1,4 +1,5 @@
 import type { MatchingReadiness } from '../../../bo/readiness.js';
+import type { BrowseFilters, BrowseRow } from '../../../bo/candidate-browse.js';
 import type {
   CandidateItem,
   CandidateState,
@@ -60,6 +61,93 @@ export class CandidateRepository {
   ): Promise<ProfileRecord[]> {
     const result = await tx.query(candidateQueries.fitPool, [agencyId, ownId, ownGender, limit]);
     return result.rows.map((row) => mapProfile(row, undefined, row));
+  }
+
+  /** Every published profile of the other gender matching the filters, newest first, with its state for the client. */
+  async browse(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    clientGender: string,
+    filters: BrowseFilters,
+    limit: number,
+  ): Promise<BrowseRow[]> {
+    const result = await tx.query(candidateQueries.browse, [
+      agencyId,
+      clientId,
+      clientGender,
+      limit,
+      filters.memberCode,
+      filters.nameLike,
+      filters.ageMin,
+      filters.ageMax,
+      filters.religion,
+      filters.district,
+      filters.marital,
+      filters.profession,
+      filters.educationLevels,
+      filters.readyOnly,
+    ]);
+    return result.rows.map((row) => {
+      const extra = row as {
+        ready: boolean;
+        verified: boolean;
+        has_photo: boolean;
+        candidate_state: BrowseRow['state'];
+        hand_picked: boolean;
+        passed_at_text: string | null;
+      };
+      return {
+        record: mapProfile(row, undefined, row),
+        ready: extra.ready,
+        verified: extra.verified,
+        hasPhoto: extra.has_photo,
+        state: extra.candidate_state ?? null,
+        handPicked: extra.hand_picked,
+        passedAt: extra.passed_at_text ?? null,
+      };
+    });
+  }
+
+  /** The asked-for people staff may release by hand now (see the query), locked against a change while released. */
+  async pickable(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    clientGender: string,
+    ids: readonly string[],
+  ): Promise<ProfileRecord[]> {
+    const result = await tx.query(candidateQueries.pickable, [
+      agencyId,
+      clientId,
+      clientGender,
+      [...ids],
+    ]);
+    return result.rows.map((row) => mapProfile(row, undefined, row));
+  }
+
+  /** Releases the rows by hand, marked as the agent's own pick, and tells a client who signs in. */
+  async handPick(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    rows: readonly ProposalRow[],
+    accountId: string,
+  ): Promise<string[]> {
+    if (rows.length === 0) return [];
+    const result = await tx.query(candidateQueries.handPick, [
+      agencyId,
+      clientId,
+      accountId,
+      rows.map((row) => row.candidateId),
+      rows.map((row) => row.met),
+      rows.map((row) => row.unmet),
+      rows.map((row) => row.unknown),
+      rows.map((row) => JSON.stringify({ forward: row.forward, reverse: row.reverse })),
+    ]);
+    const moved = result.rows.map((row) => (row as { id: string }).id);
+    await notifyReleased(tx, agencyId, clientId, moved.length);
+    return moved;
   }
 
   /** Saves the proposals, and lets the earlier proposals that are not among them lapse. */

@@ -66,6 +66,8 @@ function fake(start: Start = {}) {
               direction: 'sent' as const,
               iShared: false,
               theyShared: false,
+              iUseAdviser: false,
+              theyUseAdviser: false,
             }
           : null,
       };
@@ -235,7 +237,7 @@ await test('a photo is only given for a released profile, and only when staff al
   );
 });
 
-await test('a connected person shows everything they saved; anyone else only what staff allowed', async () => {
+await test('a connected person shows everything they saved', async () => {
   const connected = fake({ visible: ['fullName'], link: 'accepted' });
   const full = await connected.service.detail(member, 'p1');
   assert.equal(full.details?.employerName, 'Bank');
@@ -243,14 +245,22 @@ await test('a connected person shows everything they saved; anyone else only wha
   // The first read uses the staff choice, the second all the fields.
   assert.deepEqual(connected.personCalls[0], ['fullName']);
   assert.equal(connected.personCalls[1]?.length, 15);
+});
 
+await test('before acceptance a released profile shows the full biodata, but the name and photo as staff chose', async () => {
   for (const link of ['pending', null] as const) {
-    const other = fake({ visible: ['fullName'], link });
+    const other = fake({ visible: ['age'], link });
     const seen = await other.service.detail(member, 'p1');
-    assert.equal(seen.details, null);
-    assert.deepEqual(seen.visibleFields, ['fullName']);
-    assert.equal(other.personCalls.length, 1);
+    assert.equal(seen.details?.employerName, 'Bank');
+    assert.equal(seen.visibleFields.includes('fullName'), false);
+    assert.equal(seen.visibleFields.includes('photo'), false);
+    assert.equal(seen.visibleFields.length, 13);
+    assert.equal(other.personCalls[1]?.length, 13);
   }
+  // A name or photo staff switched on stays on.
+  const named = fake({ visible: ['fullName', 'photo'], link: null });
+  const seen = await named.service.detail(member, 'p1');
+  assert.equal(seen.visibleFields.length, 15);
 });
 
 await test('the answer for a profile carries the full details', async () => {

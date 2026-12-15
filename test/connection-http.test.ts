@@ -276,6 +276,7 @@ await test('a request may carry a short note, within the limits', async (t) => {
     ID,
     sent.args[1],
     'Assalamu alaikum, our families know each other.',
+    false,
   ]);
   const tooMany = Array.from({ length: 41 }, () => 'word').join(' ');
   for (const note of ['', '   ', 'x'.repeat(301), tooMany, 5]) {

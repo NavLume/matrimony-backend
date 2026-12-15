@@ -142,7 +142,7 @@ export class MatchRepository {
     return row ? this.item(row, visible, today) : null;
   }
 
-  /** Everything the other person saved apart from contact and address; null unless the two are connected. */
+  /** Everything the other person saved apart from contact and address; null unless the client may look at them. */
   async fullDetails(
     tx: Transaction,
     agencyId: string,
@@ -284,6 +284,8 @@ export class MatchRepository {
           direction: sent ? 'sent' : 'received',
           iShared: (sent ? row.from_shared : row.to_shared) === true,
           theyShared: (sent ? row.to_shared : row.from_shared) === true,
+          iUseAdviser: (sent ? row.from_via_adviser : row.to_via_adviser) === true,
+          theyUseAdviser: (sent ? row.to_via_adviser : row.from_via_adviser) === true,
         }
       : null;
     const item: MatchItem = {

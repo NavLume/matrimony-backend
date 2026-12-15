@@ -41,6 +41,7 @@ export interface ConnectionUnit {
     accountId: string,
     status: 'in_review' | 'pending',
     note: string | null,
+    viaAdviser?: boolean,
   ): Promise<string>;
   repend(
     agencyId: string,
@@ -50,6 +51,7 @@ export interface ConnectionUnit {
     accountId: string,
     status: 'in_review' | 'pending',
     note: string | null,
+    viaAdviser?: boolean,
   ): Promise<boolean>;
   reviewDecide(agencyId: string, id: string, approve: boolean, accountId: string): Promise<boolean>;
   reopen(agencyId: string, id: string): Promise<boolean>;
@@ -84,6 +86,7 @@ export interface ConnectionUnit {
     status: 'accepted' | 'declined',
     accountId: string,
     reason?: string | null,
+    viaAdviser?: boolean,
   ): Promise<boolean>;
   withdraw(agencyId: string, id: string, fromId: string): Promise<boolean>;
   share(agencyId: string, id: string, profileId: string, side: 'from' | 'to'): Promise<boolean>;
@@ -144,10 +147,10 @@ export class ConnectionDbService {
         c.released(tx, agencyId, clientId, candidateId),
       pair: (agencyId, a, b) => c.pair(tx, agencyId, a, b),
       byId: (agencyId, id) => c.byId(tx, agencyId, id),
-      insert: (agencyId, fromId, toId, accountId, status, note) =>
-        c.insert(tx, agencyId, fromId, toId, accountId, status, note),
-      repend: (agencyId, id, fromId, toId, accountId, status, note) =>
-        c.repend(tx, agencyId, id, fromId, toId, accountId, status, note),
+      insert: (agencyId, fromId, toId, accountId, status, note, viaAdviser) =>
+        c.insert(tx, agencyId, fromId, toId, accountId, status, note, viaAdviser),
+      repend: (agencyId, id, fromId, toId, accountId, status, note, viaAdviser) =>
+        c.repend(tx, agencyId, id, fromId, toId, accountId, status, note, viaAdviser),
       reviewDecide: (agencyId, id, approve, accountId) =>
         c.reviewDecide(tx, agencyId, id, approve, accountId),
       reopen: (agencyId, id) => c.reopen(tx, agencyId, id),
@@ -159,8 +162,8 @@ export class ConnectionDbService {
       dueReminders: (agencyId, now, first, then, limit) =>
         c.dueReminders(tx, agencyId, now, first, then, limit),
       markReminded: (agencyId, id, now) => c.markReminded(tx, agencyId, id, now),
-      respond: (agencyId, id, status, accountId, reason) =>
-        c.respond(tx, agencyId, id, status, accountId, reason ?? null),
+      respond: (agencyId, id, status, accountId, reason, viaAdviser) =>
+        c.respond(tx, agencyId, id, status, accountId, reason ?? null, viaAdviser),
       withdraw: (agencyId, id, fromId) => c.withdraw(tx, agencyId, id, fromId),
       share: (agencyId, id, profileId, side) => c.share(tx, agencyId, id, profileId, side),
       notify: (agencyId, recipientId, kind, connectionId, forProfileId, aboutProfileId, eventKey) =>

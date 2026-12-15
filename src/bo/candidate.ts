@@ -53,6 +53,8 @@ export interface CandidateItem {
   forward: CriterionResult[];
   reverse: CriterionResult[];
   proposedAt: string;
+  /** Staff released this person by hand from the search of every profile, not from the system's proposals. */
+  handPicked: boolean;
   /** The client said no to this profile (state passed, or removed after a pass): when, why and who pressed it. */
   pass: {
     at: string;
