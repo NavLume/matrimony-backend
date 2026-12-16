@@ -43,12 +43,20 @@ const profile = (id: string, owner: string | null, status = 'active') => ({
   assignedAgentId: null,
 });
 
-function fixture(options: { bStatus?: string; bOwner?: string | null; enabled?: boolean } = {}) {
+function fixture(
+  options: {
+    aStatus?: string;
+    bStatus?: string;
+    bOwner?: string | null;
+    enabled?: boolean;
+    matched?: boolean;
+  } = {},
+) {
   const store = new Map<string, ConversationRow>();
   const sent: string[] = [];
   const notices: string[] = [];
   const profiles = new Map([
-    [A, profile(A, ACCOUNT_A)],
+    [A, profile(A, ACCOUNT_A, options.aStatus ?? 'active')],
     [
       B,
       profile(
@@ -69,6 +77,7 @@ function fixture(options: { bStatus?: string; bOwner?: string | null; enabled?: 
       senderProfileId: A,
       recipientProfileId: B,
     }),
+    interestMatched: async () => options.matched ?? false,
     byInterest: async () => store.get('c1') ?? null,
     byId: async (_a: string, id: string) => store.get(id) ?? null,
     insertConversation: async (_a: string, i: { id: string; requestedBy: string }) => {
@@ -84,6 +93,7 @@ function fixture(options: { bStatus?: string; bOwner?: string | null; enabled?: 
         acceptedAt: null,
         endedAt: null,
         lastMessageAt: null,
+        matched: options.matched ?? false,
       });
     },
     activate: async (_a: string, id: string) => {
@@ -199,4 +209,22 @@ await test('a chat that ended only because a profile was unavailable continues w
   const back = await f.service.request(rahim, 'i1', 'c');
   assert.equal(back.status, 'active');
   assert.deepEqual(f.notices, []);
+});
+
+await test('a matched couple keep their chat; a matched client cannot chat with anyone else', async () => {
+  const couple = fixture({ aStatus: 'matched', bStatus: 'matched', matched: true });
+  const opened = await couple.service.request(rahim, 'i1', 'c');
+  assert.equal(opened.canSend, true);
+  assert.equal((await couple.service.send(nusrat, 'c1', 'hello')).mine, true);
+
+  const someoneElse = fixture({ aStatus: 'matched', bStatus: 'active', matched: false });
+  await assert.rejects(
+    someoneElse.service.request(rahim, 'i1', 'c'),
+    code(409, 'PROFILE_NOT_PUBLISHED'),
+  );
+  const undone = fixture({ aStatus: 'matched', bStatus: 'matched', matched: false });
+  await assert.rejects(
+    undone.service.request(rahim, 'i1', 'c'),
+    code(409, 'PROFILE_NOT_PUBLISHED'),
+  );
 });

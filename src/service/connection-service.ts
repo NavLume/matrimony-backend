@@ -241,7 +241,13 @@ export class ConnectionService {
   ): Promise<void> {
     this.requireMember(actor);
     await this.db.inTransaction(actor.agencyId, async (unit) => {
-      const own = await this.publishedOwn(unit, actor);
+      // A matched client may still share with the person they are matched with (and nobody else).
+      const own = await unit.ownProfile(actor.agencyId, actor.accountId);
+      if (!own) throw new AppError(404, 'PROFILE_NOT_FOUND');
+      if (own.status === 'matched' && !(await unit.isMatched(actor.agencyId, connectionId)))
+        throw new AppError(409, 'PROFILE_NOT_PUBLISHED');
+      if (own.status !== 'active' && own.status !== 'matched')
+        throw new AppError(409, 'PROFILE_NOT_PUBLISHED');
       await this.share(unit, actor, own.id, connectionId, correlationId);
     });
   }
@@ -253,7 +259,9 @@ export class ConnectionService {
     if (query.after && !after) throw new AppError(400, 'INVALID_REQUEST');
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const own = await this.viewedProfile(unit, actor);
-      if (!own || own.status !== 'active') return { items: [], next: null };
+      // A matched client keeps the person they are matched with (the query leaves out everyone else).
+      if (!own || (own.status !== 'active' && own.status !== 'matched'))
+        return { items: [], next: null };
       const visible = await this.visibleFields(unit, actor.agencyId, own.id);
       const rows = await unit.connections(
         actor.agencyId,

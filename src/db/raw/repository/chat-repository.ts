@@ -29,6 +29,8 @@ export interface ConversationRow {
   acceptedAt: string | null;
   endedAt: string | null;
   lastMessageAt: string | null;
+  /** The proposal is a standing match: the couple keep their chat after the match (16 December 2026). */
+  matched: boolean;
 }
 
 export interface ListedConversation extends ConversationRow {
@@ -71,10 +73,13 @@ const conversation = (row: Row): ConversationRow => ({
   acceptedAt: iso(row.accepted_at),
   endedAt: iso(row.ended_at),
   lastMessageAt: iso(row.last_message_at),
+  matched: row.matched === true,
 });
 
 const CONVERSATION = `c.id, c.interest_id, c.profile_a, c.profile_b, c.requested_by, c.status, c.end_reason,
-       c.requested_at, c.accepted_at, c.ended_at, c.last_message_at`;
+       c.requested_at, c.accepted_at, c.ended_at, c.last_message_at,
+       EXISTS (SELECT 1 FROM matrimony.couple_matches k
+                WHERE k.agency_id = c.agency_id AND k.interest_id = c.interest_id AND k.undone_at IS NULL) AS matched`;
 const PROFILE = `id, member_code, full_name, status, owner_account_id, assigned_agent_id`;
 
 /** Conversations between two clients: who may talk, what was said, and what staff may see. */
@@ -128,6 +133,16 @@ export class ChatRepository {
           recipientProfileId: row.recipient_profile_id as string,
         }
       : null;
+  }
+
+  /** The proposal is a standing match (recorded, not undone). */
+  async interestMatched(tx: Transaction, agencyId: string, interestId: string) {
+    const result = await tx.query(
+      `SELECT 1 FROM matrimony.couple_matches
+        WHERE agency_id = $1 AND interest_id = $2 AND undone_at IS NULL`,
+      [agencyId, interestId],
+    );
+    return result.rows.length > 0;
   }
 
   async byInterest(tx: Transaction, agencyId: string, interestId: string) {

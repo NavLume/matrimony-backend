@@ -13092,6 +13092,7 @@ components:
           iSharedContact,
           theySharedContact,
           note,
+          matchedAt,
           guardianAdvice,
           profile,
         ]
@@ -13107,6 +13108,12 @@ components:
           {
             type: [string, 'null'],
             description: The note the asker added. Present only for the person asked.,
+          }
+        matchedAt:
+          {
+            type: [string, 'null'],
+            format: date-time,
+            description: When the match with this person was recorded (not undone). A matched client sees only this person.,
           }
         guardianAdvice:
           anyOf: [{ $ref: '#/components/schemas/GuardianAdvice' }, { type: 'null' }]

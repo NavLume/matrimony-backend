@@ -43,11 +43,27 @@ const RELEASED = `FROM matrimony.client_candidates c
   WHERE c.agency_id = $1 AND c.client_profile_id = $2 AND c.state = 'released' AND m.status = 'active'`;
 
 /**
+ * The two profiles `a` and `b` (SQL expressions) are a standing match (recorded, not undone). Once matched, both
+ * leave every list, but they keep each other: profile, shared contact and chat (owner, 16 December 2026).
+ */
+export const standingMatch = (
+  a: string,
+  b: string,
+) => `EXISTS (SELECT 1 FROM matrimony.couple_matches k
+            WHERE k.agency_id = $1 AND k.undone_at IS NULL
+              AND ((k.profile_a = ${a} AND k.profile_b = ${b}) OR (k.profile_a = ${b} AND k.profile_b = ${a})))`;
+
+/**
  * Who a client may look at: someone in their released window, or someone they have an accepted
  * connection with, or someone who asked to connect with them and is waiting for an answer. $1 agency,
- * $2 the client's profile, $3 the other profile. The other profile must be published.
+ * $2 the client's profile, $3 the other profile. The other profile must be published, except the person the
+ * client is matched with, who is the only one a matched client still sees.
  */
-export const VIEWABLE = `m.agency_id = $1 AND m.id = $3 AND m.status = 'active' AND (
+export const VIEWABLE = `m.agency_id = $1 AND m.id = $3 AND (m.status = 'active' OR ${standingMatch('$2', 'm.id')})
+ AND (NOT EXISTS (SELECT 1 FROM matrimony.member_profiles own
+                   WHERE own.agency_id = $1 AND own.id = $2 AND own.status = 'matched')
+      OR ${standingMatch('$2', 'm.id')})
+ AND (
    EXISTS (SELECT 1 FROM matrimony.client_candidates c
             WHERE c.agency_id = m.agency_id AND c.client_profile_id = $2
               AND c.candidate_profile_id = m.id AND c.state = 'released')

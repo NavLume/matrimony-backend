@@ -738,3 +738,45 @@ await test('instalments: before or after the match; the first is always before, 
   );
   assert.equal(merged.total.agreed, 35000);
 });
+
+await test('instalments: a new total is agreement_set; the same total split differently is plan_changed', async () => {
+  const { service, events, requests } = fixture();
+  const plan = await service.setInstalments(
+    staff(),
+    profile.id,
+    {
+      instalments: [
+        { name: 'First instalment', amount: 60000 },
+        { name: 'Second instalment', amount: 60000 },
+        { name: 'Success fee', amount: 80000 },
+      ],
+    },
+    'test',
+  );
+  assert.equal(events.filter((event) => event === 'payment.agreement_set').length, 1);
+  const [one, two, three] = plan.instalments;
+  await service.openInstalment(staff(), profile.id, three!.id, 'test');
+  // Two parts combined into one, continuing the part already asked for: the total stays 200,000.
+  const merged = await service.setInstalments(
+    staff(),
+    profile.id,
+    {
+      instalments: [
+        { id: one!.id, name: 'First instalment', amount: 60000 },
+        { id: three!.id, name: 'Success fee', amount: 140000, dueOn: '2027-01-10' },
+      ],
+    },
+    'test',
+  );
+  assert.deepEqual(
+    merged.instalments.map((item) => [item.name, item.amount, item.status]),
+    [
+      ['First instalment', 60000, 'open'],
+      ['Success fee', 140000, 'open'],
+    ],
+  );
+  assert.equal(requests.find((item) => item.instalmentId === three!.id)?.amount, 140000);
+  assert.equal(two && merged.instalments.some((item) => item.id === two.id), false);
+  assert.equal(events.filter((event) => event === 'payment.plan_changed').length, 1);
+  assert.equal(events.filter((event) => event === 'payment.agreement_set').length, 1);
+});

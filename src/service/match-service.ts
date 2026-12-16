@@ -108,7 +108,9 @@ export class MatchService {
     this.requireMemberOrGuardian(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const own = await this.viewedProfile(unit, actor);
-      if (!own || own.status !== 'active') throw new AppError(404, 'PROFILE_NOT_FOUND');
+      // A matched client still sees the person they are matched with (VIEWABLE leaves out everyone else).
+      if (!own || (own.status !== 'active' && own.status !== 'matched'))
+        throw new AppError(404, 'PROFILE_NOT_FOUND');
       const visible = await this.visibleFields(unit, actor.agencyId, own.id);
       let found = await unit.person(actor.agencyId, own.id, candidateId, visible, this.now());
       if (!found) throw new AppError(404, 'PROFILE_NOT_FOUND');
@@ -147,7 +149,8 @@ export class MatchService {
     this.requireMemberOrGuardian(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const own = await this.viewedProfile(unit, actor);
-      if (!own || own.status !== 'active') throw new AppError(404, 'PHOTO_NOT_FOUND');
+      if (!own || (own.status !== 'active' && own.status !== 'matched'))
+        throw new AppError(404, 'PHOTO_NOT_FOUND');
       const visible = await this.visibleFields(unit, actor.agencyId, own.id);
       if (!visible.includes('photo')) throw new AppError(404, 'PHOTO_NOT_FOUND');
       const photo = await unit.viewablePhoto(actor.agencyId, own.id, candidateId);

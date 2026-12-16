@@ -40,6 +40,7 @@ type EventType = Extract<
   WorkflowEvent['type'],
   | 'payment.recorded'
   | 'payment.agreement_set'
+  | 'payment.plan_changed'
   | 'payment.invoice_added'
   | 'payment.voided'
   | 'payment.deleted'
@@ -292,14 +293,22 @@ export class PaymentService {
         ['success', items.slice(1).reduce((sum, item) => sum + item.amount, 0)],
         ['total', items.reduce((sum, item) => sum + item.amount, 0)],
       ] as const;
+      const totalChanged = previous.get('total') !== amounts[2][1];
       for (const [stage, amount] of amounts)
         if (previous.get(stage) !== amount) {
           await unit.setAgreement(agencyId, profile.id, stage, amount, accountId);
           changed = true;
         }
+      // The client is told what changed: a new total, or (16 December 2026) the same total split differently, for
+      // example two parts combined into one, a new name or a new date.
       if (changed)
         await unit.appendEvent(
-          this.event('payment.agreement_set', actor, profile.id, correlationId),
+          this.event(
+            totalChanged ? 'payment.agreement_set' : 'payment.plan_changed',
+            actor,
+            profile.id,
+            correlationId,
+          ),
         );
       return this.read(unit, actor, profile, true);
     });

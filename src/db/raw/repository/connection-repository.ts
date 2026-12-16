@@ -347,6 +347,15 @@ export class ConnectionRepository {
     return result.rows.length > 0;
   }
 
+  async isMatched(tx: Transaction, agencyId: string, id: string): Promise<boolean> {
+    const result = await tx.query(
+      `SELECT 1 FROM matrimony.couple_matches
+        WHERE agency_id = $1 AND interest_id = $2 AND undone_at IS NULL`,
+      [agencyId, id],
+    );
+    return result.rows.length > 0;
+  }
+
   async notify(
     tx: Transaction,
     agencyId: string,

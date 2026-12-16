@@ -227,9 +227,11 @@ export class CvService {
         actor.role === 'guardian'
           ? await unit.guardedProfile(actor.agencyId, actor.accountId)
           : await unit.ownProfile(actor.agencyId, actor.accountId, false);
-      if (!own || own.status !== 'active') throw new AppError(404, 'CV_NOT_FOUND');
+      if (!own || (own.status !== 'active' && own.status !== 'matched'))
+        throw new AppError(404, 'CV_NOT_FOUND');
       const other = await unit.profileById(actor.agencyId, candidateId, false);
-      if (!other || other.status !== 'active') throw new AppError(404, 'CV_NOT_FOUND');
+      if (!other || (other.status !== 'active' && other.status !== 'matched'))
+        throw new AppError(404, 'CV_NOT_FOUND');
       if (!(await unit.accepted(actor.agencyId, own.id, other.id))) {
         throw new AppError(404, 'CV_NOT_FOUND');
       }
@@ -248,9 +250,9 @@ export class CvService {
         actor.role === 'guardian'
           ? await unit.guardedProfile(actor.agencyId, actor.accountId)
           : await unit.ownProfile(actor.agencyId, actor.accountId, false);
-      if (!own || own.status !== 'active') return null;
+      if (!own || (own.status !== 'active' && own.status !== 'matched')) return null;
       const other = await unit.profileById(actor.agencyId, candidateId, false);
-      if (!other || other.status !== 'active') return null;
+      if (!other || (other.status !== 'active' && other.status !== 'matched')) return null;
       if (!(await unit.accepted(actor.agencyId, own.id, other.id))) return null;
       const cv = await unit.published(actor.agencyId, other.id);
       return cv ? info(cv) : null;

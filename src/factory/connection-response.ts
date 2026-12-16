@@ -23,6 +23,7 @@ export const connectionPageResponse = (page: ConnectionPage) => ({
     iSharedContact: row.iShared,
     theySharedContact: row.theyShared,
     note: row.note,
+    matchedAt: row.matchedAt,
     guardianAdvice: row.guardianAdvice,
     profile: matchItemResponse(row.profile),
   })),

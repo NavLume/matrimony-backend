@@ -1,3 +1,4 @@
+import { standingMatch } from './match.js';
 // A CV with whether staff uploaded it, which is what the owner is told.
 const COLUMNS = `c.id, c.storage_key, c.file_name, c.byte_size, c.mime_type, c.status, c.created_at, c.reviewer_notes,
  (u.role <> 'member') AS by_staff`;
@@ -43,9 +44,13 @@ export const cvQueries = {
  WHERE agency_id = $1 AND id = $2 AND status = 'pending'
  RETURNING id, profile_id, uploaded_by_account_id`,
 
-  // $1 agency, $2 and $3 the two profiles. Whether an accepted connection joins them.
+  // $1 agency, $2 and $3 the two profiles. Whether an accepted connection joins them, both published, or the two
+  // are a standing match (they keep each other after the match).
   accepted: `SELECT 1 FROM matrimony.interests
  WHERE agency_id = $1 AND status = 'accepted'
    AND ((sender_profile_id = $2 AND recipient_profile_id = $3)
-     OR (sender_profile_id = $3 AND recipient_profile_id = $2))`,
+     OR (sender_profile_id = $3 AND recipient_profile_id = $2))
+   AND ((SELECT count(*) FROM matrimony.member_profiles p
+          WHERE p.agency_id = $1 AND p.id IN ($2, $3) AND p.status = 'active') = 2
+        OR ${standingMatch('$2', '$3')})`,
 };

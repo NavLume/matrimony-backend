@@ -35,6 +35,14 @@ type EventType = Extract<
 const DAY_MS = 24 * 3600 * 1000;
 
 /**
+ * Two clients may talk while both are published, or when they are matched with each other: the couple keep their
+ * chat after the match (owner, 16 December 2026), and nobody else does.
+ */
+const mayTalk = (own: { status: string }, other: { status: string }, matched: boolean): boolean =>
+  (own.status === 'active' && other.status === 'active') ||
+  (matched && own.status === 'matched' && other.status === 'matched');
+
+/**
  * The rules of chat between two clients (see bo/chat.ts).
  *
  * - Only members with a login chat, and only after an accepted proposal that both sides agree to chat on.
@@ -75,7 +83,8 @@ export class ChatService {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       if (!(await unit.chatEnabled(actor.agencyId))) throw new AppError(409, 'CHAT_DISABLED');
       const own = await this.mine(unit, actor);
-      if (own.status !== 'active') throw new AppError(409, 'PROFILE_NOT_PUBLISHED');
+      if (own.status !== 'active' && own.status !== 'matched')
+        throw new AppError(409, 'PROFILE_NOT_PUBLISHED');
       const interest = await unit.interest(actor.agencyId, interestId);
       if (
         !interest ||
@@ -88,9 +97,14 @@ export class ChatService {
           ? interest.recipientProfileId
           : interest.senderProfileId;
       const other = await unit.profileById(actor.agencyId, otherId);
-      // A client with no login cannot chat; giving them a login makes them eligible.
-      if (!other || other.status !== 'active' || !other.ownerAccountId)
-        throw new AppError(409, 'CHAT_NOT_AVAILABLE');
+      const matched = await unit.interestMatched(actor.agencyId, interestId);
+      // A client with no login cannot chat; giving them a login makes them eligible. A matched client chats only
+      // with the person they are matched with.
+      if (!other || !other.ownerAccountId || !mayTalk(own, other, matched))
+        throw new AppError(
+          409,
+          own.status === 'active' ? 'CHAT_NOT_AVAILABLE' : 'PROFILE_NOT_PUBLISHED',
+        );
 
       let conversation = await unit.byInterest(actor.agencyId, interestId);
       if (!conversation) {
@@ -221,11 +235,7 @@ export class ChatService {
       const otherId =
         conversation.profileA === own.id ? conversation.profileB : conversation.profileA;
       const other = (await unit.profileById(actor.agencyId, otherId))!;
-      if (
-        !(await unit.chatEnabled(actor.agencyId)) ||
-        own.status !== 'active' ||
-        other.status !== 'active'
-      )
+      if (!(await unit.chatEnabled(actor.agencyId)) || !mayTalk(own, other, conversation.matched))
         throw new AppError(409, 'CHAT_UNAVAILABLE');
       // The other person is told about the first message they have not read; the next ones only add to it.
       const unread = await unit.unreadFrom(actor.agencyId, chatId, own.id);
@@ -495,11 +505,7 @@ export class ChatService {
       lastMessageAt: row.lastMessageAt,
       unread: row.unread,
       preview: row.preview,
-      canSend:
-        enabled &&
-        row.status === 'active' &&
-        own.status === 'active' &&
-        row.other.status === 'active',
+      canSend: enabled && row.status === 'active' && mayTalk(own, row.other, row.matched),
     };
   }
 

@@ -1,4 +1,4 @@
-import { selectionFor } from './match.js';
+import { selectionFor, standingMatch } from './match.js';
 import type { VisibleField } from '../../../bo/release.js';
 
 /**
@@ -214,13 +214,18 @@ export const connectionQueries = {
        CASE WHEN x.recipient_profile_id = $2 THEN x.note END AS note,
        ${POSITION('x.updated_at')} AS position, m.id, m.member_code,
        (m.verified_at IS NOT NULL) AS verified, m.verified_checks, m.managed_for, m.service_mode,
-       ga.advice, ga.note AS advice_note, ga.advised_at AS advice_at${selectionFor(visible)}
+       ga.advice, ga.note AS advice_note, ga.advised_at AS advice_at, cm.matched_at${selectionFor(visible)}
   FROM matrimony.interests x
   JOIN matrimony.member_profiles m ON m.agency_id = x.agency_id
    AND m.id = CASE WHEN x.sender_profile_id = $2 THEN x.recipient_profile_id ELSE x.sender_profile_id END
+  JOIN matrimony.member_profiles own ON own.agency_id = x.agency_id AND own.id = $2
   LEFT JOIN matrimony.guardian_advice ga ON ga.agency_id = x.agency_id AND ga.interest_id = x.id
    AND ga.profile_id = $2
- WHERE x.agency_id = $1 AND (x.sender_profile_id = $2 OR x.recipient_profile_id = $2) AND m.status = 'active'
+  LEFT JOIN matrimony.couple_matches cm ON cm.agency_id = x.agency_id AND cm.interest_id = x.id
+   AND cm.undone_at IS NULL
+ WHERE x.agency_id = $1 AND (x.sender_profile_id = $2 OR x.recipient_profile_id = $2)
+   -- Published people, or the one this client is matched with (the only one left once matched).
+   AND ((m.status = 'active' AND own.status = 'active') OR ${standingMatch('$2', 'm.id')})
    AND (($3 = 'received' AND x.status = 'pending' AND x.recipient_profile_id = $2)
      OR ($3 = 'sent' AND x.status IN ('in_review', 'pending') AND x.sender_profile_id = $2)
      OR ($3 = 'connected' AND x.status = 'accepted'))

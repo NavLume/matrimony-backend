@@ -239,6 +239,8 @@ export interface ConnectionRow {
   /** The short note the asker added, when there is one and the viewer is the person asked. */
   note: string | null;
   position: string;
+  /** When the match with this person was recorded (a standing match), else null. */
+  matchedAt: string | null;
   /** What the client's guardian advised about this proposal, if they did. */
   guardianAdvice: { advice: 'supportive' | 'concerned'; note: string | null; at: string } | null;
   profile: MatchItem;

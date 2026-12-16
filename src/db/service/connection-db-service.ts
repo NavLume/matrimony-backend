@@ -90,6 +90,8 @@ export interface ConnectionUnit {
   ): Promise<boolean>;
   withdraw(agencyId: string, id: string, fromId: string): Promise<boolean>;
   share(agencyId: string, id: string, profileId: string, side: 'from' | 'to'): Promise<boolean>;
+  /** The connection is a standing match (recorded, not undone). */
+  isMatched(agencyId: string, id: string): Promise<boolean>;
   notify(
     agencyId: string,
     recipientId: string,
@@ -166,6 +168,7 @@ export class ConnectionDbService {
         c.respond(tx, agencyId, id, status, accountId, reason ?? null, viaAdviser),
       withdraw: (agencyId, id, fromId) => c.withdraw(tx, agencyId, id, fromId),
       share: (agencyId, id, profileId, side) => c.share(tx, agencyId, id, profileId, side),
+      isMatched: (agencyId, id) => c.isMatched(tx, agencyId, id),
       notify: (agencyId, recipientId, kind, connectionId, forProfileId, aboutProfileId, eventKey) =>
         c.notify(
           tx,

@@ -5,6 +5,8 @@ import { Pool } from 'pg';
 import { migrate } from '../../scripts/migrate.js';
 import { Database } from '../../src/db/config/database.js';
 import { AttentionRepository } from '../../src/db/raw/repository/attention-repository.js';
+import { CvRepository } from '../../src/db/raw/repository/cv-repository.js';
+import { MatchRepository } from '../../src/db/raw/repository/match-repository.js';
 import { CoupleMatchRepository } from '../../src/db/raw/repository/couple-match-repository.js';
 import { EventRepository } from '../../src/db/raw/repository/event-repository.js';
 import { PaymentRepository } from '../../src/db/raw/repository/payment-repository.js';
@@ -320,6 +322,69 @@ await test('match requests on real PostgreSQL: two sides, later, payment settles
         [agencyId],
       );
       assert.equal(ready.rows.length, 0, 'Nusrat was ready at the start; the request line said so');
+    },
+  );
+
+  await t.test(
+    'a matched couple keep each other (profile, biodata file, chat) and only each other',
+    async () => {
+      // Karim had an accepted proposal with Rahim too; after Rahim's match he must drop out.
+      const karim = await client('Karim', kamal.accountId);
+      const karimInterest = (
+        await operator.query<{ id: string }>(
+          `INSERT INTO matrimony.interests
+             (agency_id, sender_profile_id, recipient_profile_id, initiated_by_account_id, status, responded_at, responded_by_account_id)
+           VALUES ($1, $2, $3, $4, 'accepted', now(), $5) RETURNING id`,
+          [agencyId, karim, rahim, kamal.accountId, salma.accountId],
+        )
+      ).rows[0]!.id;
+      const matches = new MatchRepository();
+      const cvs = new CvRepository();
+      const seen = await db.transaction(agencyId, async (tx) => ({
+        connected: await matches.connections(
+          tx,
+          agencyId,
+          rahim,
+          'connected',
+          ['fullName'],
+          { limit: 20, after: null },
+          new Date(),
+        ),
+        nusrat: await matches.viewable(tx, agencyId, rahim, nusrat),
+        karim: await matches.viewable(tx, agencyId, rahim, karim),
+        cvNusrat: await cvs.accepted(tx, agencyId, rahim, nusrat),
+        cvKarim: await cvs.accepted(tx, agencyId, rahim, karim),
+      }));
+      assert.deepEqual(
+        seen.connected.map((row) => [row.profile.candidateId, row.matchedAt !== null]),
+        [[nusrat, true]],
+      );
+      assert.equal(seen.nusrat, true);
+      assert.equal(seen.karim, false);
+      assert.equal(seen.cvNusrat, true);
+      assert.equal(seen.cvKarim, false);
+
+      // The hourly job ends Karim's chat with Rahim, never the couple's own.
+      for (const [interest, a, b] of [
+        [interestId, rahim, nusrat],
+        [karimInterest, karim, rahim],
+      ] as const)
+        await operator.query(
+          `INSERT INTO matrimony.chat_conversations
+             (agency_id, interest_id, profile_a, profile_b, requested_by, status, accepted_at)
+           VALUES ($1, $2, $3, $4, $3, 'active', now())`,
+          [agencyId, interest, a, b],
+        );
+      await db.transaction(agencyId, (tx) =>
+        tx.query('SELECT matrimony.end_unavailable_chats($1)', [agencyId]),
+      );
+      const chats = await operator.query<{ interest_id: string; status: string }>(
+        `SELECT interest_id, status FROM matrimony.chat_conversations WHERE agency_id = $1`,
+        [agencyId],
+      );
+      const statusOf = (id: string) => chats.rows.find((row) => row.interest_id === id)?.status;
+      assert.equal(statusOf(interestId), 'active');
+      assert.equal(statusOf(karimInterest), 'ended');
     },
   );
 });

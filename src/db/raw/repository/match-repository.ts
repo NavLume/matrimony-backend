@@ -116,6 +116,7 @@ export class MatchRepository {
         theyShared: link!.theyShared,
         note: (row.note as string | null) ?? null,
         position: row.position as string,
+        matchedAt: row.matched_at ? (row.matched_at as Date).toISOString() : null,
         guardianAdvice: row.advice
           ? {
               advice: row.advice as 'supportive' | 'concerned',
