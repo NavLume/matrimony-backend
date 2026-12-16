@@ -119,6 +119,11 @@ export const NOTIFICATION_GROUP_KINDS: Record<
     'payment_reversed',
     'lead_callback',
     'lead_overdue',
+    'match_requested',
+    'match_later_requested',
+    'match_later_decided',
+    'match_side_ready',
+    'match_recorded',
     'pass_requested',
     'deletion_requested',
     'concern_reported',
@@ -284,6 +289,16 @@ export type NotificationKind =
   | 'lead_callback'
   /** Staff: an enquiry nobody has tried to call within the agency's time limit. `what` is the reference. */
   | 'lead_overdue'
+  /** Staff: the other client's agent started a match request; this side is theirs to settle. */
+  | 'match_requested'
+  /** Admins: an agent asked to take a client's before-match money later; it waits for a decision. */
+  | 'match_later_requested'
+  /** Staff: an admin approved or declined their "take it later" (`what` = approved or declined). */
+  | 'match_later_decided'
+  /** Staff: the other side of a match request became ready; only this side is still waiting. */
+  | 'match_side_ready'
+  /** Staff: both sides of a match request were ready and the match was recorded. */
+  | 'match_recorded'
   /** Staff: a client said "no, thank you" to a profile and it waits for their approval. */
   | 'pass_requested'
   /** Staff: a client asked to delete their account; it waits for their agent or an admin. `what` is the member code. */
@@ -395,6 +410,8 @@ export interface StaffConnectionRow {
   otherShared: boolean;
   /** When the connection was marked matched, if it was. */
   matchedAt: string | null;
+  /** A match request is open on this proposal (16 December 2026). */
+  matchRequestOpen: boolean;
   /** What the client's guardian advised about this proposal, if they did. */
   guardianAdvice: { advice: 'supportive' | 'concerned'; note: string | null; at: string } | null;
   other: {

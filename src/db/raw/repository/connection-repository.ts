@@ -41,6 +41,11 @@ const TEMPLATE_OF: Record<NotificationKind, string> = {
   payment_reversed: 'payment.reversed',
   lead_callback: 'lead.callback',
   lead_overdue: 'lead.overdue',
+  match_requested: 'match.requested',
+  match_later_requested: 'match.later_requested',
+  match_later_decided: 'match.later_decided',
+  match_side_ready: 'match.side_ready',
+  match_recorded: 'match.recorded_staff',
   pass_requested: 'candidates.pass_requested',
   deletion_requested: 'account.deletion_requested',
   client_update: 'client.update',
@@ -460,6 +465,7 @@ export class ConnectionRepository {
         clientShared: (sent ? row.from_shared_contact : row.to_shared_contact) === true,
         otherShared: (sent ? row.to_shared_contact : row.from_shared_contact) === true,
         matchedAt: row.matched_at ? (row.matched_at as Date).toISOString() : null,
+        matchRequestOpen: row.match_request_open === true,
         guardianAdvice: row.advice
           ? {
               advice: row.advice as 'supportive' | 'concerned',

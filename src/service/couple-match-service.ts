@@ -10,7 +10,11 @@ import {
 } from '../bo/success-story.js';
 import { isComplete, type StoryAnswerState } from '../bo/story-answer.js';
 import type { MatchProfile } from '../db/raw/repository/couple-match-repository.js';
-import type { CoupleMatchDbService } from '../db/service/couple-match-db-service.js';
+import type {
+  CoupleMatchDbService,
+  CoupleMatchUnit,
+} from '../db/service/couple-match-db-service.js';
+import type { MatchStory } from '../bo/match-request.js';
 import { AppError } from '../exception/app-error.js';
 import type { FileStorage } from '../storage/service/file-storage.js';
 import type { ProfileActor } from './profile-service.js';
@@ -27,6 +31,94 @@ type EventType = Extract<
   | 'story.removed'
   | 'story.answered'
 >;
+
+/** What recording a match needs besides the transaction. */
+export interface MatchContext {
+  actor: Pick<ProfileActor, 'agencyId' | 'accountId'>;
+  correlationId: string;
+  now: () => Date;
+  newId: () => string;
+}
+
+/**
+ * Records a match inside the caller's transaction (both profiles already locked and checked): both clients leave the
+ * search, an older plan's success fee is set and asked for, every instalment nobody has asked for yet is opened (the
+ * after-match ones, and those taken later), the record is kept, a story draft may start, and the event is appended.
+ * Used by the direct route and by a match request once both sides are ready. Returns the match id.
+ */
+export async function recordMatch(
+  unit: CoupleMatchUnit,
+  ctx: MatchContext,
+  pair: { interestId: string; a: MatchProfile; b: MatchProfile },
+  input: {
+    note: string | null;
+    story: MatchStory | null;
+    fees: { profileId: string; amount: number }[];
+  },
+): Promise<string> {
+  const { agencyId, accountId } = ctx.actor;
+  const { a, b } = pair;
+  const event = (type: EventType, subjectId: string): WorkflowEvent => ({
+    id: ctx.newId(),
+    agencyId,
+    actorId: accountId,
+    subjectId,
+    type,
+    version: 1,
+    occurredAt: ctx.now().toISOString(),
+    correlationId: ctx.correlationId,
+  });
+  for (const profile of [a, b]) await unit.matchProfile(agencyId, profile.id);
+  for (const fee of input.fees) {
+    if (!(await unit.setSuccessFee(agencyId, fee.profileId, fee.amount, accountId)))
+      throw new AppError(422, 'FEE_PLAN_TOTAL_TOO_HIGH');
+  }
+  const letters = (await unit.agencyAppCode(agencyId))?.replace(/[^A-Z]/g, '').slice(0, 2);
+  const prefix = letters?.length === 2 ? letters : 'PY';
+  const reference = () => `${prefix}-${Array.from({ length: 5 }, () => randomInt(2, 10)).join('')}`;
+  for (const profile of [a, b]) {
+    // An older two-part plan: its after-match request, from the plan (or the amount typed above).
+    for (
+      let attempt = 0;
+      attempt < 12 && (await unit.wantsSuccessRequest(agencyId, profile.id));
+      attempt++
+    ) {
+      const id = await unit.openSuccessRequest(agencyId, profile.id, reference(), accountId);
+      if (id) await unit.appendEvent(event('payment.request_created', id));
+    }
+    // Instalments: everything not asked for yet is asked for now. A taken reference is tried again.
+    let left = (await unit.sideInstalments(agencyId, profile.id)).filter(
+      (item) => item.status === 'not_open',
+    ).length;
+    for (let attempt = 0; left > 0 && attempt < left + 12; attempt++) {
+      const id = await unit.openNextInstalment(agencyId, profile.id, reference(), accountId);
+      if (!id) continue;
+      left -= 1;
+      await unit.appendEvent(event('payment.request_created', id));
+    }
+  }
+  const matchId = await unit.insertMatch(agencyId, {
+    interestId: pair.interestId,
+    a: a.id,
+    b: b.id,
+    by: accountId,
+    note: input.note,
+  });
+  const story = input.story;
+  if (story && (story.names.bn || story.names.en)) {
+    await unit.insertStory(agencyId, {
+      matchId,
+      names: story.names,
+      text: story.text,
+      year: story.year ?? ctx.now().getUTCFullYear(),
+      consentA: story.consentFrom.includes(a.id),
+      consentB: story.consentFrom.includes(b.id),
+      by: accountId,
+    });
+  }
+  await unit.appendEvent(event('match.recorded', matchId));
+  return matchId;
+}
 
 /**
  * The matched step (see bo/couple-match.ts).
@@ -79,52 +171,12 @@ export class CoupleMatchService {
           throw new AppError(400, 'INVALID_REQUEST', {
             fields: [{ path: 'fees', code: 'invalid' }],
           });
-      for (const profile of [a, b]) await unit.matchProfile(actor.agencyId, profile.id);
-      for (const fee of input.fees) {
-        if (!(await unit.setSuccessFee(actor.agencyId, fee.profileId, fee.amount, actor.accountId)))
-          throw new AppError(422, 'FEE_PLAN_TOTAL_TOO_HIGH');
-      }
-      // The after-match instalment is asked for now, from the plan (or the amount typed above).
-      const letters = (await unit.agencyAppCode(actor.agencyId))
-        ?.replace(/[^A-Z]/g, '')
-        .slice(0, 2);
-      const prefix = letters?.length === 2 ? letters : 'PY';
-      for (const profile of [a, b]) {
-        for (
-          let attempt = 0;
-          attempt < 12 && (await unit.wantsSuccessRequest(actor.agencyId, profile.id));
-          attempt++
-        ) {
-          const digits = Array.from({ length: 5 }, () => randomInt(2, 10)).join('');
-          const id = await unit.openSuccessRequest(
-            actor.agencyId,
-            profile.id,
-            `${prefix}-${digits}`,
-            actor.accountId,
-          );
-          if (id)
-            await unit.appendEvent(this.event('payment.request_created', actor, id, correlationId));
-        }
-      }
-      const matchId = await unit.insertMatch(actor.agencyId, {
-        interestId: connectionId,
-        a: a.id,
-        b: b.id,
-        by: actor.accountId,
-        note: input.note ?? null,
-      });
-      if (input.story && (input.story.names.bn || input.story.names.en)) {
-        await unit.insertStory(actor.agencyId, {
-          matchId,
-          names: input.story.names,
-          text: input.story.text,
-          year: input.story.year ?? this.now().getUTCFullYear(),
-          consentA: input.story.consentFrom.includes(a.id),
-          consentB: input.story.consentFrom.includes(b.id),
-          by: actor.accountId,
-        });
-      }
-      await unit.appendEvent(this.event('match.recorded', actor, matchId, correlationId));
+      await recordMatch(
+        unit,
+        { actor, correlationId, now: this.now, newId: this.newId },
+        { interestId: connectionId, a, b },
+        { note: input.note ?? null, story: input.story ?? null, fees: input.fees },
+      );
       return { matchedAt: this.now().toISOString() };
     });
   }

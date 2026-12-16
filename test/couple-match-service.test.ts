@@ -77,6 +77,8 @@ function setup(
     agencyAppCode: async () => 'MS',
     wantsSuccessRequest: async () => false,
     openSuccessRequest: async () => null,
+    sideInstalments: async () => [],
+    openNextInstalment: async () => null,
     cancelOpenSuccessRequests: async (_a: string, id: string) =>
       void calls.push(`cancel-success:${id}`),
     reopenProfile: async (_a: string, id: string) => void calls.push(`reopen:${id}`),

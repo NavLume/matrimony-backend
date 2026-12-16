@@ -1264,7 +1264,7 @@ paths:
         identity document waiting more than 2 days (`review_waiting`), a request waiting for the agent's approval more
         than 2 days (`request_in_review`), an approved request unanswered for more than 5 days
         (`request_unanswered`), a published client with an agent and no profile released after 3 days
-        (`no_candidates`), an accepted request with no meeting or match after 7 days (`no_meeting`), and an instalment past its due date that is neither paid nor reported (`instalment_due`). An agent sees
+        (`no_candidates`), an accepted request with no meeting or match after 7 days (`no_meeting`), and an instalment past its due date that is neither paid nor reported (`instalment_due`). For match requests: a "take it later" waiting for an admin (`match_later_pending`, admins only, listed at once) and a side still not ready 3 days after the request started while the other side is (`match_side_silent`). An agent sees
         their own clients; an admin sees everyone and a workload line for each agent. At most 300 items.
       security:
         - bearerAuth: []
@@ -2622,6 +2622,145 @@ paths:
                 properties:
                   matchedAt: { type: string, format: date-time }
         '422': { description: FEE_PLAN_TOTAL_TOO_HIGH if the success amount would put an existing fee plan above the total limit. }
+
+  /api/v1/staff/connections/{connectionId}/match-request:
+    parameters:
+      - { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: for, in: query, required: false, description: Put this client's side first., schema: { type: string, format: uuid } }
+    get:
+      tags: [Matches]
+      summary: The two-sided match request of an accepted proposal
+      description: |
+        Admin, or an agent who looks after either client (404 `CONNECTION_NOT_FOUND` otherwise). `request` is null
+        when none is open or standing. Each side carries its instalments and whether it is ready.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The request as the dialog shows it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchRequestView' }
+    post:
+      tags: [Matches]
+      summary: Start a match request
+      description: |
+        Opens a request with one side per client. When both sides are already ready the match is recorded at
+        once. 409 `MATCH_REQUEST_OPEN`, `CONNECTION_NOT_ACCEPTED`, `ALREADY_MATCHED`, `PROFILE_NOT_ACTIVE`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRequestInput' }
+      responses:
+        '201':
+          description: Started (and possibly already matched).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchRequestView' }
+    put:
+      tags: [Matches]
+      summary: Change the note or the story draft of an open match request
+      description: 409 `NO_OPEN_MATCH_REQUEST`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchRequestInput' }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchRequestView' }
+
+  /api/v1/staff/connections/{connectionId}/match-request/cancel:
+    parameters:
+      - { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: for, in: query, required: false, schema: { type: string, format: uuid } }
+    post:
+      tags: [Matches]
+      summary: Cancel an open match request
+      description: 409 `NO_OPEN_MATCH_REQUEST`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Cancelled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchRequestView' }
+
+  /api/v1/staff/connections/{connectionId}/match-request/sides/{profileId}/later:
+    parameters:
+      - { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: for, in: query, required: false, schema: { type: string, format: uuid } }
+    post:
+      tags: [Matches]
+      summary: Take this side's before-match money later
+      description: |
+        The side's agent or an admin (403 `MATCH_SIDE_NOT_YOURS`). An admin's choice is approved at once; an
+        agent's waits for an admin. On approval the date becomes the due date of the unpaid before-match
+        instalments. 409 `NO_OPEN_MATCH_REQUEST`, `NOTHING_OWED_BEFORE_MATCH`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchLaterInput' }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchRequestView' }
+
+  /api/v1/staff/connections/{connectionId}/match-request/sides/{profileId}/later/withdraw:
+    parameters:
+      - { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: for, in: query, required: false, schema: { type: string, format: uuid } }
+    post:
+      tags: [Matches]
+      summary: Take back a "later" choice that is not approved yet
+      description: 403 `MATCH_SIDE_NOT_YOURS`, 409 `NO_OPEN_MATCH_REQUEST`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Withdrawn.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchRequestView' }
+
+  /api/v1/staff/connections/{connectionId}/match-request/sides/{profileId}/later/decide:
+    parameters:
+      - { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: for, in: query, required: false, schema: { type: string, format: uuid } }
+    post:
+      tags: [Matches]
+      summary: Approve or decline an agent's "later" choice (admin)
+      description: A decline needs a reason and sends the side back to waiting. 409 `NO_OPEN_MATCH_REQUEST`, `NOTHING_TO_DECIDE`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchLaterDecision' }
+      responses:
+        '200':
+          description: Decided.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchRequestView' }
 
   /api/v1/staff/connections/{connectionId}/match/undo:
     post:
@@ -9644,6 +9783,113 @@ components:
         removed: { type: boolean }
         createdAt: { type: string, format: date-time }
         publishedAt: { type: [string, 'null'], format: date-time }
+    MatchRequestInput:
+      type: object
+      additionalProperties: false
+      properties:
+        note: { type: string, maxLength: 500 }
+        story:
+          anyOf: [{ $ref: '#/components/schemas/MatchStory' }, { type: 'null' }]
+    MatchStory:
+      type: object
+      additionalProperties: false
+      required: [names, text, consentFrom]
+      properties:
+        names:
+          type: object
+          additionalProperties: false
+          properties:
+            bn: { type: string, maxLength: 120 }
+            en: { type: string, maxLength: 120 }
+        text:
+          type: object
+          additionalProperties: false
+          properties:
+            bn: { type: string, maxLength: 1500 }
+            en: { type: string, maxLength: 1500 }
+        year: { type: integer, minimum: 1900, maximum: 2100 }
+        consentFrom: { type: array, maxItems: 2, items: { type: string, format: uuid } }
+    MatchLaterInput:
+      type: object
+      additionalProperties: false
+      required: [dueOn, note]
+      properties:
+        dueOn: { type: string, format: date }
+        note: { type: string, minLength: 3, maxLength: 500 }
+    MatchLaterDecision:
+      type: object
+      additionalProperties: false
+      required: [approve]
+      properties:
+        approve: { type: boolean }
+        reason: { type: string, maxLength: 300, description: Needed (at least 3 characters) to decline. }
+    MatchSideInstalment:
+      type: object
+      additionalProperties: false
+      required: [id, name, amount, dueOn, beforeMatch, status, referenceCode]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        amount: { type: integer }
+        dueOn: { type: [string, 'null'], format: date }
+        beforeMatch: { type: boolean }
+        status: { type: string, enum: [not_open, open, claimed, paid] }
+        referenceCode: { type: [string, 'null'] }
+    MatchLaterState:
+      type: object
+      additionalProperties: false
+      required: [dueOn, note, status, declineReason, requestedBy, decidedBy]
+      properties:
+        dueOn: { type: string, format: date }
+        note: { type: string }
+        status: { type: string, enum: [pending, approved, declined] }
+        declineReason: { type: [string, 'null'] }
+        requestedBy: { type: [string, 'null'], description: Name of who asked. }
+        decidedBy: { type: [string, 'null'], description: Name of the admin who decided. }
+    MatchSide:
+      type: object
+      additionalProperties: false
+      required: [profileId, memberCode, fullName, agentName, canAct, instalments, state, readyBy, owedBefore, owedAfter, later]
+      properties:
+        profileId: { type: string, format: uuid }
+        memberCode: { type: string }
+        fullName: { type: string }
+        agentName: { type: [string, 'null'] }
+        canAct: { type: boolean, description: The viewer may act on this side. }
+        instalments: { type: array, items: { $ref: '#/components/schemas/MatchSideInstalment' } }
+        state: { type: string, enum: [ready, waiting_payment, later_pending, later_declined] }
+        readyBy: { type: [string, 'null'], enum: [nothing_owed, paid, later, null] }
+        owedBefore: { type: integer }
+        owedAfter: { type: integer }
+        later:
+          anyOf: [{ $ref: '#/components/schemas/MatchLaterState' }, { type: 'null' }]
+    MatchRequestView:
+      type: object
+      additionalProperties: false
+      required: [connectionId, request, matchedAt, canDecide, sides]
+      properties:
+        connectionId: { type: string, format: uuid }
+        request:
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [id, status, startedAt, startedBy, note, story]
+              properties:
+                id: { type: string, format: uuid }
+                status: { type: string, enum: [open, matched, cancelled] }
+                startedAt: { type: string, format: date-time }
+                startedBy: { type: [string, 'null'], description: Name of who started it. }
+                note: { type: [string, 'null'] }
+                story:
+                  anyOf: [{ $ref: '#/components/schemas/MatchStory' }, { type: 'null' }]
+            - { type: 'null' }
+        matchedAt: { type: [string, 'null'], format: date-time }
+        canDecide: { type: boolean, description: The viewer is an admin. }
+        sides:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: { $ref: '#/components/schemas/MatchSide' }
     MarkMatchedInput:
       type: object
       additionalProperties: false
@@ -9952,7 +10198,7 @@ components:
       additionalProperties: false
       required: [kind, since, client, with, agent]
       properties:
-        kind: { type: string, enum: [review_waiting, request_in_review, request_unanswered, no_candidates, no_meeting, instalment_due] }
+        kind: { type: string, enum: [review_waiting, request_in_review, request_unanswered, no_candidates, no_meeting, instalment_due, match_later_pending, match_side_silent] }
         since: { type: string, format: date-time }
         client:
           type: object
@@ -10495,16 +10741,18 @@ components:
               name: { type: string, minLength: 1, maxLength: 60, description: Trimmed. Typed by the agent. }
               amount: { type: integer, minimum: 1, maximum: 100000000 }
               dueOn: { type: [string, 'null'], format: date }
+              beforeMatch: { type: boolean, description: 'Paid before the match is recorded. Always true for the first. Left out, a kept instalment keeps its answer and a new one is false.' }
     Instalment:
       type: object
       additionalProperties: false
-      required: [id, position, name, amount, dueOn, status, requestId, referenceCode]
+      required: [id, position, name, amount, dueOn, beforeMatch, status, requestId, referenceCode]
       properties:
         id: { type: string, format: uuid }
         position: { type: integer, minimum: 1, maximum: 20, description: '1 is the fee before matching.' }
         name: { type: string }
         amount: { type: integer, minimum: 1, maximum: 100000000 }
         dueOn: { type: [string, 'null'], format: date }
+        beforeMatch: { type: boolean, description: 'Paid before the match is recorded. Always true for the first.' }
         status: { type: string, enum: [not_open, open, claimed, paid], description: 'not_open = the agent has not asked for it yet.' }
         requestId: { type: [string, 'null'], format: uuid }
         referenceCode: { type: [string, 'null'] }
@@ -12975,6 +13223,11 @@ components:
                 payment_reversed,
                 lead_callback,
                 lead_overdue,
+                match_requested,
+                match_later_requested,
+                match_later_decided,
+                match_side_ready,
+                match_recorded,
                 pass_requested,
                 deletion_requested,
                 concern_reported,
@@ -13055,6 +13308,7 @@ components:
           clientSharedContact,
           otherSharedContact,
           matchedAt,
+          matchRequestOpen,
           guardianAdvice,
           other,
         ]
@@ -13067,6 +13321,7 @@ components:
         clientSharedContact: { type: boolean }
         otherSharedContact: { type: boolean }
         matchedAt: { type: [string, 'null'], format: date-time, description: When the connection was marked matched. }
+        matchRequestOpen: { type: boolean, description: A match request is open on this proposal. }
         guardianAdvice:
           anyOf: [{ $ref: '#/components/schemas/GuardianAdvice' }, { type: 'null' }]
         other:

@@ -38,6 +38,7 @@ import { registerCampaignLinkController } from './campaign-link-controller.js';
 import { registerBlogController } from './blog-controller.js';
 import { registerLeadReportController } from './lead-report-controller.js';
 import { registerCoupleMatchController } from './couple-match-controller.js';
+import { registerMatchRequestController } from './match-request-controller.js';
 import { registerActivityController } from './activity-controller.js';
 import { registerGuardianController } from './guardian-controller.js';
 import { registerClientLoginController } from './client-login-controller.js';
@@ -182,6 +183,7 @@ export interface AppDependencies {
   guardians?: Parameters<typeof registerGuardianController>[1];
   activity?: Parameters<typeof registerActivityController>[1];
   coupleMatches?: Parameters<typeof registerCoupleMatchController>[1];
+  matchRequests?: Parameters<typeof registerMatchRequestController>[1];
   legal?: Parameters<typeof registerLegalController>[1];
   agreements?: Parameters<typeof registerAgreementController>[1] & {
     mustAgree(actor: {
@@ -435,6 +437,7 @@ export async function buildApp(deps: AppDependencies) {
   if (deps.guardians) registerGuardianController(app, deps.guardians, config);
   if (deps.activity) registerActivityController(app, deps.activity);
   if (deps.coupleMatches) registerCoupleMatchController(app, deps.coupleMatches);
+  if (deps.matchRequests) registerMatchRequestController(app, deps.matchRequests);
   if (deps.siteContent) registerSiteContentController(app, deps.siteContent);
   if (deps.showcase && deps.showcaseProcess)
     registerShowcaseController(app, deps.showcase, deps.showcaseProcess, human);

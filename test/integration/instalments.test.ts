@@ -54,7 +54,13 @@ await test('instalments on real PostgreSQL: named parts, several open at once, t
   await operator.query(
     `INSERT INTO matrimony.member_profiles (agency_id, id, member_code, created_by_account_id, assigned_agent_id, full_name, service_mode, verified_at, verified_by, verified_checks)
      VALUES ($1, $2, $3, $4, $5, 'Instalment client', 'assisted', now(), $4, ARRAY['identity'])`,
-    [agencyId, clientId, `P${clientId.slice(0, 8).toUpperCase()}`, admin.accountId, agent.accountId],
+    [
+      agencyId,
+      clientId,
+      `P${clientId.slice(0, 8).toUpperCase()}`,
+      admin.accountId,
+      agent.accountId,
+    ],
   );
   const payment = new PaymentService(
     new PaymentDbService(db, new PaymentRepository(), new EventRepository()),
@@ -99,6 +105,40 @@ await test('instalments on real PostgreSQL: named parts, several open at once, t
     ],
   );
 
+  await t.test('before or after the match is stored; the first can never be after', async () => {
+    assert.deepEqual(
+      plan.instalments.map((item) => item.beforeMatch),
+      [true, false, false],
+    );
+    const ticked = await payment.setInstalments(
+      agent,
+      clientId,
+      {
+        instalments: plan.instalments.map((item, index) => ({
+          id: item.id,
+          name: item.name,
+          amount: item.amount,
+          dueOn: item.dueOn,
+          ...(index === 1 ? { beforeMatch: true } : {}),
+        })),
+      },
+      'test',
+    );
+    assert.deepEqual(
+      ticked.instalments.map((item) => item.beforeMatch),
+      [true, true, false],
+    );
+    await assert.rejects(
+      db.transaction(agencyId, (tx) =>
+        tx.query(
+          'UPDATE matrimony.fee_instalments SET before_match = false WHERE profile_id = $1 AND position = 1',
+          [clientId],
+        ),
+      ),
+      /fee_instalments_first_before_match/,
+    );
+  });
+
   await t.test('the first instalment is the gate before matching', async () => {
     assert.equal((await readiness()).feePaid, false);
     const first = plan.instalments[0]!;
@@ -125,33 +165,39 @@ await test('instalments on real PostgreSQL: named parts, several open at once, t
     assert.equal(wants, false);
   });
 
-  await t.test('an instalment past its due date is on the agenda until it is reported', async () => {
-    const attention = new AttentionRepository();
-    const limits = parseSettings(null).attention;
-    const items = await db.transaction(agencyId, (tx) =>
-      attention.items(tx, agencyId, agent.accountId, limits),
-    );
-    assert.equal(items.filter((item) => item.kind === 'instalment_due').length, 1);
-    const second = plan.instalments[1]!;
-    const ledger = await payment.ledger(agent, { kind: 'client', profileId: clientId });
-    const requestId = ledger.instalments.find((item) => item.id === second.id)!.requestId!;
-    await payment.recordOfficePayment(agent, clientId, requestId, { amount: 7000 }, 'test');
-    const after = await db.transaction(agencyId, (tx) =>
-      attention.items(tx, agencyId, agent.accountId, limits),
-    );
-    assert.equal(after.filter((item) => item.kind === 'instalment_due').length, 0);
-  });
+  await t.test(
+    'an instalment past its due date is on the agenda until it is reported',
+    async () => {
+      const attention = new AttentionRepository();
+      const limits = parseSettings(null).attention;
+      const items = await db.transaction(agencyId, (tx) =>
+        attention.items(tx, agencyId, agent.accountId, limits),
+      );
+      assert.equal(items.filter((item) => item.kind === 'instalment_due').length, 1);
+      const second = plan.instalments[1]!;
+      const ledger = await payment.ledger(agent, { kind: 'client', profileId: clientId });
+      const requestId = ledger.instalments.find((item) => item.id === second.id)!.requestId!;
+      await payment.recordOfficePayment(agent, clientId, requestId, { amount: 7000 }, 'test');
+      const after = await db.transaction(agencyId, (tx) =>
+        attention.items(tx, agencyId, agent.accountId, limits),
+      );
+      assert.equal(after.filter((item) => item.kind === 'instalment_due').length, 0);
+    },
+  );
 
-  await t.test('another agency sees no instalments, and the runtime role cannot delete one', async () => {
-    const seen = await db.transaction(otherAgency, (tx) =>
-      tx.query('SELECT count(*)::int AS n FROM matrimony.fee_instalments'),
-    );
-    assert.equal(seen.rows[0]?.n, 0);
-    await assert.rejects(
-      db.transaction(agencyId, (tx) =>
-        tx.query('DELETE FROM matrimony.fee_instalments WHERE profile_id = $1', [clientId]),
-      ),
-      /permission denied/,
-    );
-  });
+  await t.test(
+    'another agency sees no instalments, and the runtime role cannot delete one',
+    async () => {
+      const seen = await db.transaction(otherAgency, (tx) =>
+        tx.query('SELECT count(*)::int AS n FROM matrimony.fee_instalments'),
+      );
+      assert.equal(seen.rows[0]?.n, 0);
+      await assert.rejects(
+        db.transaction(agencyId, (tx) =>
+          tx.query('DELETE FROM matrimony.fee_instalments WHERE profile_id = $1', [clientId]),
+        ),
+        /permission denied/,
+      );
+    },
+  );
 });

@@ -3,6 +3,7 @@ import type { AdminStory } from '../../../bo/success-story.js';
 import { profileQueries } from '../query/profile.js';
 import { MAX_PAYMENT_AMOUNT } from '../../../bo/payment.js';
 import type { OwnMatch } from '../../../bo/story-answer.js';
+import type { LaterState, MatchStory, SideInstalment } from '../../../bo/match-request.js';
 
 type Row = Record<string, unknown>;
 
@@ -44,6 +45,18 @@ export interface ManualStoryWrite {
   /** How the couple gave permission; null when they have not (yet). */
   consentNote: string | null;
   by: string;
+}
+
+/** A match request as stored (match payment flow, 16 December 2026). */
+export interface StoredMatchRequest {
+  id: string;
+  status: 'open' | 'matched' | 'cancelled';
+  startedBy: string;
+  startedByName: string | null;
+  startedAt: string;
+  note: string | null;
+  story: MatchStory | null;
+  closedAt: string | null;
 }
 
 export interface MatchProfile {
@@ -580,5 +593,340 @@ export class CoupleMatchRepository {
         WHERE agency_id = $1 AND id = $2 AND removed_at IS NULL`,
       [agencyId, storyId, yes, by],
     );
+  }
+
+  // ---- Match requests (match payment flow, step 2, 16 December 2026) ----
+
+  /** The request of a proposal: the open one, else the one whose match still stands. Locked when `lock`. */
+  async matchRequest(
+    tx: Transaction,
+    agencyId: string,
+    interestId: string,
+    lock = false,
+  ): Promise<StoredMatchRequest | null> {
+    const result = await tx.query(
+      `SELECT r.id, r.status, r.started_by, a.display_name AS started_name, r.started_at, r.note, r.story,
+              r.closed_at
+         FROM matrimony.match_requests r
+         LEFT JOIN matrimony.accounts a ON a.agency_id = r.agency_id AND a.id = r.started_by
+         LEFT JOIN matrimony.couple_matches m ON m.agency_id = r.agency_id AND m.id = r.match_id
+        WHERE r.agency_id = $1 AND r.interest_id = $2
+          AND (r.status = 'open' OR (r.status = 'matched' AND m.undone_at IS NULL))
+        ORDER BY r.started_at DESC LIMIT 1 ${lock ? 'FOR UPDATE OF r' : ''}`,
+      [agencyId, interestId],
+    );
+    const row = result.rows[0] as Row | undefined;
+    return row
+      ? {
+          id: row.id as string,
+          status: row.status as StoredMatchRequest['status'],
+          startedBy: row.started_by as string,
+          startedByName: (row.started_name as string | null) ?? null,
+          startedAt: (row.started_at as Date).toISOString(),
+          note: (row.note as string | null) ?? null,
+          story: (row.story as MatchStory | null) ?? null,
+          closedAt: row.closed_at ? (row.closed_at as Date).toISOString() : null,
+        }
+      : null;
+  }
+
+  /** Opens a request with its two sides. Null when another one is already open (the unique index). */
+  async insertMatchRequest(
+    tx: Transaction,
+    agencyId: string,
+    r: {
+      interestId: string;
+      by: string;
+      note: string | null;
+      story: MatchStory | null;
+      sides: string[];
+    },
+  ): Promise<string | null> {
+    const result = await tx.query(
+      `INSERT INTO matrimony.match_requests (agency_id, interest_id, started_by, note, story)
+       VALUES ($1, $2, $3, $4, $5::jsonb)
+       ON CONFLICT (agency_id, interest_id) WHERE status = 'open' DO NOTHING RETURNING id`,
+      [agencyId, r.interestId, r.by, r.note, r.story ? JSON.stringify(r.story) : null],
+    );
+    const id = (result.rows[0] as Row | undefined)?.id as string | undefined;
+    if (!id) return null;
+    await tx.query(
+      `INSERT INTO matrimony.match_request_sides (agency_id, request_id, profile_id)
+       SELECT $1, $2, unnest($3::uuid[])`,
+      [agencyId, id, r.sides],
+    );
+    return id;
+  }
+
+  async updateMatchRequest(
+    tx: Transaction,
+    agencyId: string,
+    id: string,
+    patch: { note?: string | null; story?: MatchStory | null },
+  ): Promise<void> {
+    await tx.query(
+      `UPDATE matrimony.match_requests
+          SET note = CASE WHEN $3::boolean THEN $4 ELSE note END,
+              story = CASE WHEN $5::boolean THEN $6::jsonb ELSE story END,
+              updated_at = now()
+        WHERE agency_id = $1 AND id = $2 AND status = 'open'`,
+      [
+        agencyId,
+        id,
+        patch.note !== undefined,
+        patch.note ?? null,
+        patch.story !== undefined,
+        patch.story ? JSON.stringify(patch.story) : null,
+      ],
+    );
+  }
+
+  /** Ends an open request: matched (with its match) or cancelled. */
+  async closeMatchRequest(
+    tx: Transaction,
+    agencyId: string,
+    id: string,
+    end: { status: 'matched'; matchId: string; by: string } | { status: 'cancelled'; by: string },
+  ): Promise<void> {
+    await tx.query(
+      `UPDATE matrimony.match_requests
+          SET status = $3, match_id = $4, closed_by = $5, closed_at = now(), updated_at = now()
+        WHERE agency_id = $1 AND id = $2 AND status = 'open'`,
+      [agencyId, id, end.status, end.status === 'matched' ? end.matchId : null, end.by],
+    );
+  }
+
+  /** The "take it later" answer of each side of a request, with the names of who asked and who decided. */
+  async laterOfSides(
+    tx: Transaction,
+    agencyId: string,
+    requestId: string,
+  ): Promise<Map<string, LaterState>> {
+    const result = await tx.query(
+      `SELECT s.profile_id, to_char(s.later_on, 'YYYY-MM-DD') AS later_on, s.later_note, s.later_status,
+              s.decline_reason, l.display_name AS later_name, d.display_name AS decided_name
+         FROM matrimony.match_request_sides s
+         LEFT JOIN matrimony.accounts l ON l.agency_id = s.agency_id AND l.id = s.later_by
+         LEFT JOIN matrimony.accounts d ON d.agency_id = s.agency_id AND d.id = s.decided_by
+        WHERE s.agency_id = $1 AND s.request_id = $2 AND s.later_status IS NOT NULL`,
+      [agencyId, requestId],
+    );
+    return new Map(
+      result.rows.map((row: Row) => [
+        row.profile_id as string,
+        {
+          dueOn: row.later_on as string,
+          note: row.later_note as string,
+          status: row.later_status as LaterState['status'],
+          declineReason: (row.decline_reason as string | null) ?? null,
+          requestedBy: (row.later_name as string | null) ?? null,
+          decidedBy: (row.decided_name as string | null) ?? null,
+        },
+      ]),
+    );
+  }
+
+  /** Records (or replaces) a side's "take it later". `approvedBy` set = an admin asked: approved at once. */
+  async setLater(
+    tx: Transaction,
+    agencyId: string,
+    requestId: string,
+    profileId: string,
+    later: { dueOn: string; note: string; by: string; approvedBy: string | null },
+  ): Promise<boolean> {
+    const result = await tx.query(
+      `UPDATE matrimony.match_request_sides
+          SET later_on = $4, later_note = $5, later_by = $6, later_at = now(),
+              later_status = CASE WHEN $7::uuid IS NULL THEN 'pending' ELSE 'approved' END,
+              decided_by = $7::uuid, decided_at = CASE WHEN $7::uuid IS NULL THEN NULL ELSE now() END,
+              decline_reason = NULL
+        WHERE agency_id = $1 AND request_id = $2 AND profile_id = $3 RETURNING 1`,
+      [agencyId, requestId, profileId, later.dueOn, later.note, later.by, later.approvedBy],
+    );
+    return result.rows.length > 0;
+  }
+
+  async clearLater(tx: Transaction, agencyId: string, requestId: string, profileId: string) {
+    await tx.query(
+      `UPDATE matrimony.match_request_sides
+          SET later_on = NULL, later_note = NULL, later_by = NULL, later_at = NULL, later_status = NULL,
+              decided_by = NULL, decided_at = NULL, decline_reason = NULL, ready_notified_at = NULL
+        WHERE agency_id = $1 AND request_id = $2 AND profile_id = $3`,
+      [agencyId, requestId, profileId],
+    );
+  }
+
+  /**
+   * Notes that the other side was told this side is ready. True only the first time (the UPDATE claims it), so two
+   * rounds at once never tell twice.
+   */
+  async markReadyNotified(
+    tx: Transaction,
+    agencyId: string,
+    requestId: string,
+    profileId: string,
+  ): Promise<boolean> {
+    const result = await tx.query(
+      `UPDATE matrimony.match_request_sides SET ready_notified_at = now()
+        WHERE agency_id = $1 AND request_id = $2 AND profile_id = $3 AND ready_notified_at IS NULL
+        RETURNING 1`,
+      [agencyId, requestId, profileId],
+    );
+    return result.rows.length > 0;
+  }
+
+  /** An admin's decision on a waiting "take it later". False when nothing was waiting. */
+  async decideLater(
+    tx: Transaction,
+    agencyId: string,
+    requestId: string,
+    profileId: string,
+    decision: { approve: boolean; by: string; reason: string | null },
+  ): Promise<boolean> {
+    const result = await tx.query(
+      `UPDATE matrimony.match_request_sides
+          SET later_status = CASE WHEN $4::boolean THEN 'approved' ELSE 'declined' END,
+              decided_by = $5, decided_at = now(),
+              decline_reason = CASE WHEN $4::boolean THEN NULL ELSE $6 END
+        WHERE agency_id = $1 AND request_id = $2 AND profile_id = $3 AND later_status = 'pending'
+        RETURNING 1`,
+      [agencyId, requestId, profileId, decision.approve, decision.by, decision.reason],
+    );
+    return result.rows.length > 0;
+  }
+
+  /** The date of an approved "take it later" becomes the due date of what is still unpaid before the match. */
+  async setDueOfOwedBefore(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+    dueOn: string,
+    by: string,
+  ) {
+    await tx.query(
+      `UPDATE matrimony.fee_instalments i
+          SET due_on = $3, updated_by = $4, updated_at = now()
+        WHERE i.agency_id = $1 AND i.profile_id = $2 AND i.removed_at IS NULL AND i.before_match
+          AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
+                           WHERE q.agency_id = i.agency_id AND q.instalment_id = i.id AND q.status = 'confirmed')`,
+      [agencyId, profileId, dueOn, by],
+    );
+  }
+
+  /** A client's instalments with where each stands (from the newest request that is not cancelled). */
+  async sideInstalments(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+  ): Promise<SideInstalment[]> {
+    const result = await tx.query(
+      `SELECT i.id, i.name, i.amount::bigint AS amount, to_char(i.due_on, 'YYYY-MM-DD') AS due_on, i.before_match,
+              q.status AS request_status, q.reference_code
+         FROM matrimony.fee_instalments i
+         LEFT JOIN LATERAL (
+           SELECT status, reference_code FROM matrimony.payment_requests
+            WHERE agency_id = i.agency_id AND instalment_id = i.id AND status <> 'cancelled'
+            ORDER BY created_at DESC LIMIT 1) q ON true
+        WHERE i.agency_id = $1 AND i.profile_id = $2 AND i.removed_at IS NULL
+        ORDER BY i.position, i.created_at, i.id`,
+      [agencyId, profileId],
+    );
+    return result.rows.map((row: Row) => ({
+      id: row.id as string,
+      name: row.name as string,
+      amount: Number(row.amount),
+      dueOn: (row.due_on as string | null) ?? null,
+      beforeMatch: row.before_match === true,
+      status:
+        row.request_status === 'confirmed'
+          ? 'paid'
+          : row.request_status === 'claimed'
+            ? 'claimed'
+            : row.request_status
+              ? 'open'
+              : 'not_open',
+      referenceCode: (row.reference_code as string | null) ?? null,
+    }));
+  }
+
+  /** The name of the agent who looks after a client. */
+  async agentName(tx: Transaction, agencyId: string, accountId: string): Promise<string | null> {
+    const result = await tx.query(
+      'SELECT display_name FROM matrimony.accounts WHERE agency_id = $1 AND id = $2',
+      [agencyId, accountId],
+    );
+    return ((result.rows[0] as Row | undefined)?.display_name as string | null) ?? null;
+  }
+
+  /** The active admins of the agency (who decide a "take it later" and stand in for a client with no agent). */
+  async adminIds(tx: Transaction, agencyId: string): Promise<string[]> {
+    const result = await tx.query(
+      `SELECT id FROM matrimony.accounts
+        WHERE agency_id = $1 AND role = 'admin' AND status = 'active' ORDER BY created_at, id`,
+      [agencyId],
+    );
+    return result.rows.map((row: Row) => row.id as string);
+  }
+
+  /** An inbox line for staff about a match request. `forProfileId` is the client page it opens. */
+  async notifyStaff(
+    tx: Transaction,
+    agencyId: string,
+    recipient: string,
+    template: string,
+    payload: { forProfileId: string; aboutProfileId: string; interestId: string; what?: string },
+  ): Promise<void> {
+    await tx.query(
+      `INSERT INTO matrimony.notifications (agency_id, recipient_account_id, event_key, template_key, payload)
+       VALUES ($1, $2, $3 || ':' || gen_random_uuid()::text, $3, $4::jsonb)`,
+      [agencyId, recipient, template, JSON.stringify(payload)],
+    );
+  }
+
+  /** The open requests of the agency, oldest first (the round that records the ones whose sides became ready). */
+  async openMatchRequests(tx: Transaction, agencyId: string, limit: number): Promise<string[]> {
+    const result = await tx.query(
+      `SELECT interest_id FROM matrimony.match_requests
+        WHERE agency_id = $1 AND status = 'open' ORDER BY started_at LIMIT $2`,
+      [agencyId, limit],
+    );
+    return result.rows.map((row: Row) => row.interest_id as string);
+  }
+
+  /** The open requests a client is a side of. */
+  async openRequestsOf(tx: Transaction, agencyId: string, profileId: string): Promise<string[]> {
+    const result = await tx.query(
+      `SELECT r.interest_id FROM matrimony.match_requests r
+         JOIN matrimony.match_request_sides s ON s.agency_id = r.agency_id AND s.request_id = r.id
+        WHERE r.agency_id = $1 AND r.status = 'open' AND s.profile_id = $2`,
+      [agencyId, profileId],
+    );
+    return result.rows.map((row: Row) => row.interest_id as string);
+  }
+
+  /**
+   * At the match, the next instalment nobody asked for yet is opened for payment (the after-match ones, and those
+   * taken later). Returns the new request's id, or null when nothing is left to open or the reference was taken.
+   */
+  async openNextInstalment(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+    reference: string,
+    by: string,
+  ): Promise<string | null> {
+    const result = await tx.query(
+      `INSERT INTO matrimony.payment_requests
+         (agency_id, profile_id, stage, amount, reference_code, created_by, instalment_id)
+       SELECT $1, $2, CASE WHEN i.position = 1 THEN 'registration' ELSE 'success' END, i.amount, $3, $4, i.id
+         FROM matrimony.fee_instalments i
+        WHERE i.agency_id = $1 AND i.profile_id = $2 AND i.removed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
+                           WHERE q.agency_id = i.agency_id AND q.instalment_id = i.id AND q.status <> 'cancelled')
+        ORDER BY i.position LIMIT 1
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [agencyId, profileId, reference, by],
+    );
+    return ((result.rows[0] as Row | undefined)?.id as string | undefined) ?? null;
   }
 }

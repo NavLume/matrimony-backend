@@ -18,6 +18,8 @@ export function startMessageRounds(
   everyMs: number = MESSAGE_ROUND_EVERY_MS,
   /** Website enquiries nobody has called within the agency's time limit. */
   leads?: { remindOverdue(agencyId: string, correlationId: string): Promise<number> },
+  /** Match requests whose two sides became ready (a missed after-payment step, or a later that was approved). */
+  matches?: { settleAll(agencyId: string, correlationId: string): Promise<number> },
 ): () => void {
   let running = false;
   const tick = async () => {
@@ -34,6 +36,10 @@ export function startMessageRounds(
             const overdue = await leads.remindOverdue(agencyId, `leads-${randomUUID()}`);
             if (overdue > 0)
               logger.info({ agencyId, overdue }, 'Enquiry follow-up reminders added');
+          }
+          if (matches) {
+            const matched = await matches.settleAll(agencyId, `matches-${randomUUID()}`);
+            if (matched > 0) logger.info({ agencyId, matched }, 'Match requests recorded');
           }
         } catch {
           logger.error({ agencyId, code: 'MESSAGE_ROUND_FAILED' }, 'Message round failed');

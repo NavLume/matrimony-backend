@@ -1,0 +1,325 @@
+import { randomUUID } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Pool } from 'pg';
+import { migrate } from '../../scripts/migrate.js';
+import { Database } from '../../src/db/config/database.js';
+import { AttentionRepository } from '../../src/db/raw/repository/attention-repository.js';
+import { CoupleMatchRepository } from '../../src/db/raw/repository/couple-match-repository.js';
+import { EventRepository } from '../../src/db/raw/repository/event-repository.js';
+import { PaymentRepository } from '../../src/db/raw/repository/payment-repository.js';
+import { CoupleMatchDbService } from '../../src/db/service/couple-match-db-service.js';
+import { PaymentDbService } from '../../src/db/service/payment-db-service.js';
+import { AppError } from '../../src/exception/app-error.js';
+import { MatchRequestService } from '../../src/service/match-request-service.js';
+import { PaymentService } from '../../src/service/payment-service.js';
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl || new URL(databaseUrl).pathname !== '/matrimony_scaffold_test')
+  throw new Error('Set TEST_DATABASE_URL to the isolated database matrimony_scaffold_test');
+
+const code = (status: number, name: string) => (error: unknown) =>
+  error instanceof AppError && error.status === status && error.code === name;
+
+await test('match requests on real PostgreSQL: two sides, later, payment settles, constraints, isolation', async (t) => {
+  await migrate(databaseUrl, false);
+  const operator = new Pool({ connectionString: databaseUrl });
+  const runtimeUrl = new URL(databaseUrl);
+  runtimeUrl.username = 'scaffold_test_app';
+  runtimeUrl.password = 'test-only';
+  const db = new Database(new Pool({ connectionString: runtimeUrl.href }));
+  t.after(async () => {
+    await db.close();
+    await operator.end();
+  });
+  await operator.query(`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'scaffold_test_app') THEN
+    CREATE ROLE scaffold_test_app LOGIN PASSWORD 'test-only' NOSUPERUSER NOBYPASSRLS; END IF; END $$;
+    GRANT matrimony_runtime TO scaffold_test_app;`);
+
+  const agencyId = randomUUID();
+  const otherAgency = randomUUID();
+  for (const id of [agencyId, otherAgency])
+    await operator.query(
+      'INSERT INTO matrimony.agencies (id, slug, hostname, name, app_code) VALUES ($1, $2, $3, $2, $4)',
+      [
+        id,
+        `mr-${id.slice(0, 8)}`,
+        `mr-${id.slice(0, 8)}.localhost`,
+        `MR${id
+          .slice(0, 4)
+          .replace(/[^0-9A-Za-z]/g, '0')
+          .toUpperCase()}`,
+      ],
+    );
+  const account = async (role: 'admin' | 'agent') => {
+    const id = randomUUID();
+    await operator.query(
+      `INSERT INTO matrimony.accounts (id, agency_id, role, display_name, status, email, auth_issuer, auth_subject)
+       VALUES ($1, $2, $3, $3::text, 'active', $4, 'https://test.example', ($1::uuid)::text)`,
+      [id, agencyId, role, `${id}@example.com`],
+    );
+    return { agencyId, accountId: id, role };
+  };
+  const admin = await account('admin');
+  const salma = await account('agent');
+  const kamal = await account('agent');
+  const client = async (name: string, agentId: string) => {
+    const id = randomUUID();
+    await operator.query(
+      `INSERT INTO matrimony.member_profiles (agency_id, id, member_code, created_by_account_id, assigned_agent_id, full_name, service_mode, status, verified_at, verified_by, verified_checks)
+       VALUES ($1, $2, $3, $4, $5, $6, 'assisted', 'active', now(), $4, ARRAY['identity'])`,
+      [agencyId, id, `R${id.slice(0, 7).toUpperCase()}`, admin.accountId, agentId, name],
+    );
+    return id;
+  };
+  const rahim = await client('Rahim', salma.accountId);
+  const nusrat = await client('Nusrat', kamal.accountId);
+  const interestId = (
+    await operator.query<{ id: string }>(
+      `INSERT INTO matrimony.interests
+         (agency_id, sender_profile_id, recipient_profile_id, initiated_by_account_id, status, responded_at, responded_by_account_id)
+       VALUES ($1, $2, $3, $4, 'accepted', now(), $5) RETURNING id`,
+      [agencyId, rahim, nusrat, salma.accountId, kamal.accountId],
+    )
+  ).rows[0]!.id;
+
+  const payment = new PaymentService(
+    new PaymentDbService(db, new PaymentRepository(), new EventRepository()),
+    { put: async () => {}, get: async () => null, delete: async () => {} },
+    { error: () => {} },
+  );
+  const requests = new MatchRequestService(
+    new CoupleMatchDbService(db, new CoupleMatchRepository(), new EventRepository()),
+  );
+  payment.onPaid((agency, profileId, correlationId) =>
+    requests.settleProfile(agency, profileId, correlationId),
+  );
+
+  // Rahim: the first part paid, a second part before the match, a third after. Nusrat: nothing before the match.
+  const rahimPlan = await payment.setInstalments(
+    salma,
+    rahim,
+    {
+      instalments: [
+        { name: 'Registration fee', amount: 5000 },
+        { name: 'Before the wedding', amount: 7000, beforeMatch: true },
+        { name: 'After the wedding', amount: 20000 },
+      ],
+    },
+    'test',
+  );
+  await payment.setInstalments(
+    kamal,
+    nusrat,
+    {
+      instalments: [
+        { name: 'Registration fee', amount: 5000 },
+        { name: 'Success fee', amount: 15000 },
+      ],
+    },
+    'test',
+  );
+  const openRequestOf = async (profileId: string, position: number) =>
+    (
+      await operator.query<{ id: string }>(
+        `SELECT r.id FROM matrimony.payment_requests r
+           JOIN matrimony.fee_instalments i ON i.agency_id = r.agency_id AND i.id = r.instalment_id
+          WHERE i.profile_id = $1 AND i.position = $2 AND r.status = 'open'`,
+        [profileId, position],
+      )
+    ).rows[0]?.id;
+  for (const [actor, profileId] of [
+    [salma, rahim],
+    [kamal, nusrat],
+  ] as const)
+    await payment.recordOfficePayment(
+      actor,
+      profileId,
+      (await openRequestOf(profileId, 1))!,
+      { amount: 5000 },
+      'test',
+    );
+
+  await t.test(
+    'an agent of either side starts it; Rahim owes before the match, so it stays open',
+    async () => {
+      const view = await requests.start(
+        kamal,
+        interestId,
+        { note: 'Families agreed' },
+        'r1',
+        nusrat,
+      );
+      assert.equal(view.request?.status, 'open');
+      assert.equal(view.request?.startedBy, 'agent');
+      assert.equal(view.sides[0].profileId, nusrat);
+      assert.equal(view.sides[0].state, 'ready');
+      assert.equal(view.sides[0].readyBy, 'nothing_owed');
+      assert.equal(view.sides[1].state, 'waiting_payment');
+      assert.equal(view.sides[1].owedBefore, 7000);
+      assert.equal(view.sides[1].owedAfter, 20000);
+      assert.equal(view.sides[1].canAct, false);
+      await assert.rejects(
+        requests.start(salma, interestId, {}, 'r2'),
+        code(409, 'MATCH_REQUEST_OPEN'),
+      );
+      const notices = await operator.query(
+        `SELECT recipient_account_id, template_key FROM matrimony.notifications
+        WHERE agency_id = $1 AND template_key = 'match.requested'`,
+        [agencyId],
+      );
+      assert.deepEqual(
+        notices.rows.map((row) => row.recipient_account_id),
+        [salma.accountId],
+      );
+    },
+  );
+
+  await t.test('only one open request per proposal, even written directly', async () => {
+    await assert.rejects(
+      operator.query(
+        `INSERT INTO matrimony.match_requests (agency_id, interest_id, started_by) VALUES ($1, $2, $3)`,
+        [agencyId, interestId, admin.accountId],
+      ),
+      /match_requests_one_open/,
+    );
+  });
+
+  await t.test(
+    'agent asks later, admin declines, the reason is stored and the side waits',
+    async () => {
+      await requests.askLater(
+        salma,
+        interestId,
+        rahim,
+        { dueOn: '2027-01-15', note: 'Paid after the wedding' },
+        'r3',
+      );
+      const declined = await requests.decideLater(
+        admin,
+        interestId,
+        rahim,
+        { approve: false, reason: 'Collect it before' },
+        'r4',
+      );
+      const side = declined.sides.find((item) => item.profileId === rahim)!;
+      assert.equal(side.state, 'later_declined');
+      assert.equal(side.later?.declineReason, 'Collect it before');
+      await assert.rejects(
+        operator.query(
+          `UPDATE matrimony.match_request_sides SET decline_reason = NULL WHERE profile_id = $1`,
+          [rahim],
+        ),
+        /check/i,
+      );
+      await requests.withdrawLater(salma, interestId, rahim);
+    },
+  );
+
+  await t.test(
+    'the agenda: a waiting "later" for admins at once, a silent side after 3 days for its agent',
+    async () => {
+      const attention = new AttentionRepository();
+      const agenda = (agentId: string | null) =>
+        db.transaction(agencyId, async (tx) =>
+          (
+            await attention.items(tx, agencyId, agentId, await attention.limits(tx, agencyId))
+          ).filter((item) => item.kind.startsWith('match_')),
+        );
+      await requests.askLater(
+        salma,
+        interestId,
+        rahim,
+        { dueOn: '2027-01-15', note: 'Paid after the wedding' },
+        'r7',
+      );
+      const forAdmin = await agenda(null);
+      assert.deepEqual(
+        forAdmin.map((item) => [item.kind, item.client.id, item.with?.fullName]),
+        [['match_later_pending', rahim, 'Nusrat']],
+      );
+      assert.deepEqual(await agenda(salma.accountId), [], 'an agent never lists a "later"');
+
+      await operator.query(
+        `UPDATE matrimony.match_requests SET started_at = now() - interval '4 days' WHERE interest_id = $1`,
+        [interestId],
+      );
+      assert.deepEqual(
+        (await agenda(salma.accountId)).map((item) => item.kind),
+        [],
+        'a side waiting for the admin is not silent',
+      );
+      await requests.withdrawLater(salma, interestId, rahim);
+      assert.deepEqual(
+        (await agenda(salma.accountId)).map((item) => [item.kind, item.client.id]),
+        [['match_side_silent', rahim]],
+      );
+      assert.deepEqual(await agenda(kamal.accountId), [], "Nusrat's side is ready");
+      assert.equal((await agenda(null)).length, 1, 'the admin sees it too');
+      await operator.query(
+        `UPDATE matrimony.match_requests SET started_at = now() - interval '2 days' WHERE interest_id = $1`,
+        [interestId],
+      );
+      assert.deepEqual(await agenda(salma.accountId), [], 'not before 3 days');
+    },
+  );
+
+  await t.test('another agency cannot see the request', async () => {
+    const rows = await db.transaction(otherAgency, (tx) =>
+      tx.query('SELECT id FROM matrimony.match_requests WHERE interest_id = $1', [interestId]),
+    );
+    assert.equal(rows.rows.length, 0);
+    await assert.rejects(
+      requests.view({ ...admin, agencyId: otherAgency }, interestId),
+      code(404, 'CONNECTION_NOT_FOUND'),
+    );
+  });
+
+  await t.test(
+    'paying the before-match part records the match and opens every remaining part',
+    async () => {
+      const second = rahimPlan.instalments[1]!;
+      await payment.openInstalment(salma, rahim, second.id, 'r5');
+      await payment.recordOfficePayment(
+        salma,
+        rahim,
+        (await openRequestOf(rahim, 2))!,
+        { amount: 7000 },
+        'r6',
+      );
+      const view = await requests.view(salma, interestId, rahim);
+      assert.equal(view.request?.status, 'matched');
+      assert.ok(view.matchedAt);
+      const statuses = await operator.query<{ status: string }>(
+        `SELECT status FROM matrimony.member_profiles WHERE id = ANY($1::uuid[])`,
+        [[rahim, nusrat]],
+      );
+      assert.deepEqual(
+        statuses.rows.map((row) => row.status),
+        ['matched', 'matched'],
+      );
+      assert.ok(await openRequestOf(rahim, 3), "Rahim's after-match part is open");
+      assert.ok(await openRequestOf(nusrat, 2), "Nusrat's success fee is open");
+      const match = await operator.query(
+        `SELECT id FROM matrimony.couple_matches WHERE interest_id = $1 AND undone_at IS NULL`,
+        [interestId],
+      );
+      assert.equal(match.rows.length, 1);
+      const told = await operator.query<{ recipient_account_id: string }>(
+        `SELECT recipient_account_id FROM matrimony.notifications
+        WHERE agency_id = $1 AND template_key = 'match.recorded_staff' ORDER BY recipient_account_id`,
+        [agencyId],
+      );
+      assert.deepEqual(
+        told.rows.map((row) => row.recipient_account_id).sort(),
+        [salma.accountId, kamal.accountId].sort(),
+      );
+      assert.equal(await requests.settleAll(agencyId, 'round'), 0, 'nothing left to settle');
+      const ready = await operator.query(
+        `SELECT 1 FROM matrimony.notifications WHERE agency_id = $1 AND template_key = 'match.side_ready'`,
+        [agencyId],
+      );
+      assert.equal(ready.rows.length, 0, 'Nusrat was ready at the start; the request line said so');
+    },
+  );
+});

@@ -133,6 +133,25 @@ export class PaymentService {
       Array.from({ length: 5 }, () => randomInt(2, 10)).join(''),
   ) {}
 
+  /** Told after a payment is confirmed (match requests record a match whose sides became ready). */
+  private paidHook:
+    ((agencyId: string, profileId: string, correlationId: string) => Promise<unknown>) | null =
+    null;
+
+  onPaid(hook: (agencyId: string, profileId: string, correlationId: string) => Promise<unknown>) {
+    this.paidHook = hook;
+  }
+
+  /** Runs the hook after the payment's own transaction; a failure is logged and the round tries again later. */
+  private async afterPaid(agencyId: string, profileId: string, correlationId: string) {
+    if (!this.paidHook) return;
+    try {
+      await this.paidHook(agencyId, profileId, correlationId);
+    } catch {
+      this.logger.error({ agencyId, code: 'AFTER_PAYMENT_FAILED' }, 'After-payment step failed');
+    }
+  }
+
   async ledger(
     actor: ProfileActor,
     target: PaymentTarget,
@@ -183,6 +202,10 @@ export class PaymentService {
         ...item,
         position: index + 1,
         dueOn: item.dueOn ?? null,
+        // The first is the fee before matching; a later one keeps its answer unless the agent changed it.
+        beforeMatch:
+          index === 0 ||
+          (item.beforeMatch ?? (item.id ? byId.get(item.id)?.beforeMatch : undefined) ?? false),
       }));
       for (const item of items)
         if (item.id && !byId.has(item.id)) throw new AppError(404, 'INSTALMENT_NOT_FOUND');
@@ -208,6 +231,7 @@ export class PaymentService {
           name: item.name,
           amount: item.amount,
           dueOn: item.dueOn,
+          beforeMatch: item.beforeMatch,
         };
         if (!old) {
           await unit.insertInstalment(agencyId, profile.id, fields, accountId);
@@ -218,7 +242,8 @@ export class PaymentService {
           old.position !== item.position ||
           old.name !== item.name ||
           old.amount !== item.amount ||
-          old.dueOn !== item.dueOn
+          old.dueOn !== item.dueOn ||
+          old.beforeMatch !== item.beforeMatch
         ) {
           await unit.updateInstalment(agencyId, old.id, fields, accountId);
           changed = true;
@@ -227,7 +252,15 @@ export class PaymentService {
         // An open window follows the instalment: a new amount, or a new stage when it moves to or from the first place.
         if (stageAt(old.position) !== stageAt(item.position)) {
           await this.closeRequest(unit, actor, old.requestId, correlationId);
-          await this.openRequest(unit, actor, profile, stageAt(item.position), item.amount, old.id, correlationId);
+          await this.openRequest(
+            unit,
+            actor,
+            profile,
+            stageAt(item.position),
+            item.amount,
+            old.id,
+            correlationId,
+          );
         } else if (old.amount !== item.amount) {
           if (!(await unit.changeOpenRequest(agencyId, old.requestId, item.amount, accountId)))
             throw new AppError(409, 'INSTALMENT_LOCKED');
@@ -243,7 +276,15 @@ export class PaymentService {
       );
       const first = now[0];
       if (first && first.status === 'not_open')
-        await this.openRequest(unit, actor, profile, 'registration', first.amount, first.id, correlationId);
+        await this.openRequest(
+          unit,
+          actor,
+          profile,
+          'registration',
+          first.amount,
+          first.id,
+          correlationId,
+        );
 
       const previous = await unit.agreements(agencyId, profile.id);
       const amounts = [
@@ -301,7 +342,9 @@ export class PaymentService {
   ) {
     if (!(await unit.changeOpenRequest(actor.agencyId, requestId, 0, actor.accountId)))
       throw new AppError(409, 'INSTALMENT_LOCKED');
-    await unit.appendEvent(this.event('payment.request_cancelled', actor, requestId, correlationId));
+    await unit.appendEvent(
+      this.event('payment.request_cancelled', actor, requestId, correlationId),
+    );
   }
 
   /** Opens a payment window with a fresh reference. */
@@ -442,7 +485,7 @@ export class PaymentService {
     correlationId: string,
   ) {
     if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
-    return this.db.inTransaction(actor.agencyId, async (unit) => {
+    const result = await this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
       const request = (await unit.requests(actor.agencyId, profile.id)).find(
         (row) => row.id === requestId,
@@ -472,6 +515,8 @@ export class PaymentService {
       await unit.notifyClaimDecision(actor.agencyId, profile, done.claimId, true);
       return this.read(unit, actor, profile, true);
     });
+    await this.afterPaid(actor.agencyId, profileId, correlationId);
+    return result;
   }
 
   /**
@@ -744,7 +789,8 @@ export class PaymentService {
     correlationId: string,
   ) {
     if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
-    return this.db.inTransaction(actor.agencyId, async (unit) => {
+    let confirmedFor: string | null = null;
+    const result = await this.db.inTransaction(actor.agencyId, async (unit) => {
       const { agencyId, accountId } = actor;
       const profileId = await unit.claimProfileId(agencyId, claimId);
       if (!profileId) throw new AppError(404, 'PAYMENT_CLAIM_NOT_FOUND');
@@ -790,8 +836,11 @@ export class PaymentService {
         ),
       );
       await unit.notifyClaimDecision(agencyId, profile, claim.id, confirmed);
+      if (paymentId) confirmedFor = profile.id;
       return { paymentId };
     });
+    if (confirmedFor) await this.afterPaid(actor.agencyId, confirmedFor, correlationId);
+    return result;
   }
 
   async claimReceiptFile(actor: ProfileActor, target: PaymentTarget, claimId: string) {

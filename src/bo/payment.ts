@@ -99,6 +99,11 @@ export const instalmentInputSchema = z
       .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value), fail('invalid')),
     amount: amount(1),
     dueOn: z.iso.date(fail('invalid')).nullable().optional(),
+    /**
+     * Paid before the match is recorded (16 December 2026). The first instalment is always before; left out, a kept
+     * instalment keeps its answer and a new one is after.
+     */
+    beforeMatch: z.boolean(fail('invalid')).optional(),
   })
   .strict();
 export const instalmentPlanSchema = z
@@ -130,6 +135,8 @@ export interface Instalment {
   name: string;
   amount: number;
   dueOn: string | null;
+  /** Paid before the match is recorded (always true for the first). */
+  beforeMatch: boolean;
   status: 'not_open' | 'open' | 'claimed' | 'paid';
   /** The payment window (request) while it is open, reported or paid. */
   requestId: string | null;
@@ -143,6 +150,7 @@ export interface InstalmentRow {
   name: string;
   amount: number;
   dueOn: string | null;
+  beforeMatch: boolean;
 }
 
 /** The status of each instalment, from the request joined to it (the newest one that is not cancelled). */

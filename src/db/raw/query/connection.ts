@@ -235,7 +235,10 @@ export const connectionQueries = {
        (x.recipient_contact_consent_at IS NOT NULL) AS to_shared_contact,
        m.id, m.member_code, m.full_name, to_char(m.date_of_birth, 'YYYY-MM-DD') AS date_of_birth,
        m.profession_code, m.current_district_code, m.service_mode,
-       ga.advice, ga.note AS advice_note, ga.advised_at AS advice_at, cm.matched_at
+       ga.advice, ga.note AS advice_note, ga.advised_at AS advice_at, cm.matched_at,
+       EXISTS (SELECT 1 FROM matrimony.match_requests mr
+                WHERE mr.agency_id = x.agency_id AND mr.interest_id = x.id AND mr.status = 'open')
+         AS match_request_open
   FROM matrimony.interests x
   JOIN matrimony.member_profiles m ON m.agency_id = x.agency_id
    AND m.id = CASE WHEN x.sender_profile_id = $2 THEN x.recipient_profile_id ELSE x.sender_profile_id END

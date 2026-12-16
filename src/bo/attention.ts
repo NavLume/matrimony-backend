@@ -9,6 +9,10 @@
  * - `no_candidates`      a published client with an agent and still no profile released
  * - `no_meeting`         an accepted request with no meeting arranged and no match recorded
  * - `instalment_due`     an instalment whose due date has passed and that is neither paid nor reported (7 December 2026)
+ * - `match_later_pending` (admins only) an agent asked to take a match's money later; it waits for an admin's yes
+ *                        or no, so it is listed at once (16 December 2026)
+ * - `match_side_silent`  an open match request where the other side is ready and this client's side is not, for
+ *                        `MATCH_SILENT_DAYS` days since it started (16 December 2026)
  *
  * (Meetings without an outcome and follow-ups past their date are already on the agenda.) An agent sees the
  * clients assigned to them; an admin sees everyone and a workload line for each agent.
@@ -20,8 +24,13 @@ export const ATTENTION_KINDS = [
   'no_candidates',
   'no_meeting',
   'instalment_due',
+  'match_later_pending',
+  'match_side_silent',
 ] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
+
+/** Days a match request may wait on one side while the other is ready (owner, 16 December 2026). */
+export const MATCH_SILENT_DAYS = 3;
 
 // The days after which each kind counts as overdue are the agency's own settings (see bo/agency-settings.ts).
 

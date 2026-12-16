@@ -107,6 +107,15 @@ const VISIBLE_PENDING = `WHERE c.agency_id = $1 AND c.status = 'pending' AND r.s
   AND p.erased_at IS NULL AND ($2::uuid IS NULL OR p.assigned_agent_id = $2)`;
 
 /** What the office recorded: agreements, payments and their invoice files. Never deletes a row. */
+/** What a plan save writes for one instalment. */
+export interface InstalmentFields {
+  position: number;
+  name: string;
+  amount: number;
+  dueOn: string | null;
+  beforeMatch: boolean;
+}
+
 export class PaymentRepository {
   async profileById(tx: Transaction, agencyId: string, profileId: string, lock = false) {
     const result = await tx.query(
@@ -466,9 +475,14 @@ export class PaymentRepository {
   }
 
   /** The client's instalments in order (removed ones left out). */
-  async instalments(tx: Transaction, agencyId: string, profileId: string): Promise<InstalmentRow[]> {
+  async instalments(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+  ): Promise<InstalmentRow[]> {
     const result = await tx.query(
-      `SELECT id, position, name, amount::bigint AS amount, to_char(due_on, 'YYYY-MM-DD') AS due_on
+      `SELECT id, position, name, amount::bigint AS amount, to_char(due_on, 'YYYY-MM-DD') AS due_on,
+              before_match
          FROM matrimony.fee_instalments
         WHERE agency_id = $1 AND profile_id = $2 AND removed_at IS NULL
         ORDER BY position, created_at, id`,
@@ -480,6 +494,7 @@ export class PaymentRepository {
       name: row.name as string,
       amount: Number(row.amount),
       dueOn: (row.due_on as string | null) ?? null,
+      beforeMatch: row.before_match === true,
     }));
   }
 
@@ -487,13 +502,23 @@ export class PaymentRepository {
     tx: Transaction,
     agencyId: string,
     profileId: string,
-    item: { position: number; name: string; amount: number; dueOn: string | null },
+    item: InstalmentFields,
     by: string,
   ): Promise<string> {
     const result = await tx.query(
-      `INSERT INTO matrimony.fee_instalments (agency_id, profile_id, position, name, amount, due_on, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [agencyId, profileId, item.position, item.name, item.amount, item.dueOn, by],
+      `INSERT INTO matrimony.fee_instalments
+         (agency_id, profile_id, position, name, amount, due_on, before_match, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [
+        agencyId,
+        profileId,
+        item.position,
+        item.name,
+        item.amount,
+        item.dueOn,
+        item.beforeMatch,
+        by,
+      ],
     );
     return result.rows[0]!.id as string;
   }
@@ -502,15 +527,17 @@ export class PaymentRepository {
     tx: Transaction,
     agencyId: string,
     id: string,
-    item: { position: number; name: string; amount: number; dueOn: string | null },
+    item: InstalmentFields,
     by: string,
   ) {
     await tx.query(
       `UPDATE matrimony.fee_instalments
-          SET position = $3, name = $4, amount = $5, due_on = $6, updated_by = $7, updated_at = now()
+          SET position = $3, name = $4, amount = $5, due_on = $6, before_match = $8,
+              updated_by = $7, updated_at = now()
         WHERE agency_id = $1 AND id = $2 AND removed_at IS NULL
-          AND (position, name, amount, due_on) IS DISTINCT FROM ($3::smallint, $4, $5::bigint, $6::date)`,
-      [agencyId, id, item.position, item.name, item.amount, item.dueOn, by],
+          AND (position, name, amount, due_on, before_match)
+              IS DISTINCT FROM ($3::smallint, $4, $5::bigint, $6::date, $8::boolean)`,
+      [agencyId, id, item.position, item.name, item.amount, item.dueOn, by, item.beforeMatch],
     );
   }
 

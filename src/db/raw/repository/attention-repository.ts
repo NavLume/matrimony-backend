@@ -1,11 +1,31 @@
 import { parseSettings, type AttentionLimits } from '../../../bo/agency-settings.js';
-import type { AttentionItem, AttentionKind } from '../../../bo/attention.js';
+import {
+  MATCH_SILENT_DAYS,
+  type AttentionItem,
+  type AttentionKind,
+} from '../../../bo/attention.js';
 import type { Transaction } from '../../config/database.js';
 
 type Row = Record<string, unknown>;
 
+/**
+ * A match request side is ready (as `sideState` in bo/match-request.ts): its "take it later" was approved, or no
+ * instalment before the match with an amount is unpaid (paid = its latest live request is confirmed). `side` is a
+ * fixed alias, never input.
+ */
+const sideReady = (
+  side: 's' | 'o',
+) => `(${side}.later_status IS NOT DISTINCT FROM 'approved' OR NOT EXISTS (
+      SELECT 1 FROM matrimony.fee_instalments i
+       WHERE i.agency_id = ${side}.agency_id AND i.profile_id = ${side}.profile_id AND i.removed_at IS NULL
+         AND i.before_match AND i.amount > 0
+         AND coalesce((SELECT q.status FROM matrimony.payment_requests q
+                        WHERE q.agency_id = i.agency_id AND q.instalment_id = i.id AND q.status <> 'cancelled'
+                        ORDER BY q.created_at DESC LIMIT 1), '') <> 'confirmed'))`;
+
 // $1 agency, $2 the agent whose view this is (null for an admin), $3 days for a decision, $4 days for an
-// unanswered request, $5 days with no profile released, $6 days with no meeting after an accepted request.
+// unanswered request, $5 days with no profile released, $6 days with no meeting after an accepted request,
+// $7 days a match request may wait on one side.
 const ITEMS = `WITH items AS (
   SELECT 'review_waiting'::text AS kind, r.created_at AS since, p.id AS client_id, NULL::uuid AS with_id
     FROM matrimony.profile_reviews r
@@ -79,6 +99,27 @@ const ITEMS = `WITH items AS (
      AND ($2::uuid IS NULL OR p.assigned_agent_id = $2)
      AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
                       WHERE q.agency_id = f.agency_id AND q.instalment_id = f.id AND q.status IN ('claimed', 'confirmed'))
+  UNION ALL
+  -- An agent asked to take a match's money later; only an admin decides, so only an admin's agenda lists it.
+  SELECT 'match_later_pending', s.later_at, s.profile_id, o.profile_id
+    FROM matrimony.match_request_sides s
+    JOIN matrimony.match_requests r ON r.agency_id = s.agency_id AND r.id = s.request_id AND r.status = 'open'
+    JOIN matrimony.match_request_sides o ON o.agency_id = s.agency_id AND o.request_id = s.request_id
+                                        AND o.profile_id <> s.profile_id
+   WHERE s.agency_id = $1 AND s.later_status = 'pending' AND $2::uuid IS NULL
+  UNION ALL
+  -- The other side is ready and this one is not, days after the request started (a pending "later" is the
+  -- admin's, listed above).
+  SELECT 'match_side_silent', r.started_at, s.profile_id, o.profile_id
+    FROM matrimony.match_request_sides s
+    JOIN matrimony.match_requests r ON r.agency_id = s.agency_id AND r.id = s.request_id AND r.status = 'open'
+    JOIN matrimony.match_request_sides o ON o.agency_id = s.agency_id AND o.request_id = s.request_id
+                                        AND o.profile_id <> s.profile_id
+    JOIN matrimony.member_profiles p ON p.agency_id = s.agency_id AND p.id = s.profile_id
+   WHERE s.agency_id = $1 AND r.started_at < now() - make_interval(days => $7::int)
+     AND s.later_status IS DISTINCT FROM 'pending'
+     AND ($2::uuid IS NULL OR p.assigned_agent_id = $2)
+     AND NOT ${sideReady('s')} AND ${sideReady('o')}
 )
 SELECT i.kind, i.since, c.id AS client_id, c.member_code, c.full_name, c.assigned_agent_id, ag.display_name AS agent_name,
        w.member_code AS with_code, w.full_name AS with_name
@@ -120,6 +161,7 @@ export class AttentionRepository {
       limits.unansweredDays,
       limits.noCandidatesDays,
       limits.noMeetingDays,
+      MATCH_SILENT_DAYS,
     ]);
     return (result.rows as Row[]).map((row) => ({
       kind: row.kind as AttentionKind,

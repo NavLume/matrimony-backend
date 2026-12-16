@@ -60,6 +60,7 @@ function fixture() {
     name: string;
     amount: number;
     dueOn: string | null;
+    beforeMatch: boolean;
     removed: boolean;
   }[] = [];
   let details: ReceivingAccountDetails | null = null;
@@ -111,11 +112,24 @@ function fixture() {
       instalments
         .filter((item) => !item.removed)
         .sort((x, y) => x.position - y.position)
-        .map(({ id, position, name, amount, dueOn }) => ({ id, position, name, amount, dueOn })),
+        .map(({ id, position, name, amount, dueOn, beforeMatch }) => ({
+          id,
+          position,
+          name,
+          amount,
+          dueOn,
+          beforeMatch,
+        })),
     insertInstalment: async (
       _a: string,
       _p: string,
-      item: { position: number; name: string; amount: number; dueOn: string | null },
+      item: {
+        position: number;
+        name: string;
+        amount: number;
+        dueOn: string | null;
+        beforeMatch: boolean;
+      },
     ) => {
       const id = `i${instalments.length + 1}`;
       instalments.push({ id, ...item, removed: false });
@@ -124,7 +138,13 @@ function fixture() {
     updateInstalment: async (
       _a: string,
       id: string,
-      item: { position: number; name: string; amount: number; dueOn: string | null },
+      item: {
+        position: number;
+        name: string;
+        amount: number;
+        dueOn: string | null;
+        beforeMatch: boolean;
+      },
     ) => {
       Object.assign(
         instalments.find((row) => row.id === id)!,
@@ -656,4 +676,65 @@ await test('instalments: a reported or paid part keeps its amount and place', as
     ),
     code(404, 'INSTALMENT_NOT_FOUND'),
   );
+});
+
+await test('instalments: before or after the match; the first is always before, a kept one keeps its answer', async () => {
+  const { service } = fixture();
+  const plan = await service.setInstalments(
+    staff(),
+    profile.id,
+    {
+      instalments: [
+        { name: 'Registration fee', amount: 5000, beforeMatch: false },
+        { name: 'Second instalment', amount: 10000, beforeMatch: true },
+        { name: 'Success fee', amount: 20000 },
+      ],
+    },
+    'test',
+  );
+  assert.deepEqual(
+    plan.instalments.map((item) => [item.name, item.beforeMatch]),
+    [
+      ['Registration fee', true],
+      ['Second instalment', true],
+      ['Success fee', false],
+    ],
+  );
+  const [one, two, three] = plan.instalments;
+  // Left out, the answer is kept; the two later parts combined into one new part start as after.
+  const combined = await service.setInstalments(
+    staff(),
+    profile.id,
+    {
+      instalments: [
+        { id: one!.id, name: 'Registration fee', amount: 5000 },
+        { id: two!.id, name: 'Second instalment', amount: 10000 },
+        { id: three!.id, name: 'Success fee', amount: 20000, beforeMatch: true },
+      ],
+    },
+    'test',
+  );
+  assert.deepEqual(
+    combined.instalments.map((item) => item.beforeMatch),
+    [true, true, true],
+  );
+  const merged = await service.setInstalments(
+    staff(),
+    profile.id,
+    {
+      instalments: [
+        { id: one!.id, name: 'Registration fee', amount: 5000 },
+        { name: 'Second instalment and success fee', amount: 30000 },
+      ],
+    },
+    'test',
+  );
+  assert.deepEqual(
+    merged.instalments.map((item) => [item.name, item.amount, item.beforeMatch]),
+    [
+      ['Registration fee', 5000, true],
+      ['Second instalment and success fee', 30000, false],
+    ],
+  );
+  assert.equal(merged.total.agreed, 35000);
 });

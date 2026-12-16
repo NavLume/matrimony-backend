@@ -76,6 +76,7 @@ import { CampaignLinkRepository } from './db/raw/repository/campaign-link-reposi
 import { SiteContentDbService } from './db/service/site-content-db-service.js';
 import { SiteContentRepository } from './db/raw/repository/site-content-repository.js';
 import { CoupleMatchService } from './service/couple-match-service.js';
+import { MatchRequestService } from './service/match-request-service.js';
 import { CoupleMatchDbService } from './db/service/couple-match-db-service.js';
 import { CoupleMatchRepository } from './db/raw/repository/couple-match-repository.js';
 import { ActivityService } from './service/activity-service.js';
@@ -448,6 +449,18 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
     // Signing in again within the waiting time cancels a deletion.
     auth.afterSignIn = (agencyId, accountId) =>
       deletions.cancelOnSignIn(agencyId, accountId).catch(() => undefined);
+    const payments = new PaymentService(
+      new PaymentDbService(db, new PaymentRepository(), new EventRepository()),
+      storage,
+      logger,
+    );
+    // Match requests (16 December 2026): a confirmed payment can make a side ready, so the match is recorded at once.
+    const matchRequests = new MatchRequestService(
+      new CoupleMatchDbService(db, new CoupleMatchRepository(), new EventRepository()),
+    );
+    payments.onPaid((agencyId, profileId, correlationId) =>
+      matchRequests.settleProfile(agencyId, profileId, correlationId),
+    );
     return {
       config,
       logger,
@@ -463,11 +476,8 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
       push,
       reports: new ReportService(db, new ReportRepository()),
       chats,
-      payments: new PaymentService(
-        new PaymentDbService(db, new PaymentRepository(), new EventRepository()),
-        storage,
-        logger,
-      ),
+      payments,
+      matchRequests,
       settings: new SettingsService(
         new SettingsDbService(db, new SettingsRepository(), new EventRepository()),
       ),

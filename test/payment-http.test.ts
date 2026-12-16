@@ -180,6 +180,11 @@ await test('payment foundation routes validate and authorize writes and keep ban
     400,
   );
   assert.equal(
+    (await call('PUT', partsUrl, { instalments: [{ name: 'X', amount: 1, beforeMatch: 'yes' }] }))
+      .statusCode,
+    400,
+  );
+  assert.equal(
     (
       await call('PUT', partsUrl, {
         instalments: Array.from({ length: 21 }, (_, i) => ({ name: `P${i}`, amount: 1 })),
@@ -189,13 +194,9 @@ await test('payment foundation routes validate and authorize writes and keep ban
   );
   assert.equal((await call('PUT', partsUrl, { instalments: parts })).statusCode, 200);
   const openUrl = `${partsUrl}/${accountId}/open`;
+  assert.equal((await app.inject({ method: 'POST', url: openUrl, headers })).statusCode, 200);
   assert.equal(
-    (await app.inject({ method: 'POST', url: openUrl, headers })).statusCode,
-    200,
-  );
-  assert.equal(
-    (await app.inject({ method: 'POST', url: `${partsUrl}/not-a-uuid/open`, headers }))
-      .statusCode,
+    (await app.inject({ method: 'POST', url: `${partsUrl}/not-a-uuid/open`, headers })).statusCode,
     400,
   );
   assert.deepEqual((await call('GET', bankUrl)).json(), { details, hasQr: true });

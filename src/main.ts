@@ -30,6 +30,8 @@ async function main() {
       undefined,
       // Website enquiries nobody called within the agency's time limit remind the agent, then the admins.
       container.consultations,
+      // Match requests whose two sides are ready are recorded.
+      container.matchRequests,
     );
     app.addHook('onClose', () => stopMessages());
     const stopErasure = startAccountErasure(
