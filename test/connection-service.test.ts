@@ -18,6 +18,10 @@ const ACCOUNT = {
   admin: id(104),
   stranger: id(105),
   managedOwner: id(107),
+  xOwner: id(108),
+  yOwner: id(109),
+  xAgent: id(110),
+  yAgent: id(111),
 };
 const PROFILE = {
   me: id(1),
@@ -26,6 +30,8 @@ const PROFILE = {
   orphan: id(4),
   paused: id(5),
   managed: id(6),
+  x: id(7),
+  y: id(8),
 };
 const profiles: ProfileLite[] = [
   {
@@ -71,6 +77,23 @@ const profiles: ProfileLite[] = [
     assignedAgentId: null,
   },
 ];
+// Two members who run their own profiles, each looked after by a different agent.
+profiles.push(
+  {
+    id: PROFILE.x,
+    status: 'active',
+    serviceMode: 'self_service',
+    ownerId: ACCOUNT.xOwner,
+    assignedAgentId: ACCOUNT.xAgent,
+  },
+  {
+    id: PROFILE.y,
+    status: 'active',
+    serviceMode: 'self_service',
+    ownerId: ACCOUNT.yOwner,
+    assignedAgentId: ACCOUNT.yAgent,
+  },
+);
 const actorOf = (accountId: string, role: ProfileActor['role']): ProfileActor => ({
   agencyId,
   accountId,
@@ -809,5 +832,51 @@ await test('the adviser choice is only taken with an accept', () => {
   assert.equal(
     respondSchema.safeParse({ response: 'decline', contactViaAdviser: false }).success,
     true,
+  );
+});
+
+await test("both agents are told when a proposal is accepted, and the asking side's agent when it is declined", async () => {
+  const x = actorOf(ACCOUNT.xOwner, 'member');
+  const y = actorOf(ACCOUNT.yOwner, 'member');
+  const yAgent = actorOf(ACCOUNT.yAgent, 'agent');
+  const t = fake([
+    [PROFILE.x, PROFILE.y],
+    [PROFILE.y, PROFILE.x],
+  ]);
+  const { connectionId } = await t.service.send(x, PROFILE.y, 'c');
+  // The asked person's agent reviews it and the asker's agent hears it was sent.
+  assert.ok(
+    t.notices.some(
+      (n) =>
+        n.to === ACCOUNT.yAgent && n.kind === 'connection_review' && n.forProfile === PROFILE.y,
+    ),
+  );
+  assert.ok(t.notices.some((n) => n.to === ACCOUNT.xAgent && n.kind === 'connection_sent'));
+  await t.service.review(yAgent, connectionId, true, 'c');
+  await t.service.respond(y, connectionId, true, 'c');
+  const toAgents = t.notices
+    .filter(
+      (n) => n.kind === 'connection_accepted' && [ACCOUNT.xAgent, ACCOUNT.yAgent].includes(n.to),
+    )
+    .map((n) => ({ to: n.to, forProfile: n.forProfile, about: n.about }));
+  assert.deepEqual(
+    toAgents.sort((a, b) => a.to.localeCompare(b.to)),
+    [
+      { to: ACCOUNT.xAgent, forProfile: PROFILE.x, about: PROFILE.y },
+      { to: ACCOUNT.yAgent, forProfile: PROFILE.y, about: PROFILE.x },
+    ],
+  );
+
+  // A decline tells the asker's agent only; an agent who answers for their client is not told of their own act.
+  const u = fake([[PROFILE.x, PROFILE.y]]);
+  const second = await u.service.send(x, PROFILE.y, 'c');
+  await u.service.review(yAgent, second.connectionId, true, 'c');
+  await u.service.staffRespond(yAgent, PROFILE.y, second.connectionId, false, 'c');
+  const declined = u.notices.filter(
+    (n) => n.kind === 'connection_declined' && [ACCOUNT.xAgent, ACCOUNT.yAgent].includes(n.to),
+  );
+  assert.deepEqual(
+    declined.map((n) => [n.to, n.forProfile, n.about]),
+    [[ACCOUNT.xAgent, PROFILE.x, PROFILE.y]],
   );
 });

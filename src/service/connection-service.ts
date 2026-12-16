@@ -157,6 +157,17 @@ export class ConnectionService {
       );
       await this.tell(unit, actor.agencyId, 'connection_accepted', existing.id, them, me);
       await this.tell(unit, actor.agencyId, 'connection_accepted', existing.id, me, them);
+      await this.tellAgents(
+        unit,
+        actor.agencyId,
+        'connection_accepted',
+        existing.id,
+        [
+          [me, them],
+          [them, me],
+        ],
+        actor.accountId,
+      );
       await unit.appendEvent(this.event('interest.accepted', actor, existing.id, correlationId));
       return { outcome: 'accepted', connectionId: existing.id, status: 'accepted' };
     });
@@ -585,6 +596,20 @@ export class ConnectionService {
         );
         await this.tell(unit, actor.agencyId, 'connection_accepted', connection.id, asked, asker);
       }
+      // A yes reaches both agents; a no only the asker's ("{name} declined a request from your client").
+      await this.tellAgents(
+        unit,
+        actor.agencyId,
+        accept ? 'connection_accepted' : 'connection_declined',
+        connection.id,
+        accept
+          ? [
+              [asker, asked],
+              [asked, asker],
+            ]
+          : [[asker, asked]],
+        actor.accountId,
+      );
     }
     await unit.appendEvent(
       this.event(
@@ -705,6 +730,35 @@ export class ConnectionService {
       asked.id,
       `connection_sent:${connectionId}:${randomUUID()}`,
     );
+  }
+
+  /**
+   * The agents who look after the two sides are told when a proposal is answered, so a yes or a no never passes
+   * them by (owner, 16 December 2026: neither agent heard that a proposal was accepted). Each line is about the
+   * agent's own client and names the other side. An agency-run client's agent is already told through `tell`,
+   * and the person who did it is not told about their own act.
+   */
+  private async tellAgents(
+    unit: ConnectionUnit,
+    agencyId: string,
+    kind: 'connection_accepted' | 'connection_declined',
+    connectionId: string,
+    sides: readonly (readonly [client: ProfileLite, other: ProfileLite])[],
+    actorAccountId: string,
+  ) {
+    for (const [client, other] of sides) {
+      const agent = client.assignedAgentId;
+      if (!agent || agent === actorAccountId || recipientOf(client) === agent) continue;
+      await unit.notify(
+        agencyId,
+        agent,
+        kind,
+        connectionId,
+        client.id,
+        other.id,
+        `${kind}:agent:${connectionId}:${randomUUID()}`,
+      );
+    }
   }
 
   /** The client's guardian sees proposals arrive and get answered, to give advice. */
