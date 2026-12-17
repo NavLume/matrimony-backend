@@ -193,7 +193,7 @@ export class MatchRepository {
             districtCodes: list('district_codes'),
             incomeMinBandCode: text('income_min_band_code'),
             incomeMaxBandCode: text('income_max_band_code'),
-            familyStatusMinCode: text('family_status_min_code'),
+            familyStatusCodes: list('family_status_codes'),
             complexionCodes: list('complexion_codes'),
             religiousPracticeCodes: list('religious_practice_codes'),
             dietaryPreferenceCodes: list('dietary_preference_codes'),

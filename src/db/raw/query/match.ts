@@ -145,7 +145,7 @@ export const matchQueries = {
        (p.profile_id IS NOT NULL) AS has_preferences, p.age_min, p.age_max, p.height_min_cm, p.height_max_cm,
        p.religion_codes, p.sect_codes, p.marital_status_codes, p.education_min_code, p.occupation_codes,
        p.profession_codes, p.district_codes, p.income_min_band_code, p.income_max_band_code,
-       p.family_status_min_code, p.complexion_codes, p.religious_practice_codes, p.dietary_preference_codes,
+       p.family_status_codes, p.complexion_codes, p.religious_practice_codes, p.dietary_preference_codes,
        p.smoking_codes, p.children_codes, p.relocation_codes
   FROM matrimony.member_profiles m
   LEFT JOIN matrimony.partner_preferences p ON p.agency_id = m.agency_id AND p.profile_id = m.id

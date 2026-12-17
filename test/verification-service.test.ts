@@ -177,12 +177,40 @@ await test('a file that is not really a PDF, JPEG or PNG, or is too big, is refu
   assert.equal(files.size, 0);
 });
 
+await test('a member sends only an NID; staff may send another document for a client with none', async () => {
+  for (const docType of ['passport', 'birth_certificate', 'driving_license'] as const) {
+    const { service, files } = setup();
+    await assert.rejects(
+      () => service.submit(actor('member', MEMBER), { kind: 'own' }, docType, pic, 'image/png', 'r'),
+      code(422, 'NID_REQUIRED'),
+    );
+    assert.equal(files.size, 0);
+  }
+  // The waiver: the agent sends a passport for the client, and someone else decides it.
+  const waived = setup();
+  const sent = await waived.service.submit(
+    actor('agent', SALMA),
+    { kind: 'client', profileId: CLIENT },
+    'passport',
+    pic,
+    'image/png',
+    'r',
+  );
+  assert.equal(sent.request?.docType, 'passport');
+  assert.equal(sent.request?.status, 'pending');
+  await assert.rejects(
+    () => waived.service.approve(actor('agent', SALMA), CLIENT, [], 'r'),
+    code(409, 'REVIEW_OWN_SUBMISSION'),
+  );
+  assert.ok((await waived.service.approve(actor('admin', ADMIN), CLIENT, [], 'r')).verified);
+});
+
 await test('only one request waits at a time, and a verified profile cannot send another', async () => {
   const { service } = setup();
   await service.submit(actor('member', MEMBER), { kind: 'own' }, 'nid', pic, 'image/png', 'r');
   await assert.rejects(
     () =>
-      service.submit(actor('member', MEMBER), { kind: 'own' }, 'passport', pic, 'image/png', 'r'),
+      service.submit(actor('member', MEMBER), { kind: 'own' }, 'nid', pic, 'image/png', 'r'),
     code(409, 'VERIFICATION_PENDING'),
   );
   const verified = setup({ verifiedAt: '2026-10-01T00:00:00.000Z' });

@@ -222,7 +222,7 @@ export interface FullDetails {
     districtCodes: string[];
     incomeMinBandCode: string | null;
     incomeMaxBandCode: string | null;
-    familyStatusMinCode: string | null;
+    familyStatusCodes: string[];
     complexionCodes: string[];
     religiousPracticeCodes: string[];
     dietaryPreferenceCodes: string[];

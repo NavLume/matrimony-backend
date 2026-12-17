@@ -1,4 +1,4 @@
-import { EDUCATION_LEVELS, FAMILY_STATUSES, INCOME_BANDS } from './dictionaries.js';
+import { EDUCATION_LEVELS, INCOME_BANDS } from './dictionaries.js';
 import { ageOn, type ProfileContent, type ProfilePreferences } from './profile.js';
 
 /**
@@ -121,15 +121,7 @@ export function fitOf(
         subject.monthlyIncomeBandCode,
       ),
     ],
-    [
-      'familyStatus',
-      betweenOrdered(
-        FAMILY_STATUSES,
-        preferences.familyStatusMinCode,
-        null,
-        subject.familyStatusCode,
-      ),
-    ],
+    ['familyStatus', inList(preferences.familyStatusCodes, subject.familyStatusCode)],
     [
       'religiousPractice',
       inList(preferences.religiousPracticeCodes, subject.religiousPracticeCode),

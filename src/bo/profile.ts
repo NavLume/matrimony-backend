@@ -240,7 +240,7 @@ export function profileInputSchema(now: Date = new Date()) {
     low === null || high === null || list.indexOf(low) <= list.indexOf(high);
 
   const preferences = z.preprocess(
-    (value) => value ?? {},
+    (value) => familyStatusFromMinimum(value ?? {}),
     z
       .object({
         ageMin: wholeNumber(MIN_AGE, MAX_AGE),
@@ -255,7 +255,7 @@ export function profileInputSchema(now: Date = new Date()) {
         districtCodes: codeList(DISTRICTS),
         incomeMinBandCode: optionalCode(INCOME_BANDS),
         incomeMaxBandCode: optionalCode(INCOME_BANDS),
-        familyStatusMinCode: optionalCode(FAMILY_STATUSES),
+        familyStatusCodes: codeList(FAMILY_STATUSES),
         professionCodes: codeList(PROFESSIONS),
         complexionCodes: codeList(COMPLEXIONS),
         religiousPracticeCodes: codeList(RELIGIOUS_PRACTICES),
@@ -288,6 +288,22 @@ export function profileInputSchema(now: Date = new Date()) {
       preferences,
     })
     .strict();
+}
+
+/**
+ * Family status in the preferences is a list since 17 December 2026 (migration 102). An older app still sends the
+ * single minimum `familyStatusMinCode`: it is read as that status and every higher one, and dropped, unless the new
+ * list is given too (the list wins). Anything that is not a known status is left for the schema to refuse.
+ */
+export function familyStatusFromMinimum(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || !('familyStatusMinCode' in value)) return value;
+  const { familyStatusMinCode: minimum, ...rest } = value as Record<string, unknown>;
+  const given = rest.familyStatusCodes;
+  if (Array.isArray(given) && given.length > 0) return rest;
+  const at = FAMILY_STATUSES.indexOf(minimum as (typeof FAMILY_STATUSES)[number]);
+  if (minimum === null || minimum === undefined || minimum === '') return rest;
+  if (at < 0) return { ...rest, familyStatusCodes: [minimum] };
+  return { ...rest, familyStatusCodes: FAMILY_STATUSES.slice(at) };
 }
 
 export type ProfileInput = z.output<ReturnType<typeof profileInputSchema>>;

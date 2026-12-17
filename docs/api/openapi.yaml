@@ -554,7 +554,8 @@ paths:
         The request body is the file itself (PDF, JPEG or PNG, up to 5 MB) and the `X-Document-Type`
         header says what it is. The document is private and is deleted when the request is decided.
         409 `VERIFICATION_PENDING`, `ALREADY_VERIFIED` or `PROFILE_CLOSED`; 422 `DOCUMENT_INVALID` when
-        the bytes are not the type claimed.
+        the bytes are not the type claimed; 422 `NID_REQUIRED` for any type but `nid` (a member always sends
+        their NID; staff send another document for a client who has none).
       security:
         - bearerAuth: []
       parameters:
@@ -12028,8 +12029,8 @@ components:
           { anyOf: [{ $ref: '#/components/schemas/IncomeBand' }, { type: 'null' }] }
         incomeMaxBandCode:
           { anyOf: [{ $ref: '#/components/schemas/IncomeBand' }, { type: 'null' }] }
-        familyStatusMinCode:
-          { anyOf: [{ $ref: '#/components/schemas/FamilyStatus' }, { type: 'null' }] }
+        familyStatusCodes:
+          { type: array, items: { $ref: '#/components/schemas/FamilyStatus' } }
         professionCodes: { type: array, items: { $ref: '#/components/schemas/Profession' } }
         complexionCodes: { type: array, items: { $ref: '#/components/schemas/Complexion' } }
         religiousPracticeCodes:
@@ -13018,7 +13019,7 @@ components:
                   anyOf:
                     - type: object
                       additionalProperties: false
-                      required: [ageMin, ageMax, heightMinCm, heightMaxCm, religionCodes, sectCodes, maritalStatusCodes, educationMinCode, occupationCodes, professionCodes, districtCodes, incomeMinBandCode, incomeMaxBandCode, familyStatusMinCode, complexionCodes, religiousPracticeCodes, dietaryPreferenceCodes, smokingCodes, childrenCodes, relocationCodes]
+                      required: [ageMin, ageMax, heightMinCm, heightMaxCm, religionCodes, sectCodes, maritalStatusCodes, educationMinCode, occupationCodes, professionCodes, districtCodes, incomeMinBandCode, incomeMaxBandCode, familyStatusCodes, complexionCodes, religiousPracticeCodes, dietaryPreferenceCodes, smokingCodes, childrenCodes, relocationCodes]
                       properties:
                         ageMin: { type: [integer, 'null'] }
                         ageMax: { type: [integer, 'null'] }
@@ -13033,7 +13034,7 @@ components:
                         districtCodes: { type: array, items: { type: string } }
                         incomeMinBandCode: { type: [string, 'null'] }
                         incomeMaxBandCode: { type: [string, 'null'] }
-                        familyStatusMinCode: { type: [string, 'null'] }
+                        familyStatusCodes: { type: array, items: { type: string } }
                         complexionCodes: { type: array, items: { type: string } }
                         religiousPracticeCodes: { type: array, items: { type: string } }
                         dietaryPreferenceCodes: { type: array, items: { type: string } }

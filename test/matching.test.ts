@@ -98,6 +98,41 @@ await test('ordered lists: a minimum education and an income range', () => {
   });
 });
 
+await test('family status is a choice of several: any ticked status fits (17 December 2026)', () => {
+  const wants = person({}, { familyStatusCodes: ['lower_middle', 'middle'] }).preferences;
+  const check = (familyStatusCode?: string) =>
+    outcomes(fitOf(wants, person(familyStatusCode ? { familyStatusCode } : {}).profile, today));
+  assert.deepEqual(check('middle'), { familyStatus: 'met' });
+  assert.deepEqual(check('lower_middle'), { familyStatus: 'met' });
+  // Not a minimum any more: a higher status that was not ticked does not fit.
+  assert.deepEqual(check('upper_middle'), { familyStatus: 'unmet' });
+  assert.deepEqual(check(), { familyStatus: 'unknown' });
+});
+
+await test('an older app sending a minimum family status is read as that status and every higher one', () => {
+  assert.deepEqual(person({}, { familyStatusMinCode: 'middle' }).preferences.familyStatusCodes, [
+    'middle',
+    'upper_middle',
+    'upper',
+  ]);
+  // The new list wins when both are sent, and an empty minimum means no preference.
+  assert.deepEqual(
+    person({}, { familyStatusMinCode: 'lower', familyStatusCodes: ['upper'] }).preferences
+      .familyStatusCodes,
+    ['upper'],
+  );
+  assert.deepEqual(
+    person({}, { familyStatusMinCode: null }).preferences.familyStatusCodes,
+    [],
+  );
+  // An unknown minimum is still refused.
+  assert.equal(
+    parse.safeParse({ profile: { fullName: 'X' }, preferences: { familyStatusMinCode: 'royal' } })
+      .success,
+    false,
+  );
+});
+
 await test('complexion is never a criterion, in either direction', () => {
   const picky = person({ complexionCode: 'fair' }, { complexionCodes: ['very_fair'] });
   const other = person({ complexionCode: 'dark' }, { complexionCodes: ['very_fair'] });

@@ -16,6 +16,11 @@ const fail = (key: string) => ({ error: key });
 export const DOCUMENT_TYPES = ['nid', 'passport', 'birth_certificate', 'driving_license'] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 export const documentTypeSchema = z.enum(DOCUMENT_TYPES, fail('invalidOption'));
+/**
+ * What a member may send for themselves: the NID only (owner, 17 December 2026). The other types stay
+ * for staff, who send one for a client who has no NID; sending it is the agent's or admin's waiver.
+ */
+export const MEMBER_DOCUMENT_TYPES: readonly DocumentType[] = ['nid'];
 
 export const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 export const DOCUMENT_TYPES_MIME = ['application/pdf', 'image/jpeg', 'image/png'] as const;

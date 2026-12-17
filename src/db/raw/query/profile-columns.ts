@@ -91,7 +91,7 @@ export const PREFERENCE_COLUMNS: readonly ColumnSpec[] = [
   list('districtCodes', 'district_codes'),
   text('incomeMinBandCode', 'income_min_band_code'),
   text('incomeMaxBandCode', 'income_max_band_code'),
-  text('familyStatusMinCode', 'family_status_min_code'),
+  list('familyStatusCodes', 'family_status_codes'),
   list('professionCodes', 'profession_codes'),
   list('complexionCodes', 'complexion_codes'),
   list('religiousPracticeCodes', 'religious_practice_codes'),

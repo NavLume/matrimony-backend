@@ -5,6 +5,7 @@ import type { WorkflowEvent } from '../bo/event.js';
 import {
   DOCUMENT_EXTENSION,
   MAX_DOCUMENT_BYTES,
+  MEMBER_DOCUMENT_TYPES,
   type DocumentMime,
   type DocumentType,
   type VerificationCheck,
@@ -70,6 +71,10 @@ export class VerificationService {
     declaredType: string,
     correlationId: string,
   ): Promise<VerificationState> {
+    // Owner decision of 17 December 2026: a member always sends their NID. Another document
+    // (a passport for someone with no NID) is the exception staff allow by sending it themselves.
+    if (target.kind === 'own' && !MEMBER_DOCUMENT_TYPES.includes(docType))
+      throw new AppError(422, 'NID_REQUIRED');
     if (bytes.length === 0 || bytes.length > MAX_DOCUMENT_BYTES)
       throw new AppError(413, 'PAYLOAD_TOO_LARGE');
     const mime = invoiceTypeOf(bytes, declaredType) as DocumentMime | null;
