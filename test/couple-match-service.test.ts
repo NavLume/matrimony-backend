@@ -59,6 +59,7 @@ function setup(
     profile: async (_a: string, id: string) => profiles[id] ?? null,
     existing: async () => matched,
     matchProfile: async (_a: string, id: string) => void calls.push(`match:${id}`),
+    // Retired with "ask as you go" (18 December 2026): a match must never set a fee again.
     setSuccessFee: async (_a: string, id: string, amount: number) => {
       fees.push([id, amount]);
       return true;
@@ -78,7 +79,6 @@ function setup(
     wantsSuccessRequest: async () => false,
     openSuccessRequest: async () => null,
     sideInstalments: async () => [],
-    openNextInstalment: async () => null,
     cancelOpenSuccessRequests: async (_a: string, id: string) =>
       void calls.push(`cancel-success:${id}`),
     reopenProfile: async (_a: string, id: string) => void calls.push(`reopen:${id}`),
@@ -178,7 +178,7 @@ await test('only an accepted connection with two active clients can be matched, 
   );
 });
 
-await test('success fees are set for the two clients only, and a story records who agreed', async () => {
+await test('fees sent with a match are checked but no longer set ("ask as you go"); a story records who agreed', async () => {
   const { service, fees, stories } = setup();
   await service.markMatched(
     actor('admin', ADMIN),
@@ -192,10 +192,8 @@ await test('success fees are set for the two clients only, and a story records w
     }),
     'r',
   );
-  assert.deepEqual(fees, [
-    [A, 15000],
-    [B, 5000],
-  ]);
+  // Staff ask for the after-match money themselves now; the older agent app's typed fees are not used.
+  assert.deepEqual(fees, []);
   const story = stories[0] as { consentA: boolean; consentB: boolean; year: number };
   assert.equal(story.consentA, true);
   assert.equal(story.consentB, false);

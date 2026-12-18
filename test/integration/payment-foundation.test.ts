@@ -6,7 +6,6 @@ import sharp from 'sharp';
 import { migrate } from '../../scripts/migrate.js';
 import type { ClaimInput } from '../../src/bo/payment.js';
 import { Database } from '../../src/db/config/database.js';
-import { CoupleMatchRepository } from '../../src/db/raw/repository/couple-match-repository.js';
 import { EventRepository } from '../../src/db/raw/repository/event-repository.js';
 import { PaymentRepository } from '../../src/db/raw/repository/payment-repository.js';
 import { PrivacyRepository } from '../../src/db/raw/repository/privacy-repository.js';
@@ -89,26 +88,39 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
   const payment = new PaymentService(paymentDb, storage, logger);
   const settings = new SettingsService(new SettingsDbService(db, new SettingsRepository(), events));
 
-  const first = { beforeMatch: 50000, afterMatch: 100000 };
-  const saves = await Promise.all([
-    payment.setFeePlan(admin, self, first, 'test'),
-    payment.setFeePlan(admin, self, { ...first, beforeMatch: 60000 }, 'test'),
+  // "Ask as you go" (18 December 2026): a total fee, then the first payment asked for.
+  const first = { total: 150000, beforeMatch: 50000 };
+  const openFirst = async (profileId: string) => {
+    await payment.setTotalFee(admin, profileId, { amount: first.total }, 'test');
+    return payment.createAsk(
+      admin,
+      profileId,
+      { name: 'Registration fee', amount: first.beforeMatch },
+      'test',
+    );
+  };
+  // Two asks at once that together exceed the total: the profile lock lets exactly one through.
+  await payment.setTotalFee(admin, self, { amount: 100000 }, 'test');
+  const saves = await Promise.allSettled([
+    payment.createAsk(admin, self, { name: 'Registration fee', amount: 60000 }, 'test'),
+    payment.createAsk(admin, self, { name: 'Registration fee', amount: 60000 }, 'test'),
   ]);
-  assert.equal(saves[0].requests[0]?.id, saves[1].requests[0]?.id);
+  assert.deepEqual(saves.map((save) => save.status).sort(), ['fulfilled', 'rejected']);
+  const refused = saves.find((save) => save.status === 'rejected') as PromiseRejectedResult;
+  assert.equal((refused.reason as { code?: string }).code, 'ASK_OVER_REMAINING');
   const requests = await db.transaction(agencyId, (tx) => repo.requests(tx, agencyId, self));
   assert.equal(requests.length, 1);
+  assert.equal(requests[0]!.stage, 'registration');
   const beforeMatch = requests[0]!.amount;
   assert.deepEqual(
     await db.transaction(otherAgency, (tx) => repo.requests(tx, agencyId, self)),
     [],
   );
 
-  const matched = new CoupleMatchRepository();
-  await db.transaction(agencyId, async (tx) => {
-    await matched.profile(tx, agencyId, self);
-    assert.equal(await matched.setSuccessFee(tx, agencyId, self, 70000, admin.accountId), true);
-  });
+  // A new total moves the rest (the derived `success` agreement); the first ask stays the fee before matching.
+  await payment.setTotalFee(admin, self, { amount: beforeMatch + 70000 }, 'test');
   const amounts = await db.transaction(agencyId, (tx) => repo.agreements(tx, agencyId, self));
+  assert.equal(amounts.get('registration'), beforeMatch);
   assert.equal(amounts.get('success'), 70000);
   assert.equal(amounts.get('total'), beforeMatch + 70000);
 
@@ -240,8 +252,7 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
         payment.claimReceiptFile(otherMember, { kind: 'own' }, a.id),
         rejectsWith('CLAIM_RECEIPT_NOT_FOUND'),
       );
-      const otherRequest = (await payment.setFeePlan(admin, otherProfile, first, 'test'))
-        .requests[0]!;
+      const otherRequest = (await openFirst(otherProfile)).requests[0]!;
       for (const status of ['confirmed', 'cancelled']) {
         await operator.query(
           `UPDATE matrimony.payment_requests SET status = $3,
@@ -341,7 +352,7 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
   assert.equal('receiptKey' in data.paymentClaims[0]!, false);
   assert.equal('receivingAccount' in data, false);
 
-  const assistedLedger = await payment.setFeePlan(admin, assisted, first, 'test');
+  const assistedLedger = await openFirst(assisted);
   const assistedRequest = assistedLedger.requests[0]!.id;
   const rejectedKey = `${agencyId}/rejected.png`;
   const confirmedKey = `${agencyId}/confirmed.png`;
@@ -417,7 +428,7 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
           'UPDATE matrimony.member_profiles SET assigned_agent_id = $3 WHERE agency_id = $1 AND id = $2',
           [agencyId, profileId, agent.accountId],
         );
-        const ledger = await payment.setFeePlan(admin, profileId, first, 'test');
+        const ledger = await openFirst(profileId);
         return { profileId, request: ledger.requests[0]! };
       };
       const memberPlan = await assign(claimant.accountId);

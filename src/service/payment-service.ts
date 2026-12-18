@@ -9,13 +9,9 @@ import {
   MAX_RECEIVING_QR_BYTES,
   PAYMENT_STAGES,
   canReadReceivingAccount,
-  hasFeePlan,
-  instalmentsOf,
-  type InstalmentPlan,
   type AgreementStage,
   type AmountChangeInput,
   type InvoiceType,
-  type FeePlan,
   type MemberPaymentLedger,
   type ReceivingAccountDetails,
   type StaffPaymentLedger,
@@ -28,6 +24,22 @@ import {
   type OfficePaymentInput,
   type ReversePaymentInput,
 } from '../bo/payment.js';
+import {
+  MAX_PAYMENT_ASKS,
+  asInstalments,
+  askAmountRefusal,
+  asksOf,
+  beforeMatchOfNewAsk,
+  cancelRefusal,
+  changeRefusal,
+  derivedAgreements,
+  feeSummary,
+  stageOfNewAsk,
+  totalRefusal,
+  type PaymentAskInput,
+  type Refusal,
+  type TotalFeeInput,
+} from '../bo/payment-ask.js';
 import type { PaymentProfile } from '../db/raw/repository/payment-repository.js';
 import type { PaymentDbService, PaymentUnit } from '../db/service/payment-db-service.js';
 import { AppError } from '../exception/app-error.js';
@@ -61,8 +73,10 @@ type EventType = Extract<
 /** Whose payments: the signed-in member's own, or a client's, for staff who look after them. */
 export type PaymentTarget = { kind: 'own' } | { kind: 'client'; profileId: string };
 
-/** The first instalment is the fee before matching; every later one is paid after it. */
-const stageAt = (position: number) => (position === 1 ? 'registration' : 'success');
+/** Turns a rule's refusal (bo/payment-ask.ts) into the error the client gets. */
+function refuse(refusal: Refusal | null) {
+  if (refusal) throw new AppError(refusal.status, refusal.code, refusal.details);
+}
 
 const dhakaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dhaka', dateStyle: 'short' });
 
@@ -163,197 +177,214 @@ export class PaymentService {
     });
   }
 
+  /**
+   * The old agreement route. Only `total` is still taken (as the total fee, with its rules); `registration` and
+   * `success` follow the first ask now, so they are refused (409 USE_PAYMENT_ASKS).
+   */
   async setAgreement(
     actor: ProfileActor,
     profileId: string,
     stage: AgreementStage,
     amount: number,
     correlationId: string,
-  ): Promise<PaymentLedger> {
+  ): Promise<StaffPaymentLedger> {
+    if (stage !== 'total') throw new AppError(409, 'USE_PAYMENT_ASKS');
+    if (amount < 1)
+      throw new AppError(400, 'INVALID_REQUEST', {
+        fields: [{ path: 'amount', code: 'outOfRange' }],
+      });
+    return this.setTotalFee(actor, profileId, { amount }, correlationId);
+  }
+
+  /**
+   * Saves the client's total fee ("ask as you go", bo/payment-ask.ts). Never below what is paid or reported (409
+   * TOTAL_BELOW_PAID) or what is asked for (409 TOTAL_BELOW_ASKED); `details.minimum` says how low it may go. Runs
+   * under the profile lock, like every fee change, so an ask or a claim cannot slip in between the check and the save.
+   */
+  async setTotalFee(
+    actor: ProfileActor,
+    profileId: string,
+    input: TotalFeeInput,
+    correlationId: string,
+  ): Promise<StaffPaymentLedger> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
-      if (hasFeePlan(await unit.agreements(actor.agencyId, profile.id)))
-        throw new AppError(409, 'USE_FEE_PLAN');
-      await unit.setAgreement(actor.agencyId, profile.id, stage, amount, actor.accountId);
-      await unit.appendEvent(this.event('payment.agreement_set', actor, profile.id, correlationId));
-      return this.read(unit, actor, profile, true);
+      const state = await this.feeState(unit, actor.agencyId, profile.id);
+      refuse(totalRefusal(state.summary, input.amount));
+      if (state.summary.total !== input.amount) {
+        await unit.setAgreement(actor.agencyId, profile.id, 'total', input.amount, actor.accountId);
+        await this.followAgreements(unit, actor, profile.id, false);
+        await unit.appendEvent(this.event('payment.agreement_set', actor, profile.id, correlationId));
+      }
+      return this.staffRead(unit, actor, profile);
     });
   }
 
   /**
-   * Sets a client's instalments (see `instalmentPlanSchema`). Runs under the profile lock, like every fee change. The
-   * first instalment is opened for payment at once; the others wait for the agent to open them. The agreements follow
-   * the plan: `registration` = the first, `success` = the rest, `total` = all.
+   * Asks the client for one payment: a name, an amount and an optional due date. It is open for the client at once (a
+   * payment window with a fresh reference), stage `registration` when it is the first ask and `success` after that
+   * (or once the client is matched), "before the match" unless the client's match is already recorded. 409 TOTAL_FEE_NOT_SET, ASK_OVER_REMAINING
+   * (`details.remaining`), PAYMENT_ASK_LIMIT.
    */
-  async setInstalments(
+  async createAsk(
     actor: ProfileActor,
     profileId: string,
-    plan: InstalmentPlan,
+    input: PaymentAskInput,
     correlationId: string,
-  ) {
+  ): Promise<StaffPaymentLedger> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
       const { agencyId, accountId } = actor;
-      const state = instalmentsOf(
-        await unit.instalments(agencyId, profile.id),
-        await unit.requests(agencyId, profile.id),
+      const state = await this.feeState(unit, agencyId, profile.id);
+      refuse(askAmountRefusal(state.summary, input.amount));
+      if (state.rows.length >= MAX_PAYMENT_ASKS) throw new AppError(409, 'PAYMENT_ASK_LIMIT');
+      const matched = await unit.hasStandingMatch(agencyId, profile.id);
+      const stage = stageOfNewAsk(state.requests, matched);
+      const askId = await unit.insertInstalment(
+        agencyId,
+        profile.id,
+        {
+          position: state.rows.reduce((last, row) => Math.max(last, row.position), 0) + 1,
+          name: input.name,
+          amount: input.amount,
+          dueOn: input.dueOn ?? null,
+          beforeMatch: beforeMatchOfNewAsk(matched),
+        },
+        accountId,
       );
-      const byId = new Map(state.map((item) => [item.id, item]));
-      const items = plan.instalments.map((item, index) => ({
-        ...item,
-        position: index + 1,
-        dueOn: item.dueOn ?? null,
-        // The first is the fee before matching; a later one keeps its answer unless the agent changed it.
-        beforeMatch:
-          index === 0 ||
-          (item.beforeMatch ?? (item.id ? byId.get(item.id)?.beforeMatch : undefined) ?? false),
-      }));
-      for (const item of items)
-        if (item.id && !byId.has(item.id)) throw new AppError(404, 'INSTALMENT_NOT_FOUND');
-      // Money already reported or received ties an instalment to its amount and its place.
-      for (const old of state) {
-        if (old.status !== 'claimed' && old.status !== 'paid') continue;
-        const next = items.find((item) => item.id === old.id);
-        if (!next || next.amount !== old.amount || next.position !== old.position)
-          throw new AppError(409, 'INSTALMENT_LOCKED');
-      }
-      let changed = false;
-      const kept = new Set(items.flatMap((item) => (item.id ? [item.id] : [])));
-      for (const old of state) {
-        if (kept.has(old.id)) continue;
-        if (old.requestId) await this.closeRequest(unit, actor, old.requestId, correlationId);
-        await unit.removeInstalment(agencyId, old.id, accountId);
-        changed = true;
-      }
-      for (const item of items) {
-        const old = item.id ? byId.get(item.id) : undefined;
-        const fields = {
-          position: item.position,
-          name: item.name,
-          amount: item.amount,
-          dueOn: item.dueOn,
-          beforeMatch: item.beforeMatch,
-        };
-        if (!old) {
-          await unit.insertInstalment(agencyId, profile.id, fields, accountId);
-          changed = true;
-          continue;
-        }
-        if (
-          old.position !== item.position ||
-          old.name !== item.name ||
-          old.amount !== item.amount ||
-          old.dueOn !== item.dueOn ||
-          old.beforeMatch !== item.beforeMatch
-        ) {
-          await unit.updateInstalment(agencyId, old.id, fields, accountId);
-          changed = true;
-        }
-        if (old.status !== 'open' || !old.requestId) continue;
-        // An open window follows the instalment: a new amount, or a new stage when it moves to or from the first place.
-        if (stageAt(old.position) !== stageAt(item.position)) {
-          await this.closeRequest(unit, actor, old.requestId, correlationId);
-          await this.openRequest(
-            unit,
-            actor,
-            profile,
-            stageAt(item.position),
-            item.amount,
-            old.id,
-            correlationId,
-          );
-        } else if (old.amount !== item.amount) {
-          if (!(await unit.changeOpenRequest(agencyId, old.requestId, item.amount, accountId)))
-            throw new AppError(409, 'INSTALMENT_LOCKED');
-          await unit.appendEvent(
-            this.event('payment.request_amount_changed', actor, old.requestId, correlationId),
-          );
-        }
-      }
-      // The first instalment is always open for payment.
-      const now = instalmentsOf(
-        await unit.instalments(agencyId, profile.id),
-        await unit.requests(agencyId, profile.id),
-      );
-      const first = now[0];
-      if (first && first.status === 'not_open')
-        await this.openRequest(
-          unit,
-          actor,
-          profile,
-          'registration',
-          first.amount,
-          first.id,
-          correlationId,
-        );
-
-      const previous = await unit.agreements(agencyId, profile.id);
-      const amounts = [
-        ['registration', items[0]!.amount],
-        ['success', items.slice(1).reduce((sum, item) => sum + item.amount, 0)],
-        ['total', items.reduce((sum, item) => sum + item.amount, 0)],
-      ] as const;
-      const totalChanged = previous.get('total') !== amounts[2][1];
-      for (const [stage, amount] of amounts)
-        if (previous.get(stage) !== amount) {
-          await unit.setAgreement(agencyId, profile.id, stage, amount, accountId);
-          changed = true;
-        }
-      // The client is told what changed: a new total, or (16 December 2026) the same total split differently, for
-      // example two parts combined into one, a new name or a new date.
-      if (changed)
-        await unit.appendEvent(
-          this.event(
-            totalChanged ? 'payment.agreement_set' : 'payment.plan_changed',
-            actor,
-            profile.id,
-            correlationId,
-          ),
-        );
-      return this.read(unit, actor, profile, true);
+      // The window's event is the client's "payment requested" line, with the ask's name and amount.
+      await this.openRequest(unit, actor, profile, stage, input.amount, askId, correlationId);
+      await this.followAgreements(unit, actor, profile.id, false);
+      return this.staffRead(unit, actor, profile);
     });
   }
 
-  /** Opens an instalment for payment, when it is due. 409 INSTALMENT_ALREADY_OPEN when it was opened before. */
-  async openInstalment(
+  /**
+   * Changes an open ask (its name, amount and due date; a due date left out is removed). The amount follows the same
+   * rule as a new ask, counting the ask's own amount as free. 404 PAYMENT_ASK_NOT_FOUND, 409 PAYMENT_ASK_LOCKED once the
+   * client reported paying it or it is paid, 409 ASK_OVER_REMAINING. The client is told (`payment.plan_changed`).
+   */
+  async changeAsk(
     actor: ProfileActor,
     profileId: string,
-    instalmentId: string,
+    askId: string,
+    input: PaymentAskInput,
     correlationId: string,
-  ) {
+  ): Promise<StaffPaymentLedger> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
-      const found = instalmentsOf(
-        await unit.instalments(actor.agencyId, profile.id),
-        await unit.requests(actor.agencyId, profile.id),
-      ).find((item) => item.id === instalmentId);
-      if (!found) throw new AppError(404, 'INSTALMENT_NOT_FOUND');
-      if (found.status !== 'not_open') throw new AppError(409, 'INSTALMENT_ALREADY_OPEN');
-      await this.openRequest(
-        unit,
-        actor,
-        profile,
-        stageAt(found.position),
-        found.amount,
-        found.id,
-        correlationId,
+      const { agencyId, accountId } = actor;
+      const state = await this.feeState(unit, agencyId, profile.id);
+      const ask = state.asks.find((item) => item.id === askId);
+      if (!ask) throw new AppError(404, 'PAYMENT_ASK_NOT_FOUND');
+      refuse(changeRefusal(ask));
+      refuse(askAmountRefusal(state.summary, input.amount, ask.amount));
+      const dueOn = input.dueOn ?? null;
+      if (ask.name === input.name && ask.amount === input.amount && ask.dueOn === dueOn)
+        return this.staffRead(unit, actor, profile);
+      const row = state.rows.find((item) => item.id === askId)!;
+      await unit.updateInstalment(
+        agencyId,
+        askId,
+        { ...row, name: input.name, amount: input.amount, dueOn },
+        accountId,
       );
-      return this.read(unit, actor, profile, true);
+      if (ask.amount !== input.amount) {
+        // The status check in the update is what stops a claim that arrived meanwhile.
+        if (!(await unit.changeOpenRequest(agencyId, ask.requestId, input.amount, accountId)))
+          throw new AppError(409, 'PAYMENT_ASK_LOCKED');
+        await unit.appendEvent(
+          this.event('payment.request_amount_changed', actor, ask.requestId, correlationId),
+        );
+        await this.followAgreements(unit, actor, profile.id, false);
+      }
+      await unit.appendEvent(this.event('payment.plan_changed', actor, profile.id, correlationId));
+      return this.staffRead(unit, actor, profile);
     });
   }
 
-  /** Cancels an open window. A reported or paid one is never closed here (the plan rules refuse that first). */
-  private async closeRequest(
+  /**
+   * Cancels an open ask: its window closes (the reference stops working) and it leaves the list. 404
+   * PAYMENT_ASK_NOT_FOUND, 409 PAYMENT_ASK_LOCKED, 409 FIRST_ASK_HAS_LATER (the first ask while a later one exists).
+   * The client is told (`payment.plan_changed`).
+   */
+  async cancelAsk(
+    actor: ProfileActor,
+    profileId: string,
+    askId: string,
+    correlationId: string,
+  ): Promise<StaffPaymentLedger> {
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const { agencyId, accountId } = actor;
+      const state = await this.feeState(unit, agencyId, profile.id);
+      const ask = state.asks.find((item) => item.id === askId);
+      if (!ask) throw new AppError(404, 'PAYMENT_ASK_NOT_FOUND');
+      refuse(cancelRefusal(ask, state.asks));
+      if (!(await unit.cancelOpenRequest(agencyId, ask.requestId, accountId, 'ask_cancelled')))
+        throw new AppError(409, 'PAYMENT_ASK_LOCKED');
+      await unit.appendEvent(
+        this.event('payment.request_cancelled', actor, ask.requestId, correlationId),
+      );
+      await unit.removeInstalment(agencyId, askId, accountId);
+      await unit.renumberInstalments(agencyId, profile.id);
+      await this.followAgreements(unit, actor, profile.id, true);
+      await unit.appendEvent(this.event('payment.plan_changed', actor, profile.id, correlationId));
+      return this.staffRead(unit, actor, profile);
+    });
+  }
+
+  /**
+   * Retired with "ask as you go" (18 December 2026): the up-front plan (`PUT .../instalments`), opening a planned part
+   * (`POST .../instalments/{id}/open`) and the older two-part plan (`PUT .../fee-plan`). Refused with 409
+   * USE_PAYMENT_ASKS so an older app cannot write a plan the new rules do not know.
+   */
+  retiredPlanRoute(actor: ProfileActor): never {
+    if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
+    throw new AppError(409, 'USE_PAYMENT_ASKS');
+  }
+
+  /** The client's fee as the rules read it, under the caller's lock. */
+  private async feeState(unit: PaymentUnit, agencyId: string, profileId: string) {
+    const [agreements, requests, payments, rows] = [
+      await unit.agreements(agencyId, profileId),
+      await unit.requests(agencyId, profileId),
+      await unit.payments(agencyId, profileId),
+      await unit.instalments(agencyId, profileId),
+    ];
+    return {
+      requests,
+      rows,
+      asks: asksOf(rows, requests),
+      summary: feeSummary(agreements.get('total') ?? null, requests, payments),
+    };
+  }
+
+  /**
+   * Keeps the agreements the rest of the platform reads (readiness, journey, client step, reports) in step with the
+   * total and the asks (`derivedAgreements`). One that should not exist is removed only when `dropped` (an ask was just
+   * cancelled or refunded), so an older client's agreements are never taken away by an unrelated change.
+   */
+  private async followAgreements(
     unit: PaymentUnit,
     actor: ProfileActor,
-    requestId: string,
-    correlationId: string,
+    profileId: string,
+    dropped: boolean,
   ) {
-    if (!(await unit.changeOpenRequest(actor.agencyId, requestId, 0, actor.accountId)))
-      throw new AppError(409, 'INSTALMENT_LOCKED');
-    await unit.appendEvent(
-      this.event('payment.request_cancelled', actor, requestId, correlationId),
+    const { agencyId, accountId } = actor;
+    const agreements = await unit.agreements(agencyId, profileId);
+    const derived = derivedAgreements(
+      agreements.get('total') ?? null,
+      await unit.requests(agencyId, profileId),
     );
+    for (const stage of ['registration', 'success'] as const) {
+      const amount = derived[stage];
+      if (amount === null) {
+        if (dropped && agreements.has(stage)) await unit.deleteAgreement(agencyId, profileId, stage);
+      } else if (agreements.get(stage) !== amount) {
+        await unit.setAgreement(agencyId, profileId, stage, amount, accountId);
+      }
+    }
   }
 
   /** Opens a payment window with a fresh reference. */
@@ -383,102 +414,6 @@ export class PaymentService {
     }
     if (!requestId) throw new AppError(503, 'PAYMENT_REFERENCE_UNAVAILABLE');
     await unit.appendEvent(this.event('payment.request_created', actor, requestId, correlationId));
-  }
-
-  /**
-   * The older two-part plan (before and after a match). Still used by apps that do not know instalments yet. Once a
-   * client has instalments it is refused (409 USE_INSTALMENTS), so it can never overwrite names or extra parts.
-   */
-  async setFeePlan(actor: ProfileActor, profileId: string, plan: FeePlan, correlationId: string) {
-    return this.db.inTransaction(actor.agencyId, async (unit) => {
-      // Lock the same profile row as Matched and the legacy agreement route, even before any agreements exist.
-      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
-      const { agencyId, accountId } = actor;
-      if ((await unit.instalments(agencyId, profile.id)).length > 0)
-        throw new AppError(409, 'USE_INSTALMENTS');
-      const previous = await unit.agreements(agencyId, profile.id);
-      // The after-match request opens when the client is marked matched; once matched, it follows the plan too.
-      const createdBefore = await this.syncRequest(
-        unit,
-        actor,
-        profile,
-        'registration',
-        plan.beforeMatch,
-        true,
-        correlationId,
-      );
-      const createdAfter = await this.syncRequest(
-        unit,
-        actor,
-        profile,
-        'success',
-        plan.afterMatch,
-        profile.status === 'matched',
-        correlationId,
-      );
-      const needsRequest = createdBefore || createdAfter;
-
-      const amounts = [
-        ['registration', plan.beforeMatch],
-        ['success', plan.afterMatch],
-        ['total', plan.beforeMatch + plan.afterMatch],
-      ] as const;
-      const changes = amounts.filter(([stage, amount]) => previous.get(stage) !== amount);
-      for (const [stage, amount] of changes)
-        await unit.setAgreement(agencyId, profile.id, stage, amount, accountId);
-      if (changes.length || needsRequest)
-        await unit.appendEvent(
-          this.event('payment.agreement_set', actor, profile.id, correlationId),
-        );
-      return this.read(unit, actor, profile, true);
-    });
-  }
-
-  /**
-   * Brings a stage's request in line with the plan: an open one takes the new amount (zero closes it), a claimed or
-   * confirmed one cannot change (409 AMOUNT_LOCKED), and a missing one is opened when `create` and the amount is
-   * above zero. Returns whether a request was opened.
-   */
-  private async syncRequest(
-    unit: PaymentUnit,
-    actor: ProfileActor,
-    profile: PaymentProfile,
-    stage: 'registration' | 'success',
-    amount: number,
-    create: boolean,
-    correlationId: string,
-  ): Promise<boolean> {
-    const { agencyId, accountId } = actor;
-    const request = (await unit.requests(agencyId, profile.id)).find(
-      (row) => row.stage === stage && row.status !== 'cancelled',
-    );
-    if (request && request.amount !== amount) {
-      if (
-        request.status !== 'open' ||
-        !(await unit.changeOpenRequest(agencyId, request.id, amount, accountId))
-      )
-        throw new AppError(409, 'AMOUNT_LOCKED');
-      const type = amount === 0 ? 'payment.request_cancelled' : 'payment.request_amount_changed';
-      await unit.appendEvent(this.event(type, actor, request.id, correlationId));
-      return false;
-    }
-    if (request || amount <= 0 || !create) return false;
-    const letters = (await unit.agencyAppCode(agencyId))?.replace(/[^A-Z]/g, '').slice(0, 2);
-    const prefix = letters?.length === 2 ? letters : 'PY';
-    let requestId: string | null = null;
-    for (let attempt = 0; attempt < 12 && !requestId; attempt++) {
-      requestId = await unit.createRequest(
-        agencyId,
-        profile.id,
-        amount,
-        `${prefix}-${this.referenceDigits()}`,
-        accountId,
-        stage,
-      );
-    }
-    if (!requestId) throw new AppError(503, 'PAYMENT_REFERENCE_UNAVAILABLE');
-    await unit.appendEvent(this.event('payment.request_created', actor, requestId, correlationId));
-    return true;
   }
 
   /**
@@ -558,6 +493,16 @@ export class PaymentService {
       if (!reversed) throw new AppError(409, 'PAYMENT_ALREADY_VOIDED');
       await unit.appendEvent(this.event('payment.reversed', actor, paymentId, correlationId));
       await unit.notifyReversal(actor.agencyId, profile, paymentId, actor.accountId);
+      // A refund closes the window for good, so its ask is no longer asked for: it leaves the list (and the agenda),
+      // and its amount is "not asked yet" again. Without a refund the ask is simply open again.
+      const request = input.refund
+        ? (await unit.requests(actor.agencyId, profile.id)).find((item) => item.id === reversed)
+        : undefined;
+      if (request?.instalmentId) {
+        await unit.removeInstalment(actor.agencyId, request.instalmentId, actor.accountId);
+        await unit.renumberInstalments(actor.agencyId, profile.id);
+        await this.followAgreements(unit, actor, profile.id, true);
+      }
       return this.read(unit, actor, profile, true);
     });
   }
@@ -1061,15 +1006,17 @@ export class PaymentService {
     actor: ProfileActor,
     profile: PaymentProfile,
     showReasons: boolean,
-  ) {
+  ): Promise<StaffPaymentLedger | MemberPaymentLedger> {
     const agreements = await unit.agreements(actor.agencyId, profile.id);
     const payments = await unit.payments(actor.agencyId, profile.id);
     const requests = await unit.requests(actor.agencyId, profile.id);
     const claims = await unit.claims(actor.agencyId, profile.id);
-    const instalments = instalmentsOf(await unit.instalments(actor.agencyId, profile.id), requests);
+    const asks = asksOf(await unit.instalments(actor.agencyId, profile.id), requests);
     const ledger = {
       ...ledgerOf(profile, agreements, payments, showReasons),
-      instalments,
+      fee: feeSummary(agreements.get('total') ?? null, requests, payments),
+      asks,
+      instalments: asInstalments(asks),
       requests,
       claims,
     };
@@ -1085,6 +1032,11 @@ export class PaymentService {
             ? { ...account.details, hasQr: Boolean(account.qrKey) }
             : null,
         };
+  }
+
+  /** The ledger as staff see it. */
+  private async staffRead(unit: PaymentUnit, actor: ProfileActor, profile: PaymentProfile) {
+    return (await this.read(unit, actor, profile, true)) as StaffPaymentLedger;
   }
 
   /** The profile the actor may see payments of, or "not found". */

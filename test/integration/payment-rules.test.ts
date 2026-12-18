@@ -79,7 +79,6 @@ await test('payment rules on real PostgreSQL: cash, reversal, release gate and t
   const candidates = new CandidateRepository();
   const state = () =>
     db.transaction(agencyId, (tx) => candidates.readiness(tx, agencyId, clientId));
-  const plan = { beforeMatch: 50000, afterMatch: 100000 };
 
   await t.test('a verified client with no before-match fee agreed is not ready', async () => {
     const unset = await agentProfile();
@@ -91,9 +90,17 @@ await test('payment rules on real PostgreSQL: cash, reversal, release gate and t
   });
 
   await t.test(
-    'a client who has not paid cannot be released, and the first instalment opens it',
+    'a client who has not paid cannot be released, and the first ask opens it',
     async () => {
-      await payment.setFeePlan(agent, clientId, plan, 'test');
+      // "Ask as you go" (18 December 2026): a total alone is not an agreement to pay before matching.
+      await payment.setTotalFee(agent, clientId, { amount: 150000 }, 'test');
+      assert.equal((await state()).agreementRecorded, false);
+      await payment.createAsk(
+        agent,
+        clientId,
+        { name: 'Registration fee', amount: 50000 },
+        'test',
+      );
       const before = await state();
       assert.equal(before.verified, true);
       assert.equal(before.agreementRecorded, true);
@@ -224,37 +231,53 @@ await test('payment rules on real PostgreSQL: cash, reversal, release gate and t
   );
 
   await t.test(
-    'marking a match asks for the after-match instalment once, from the plan',
+    'a match opens no window for a client asked as they go; an older two-part plan still gets its after-match request once',
     async () => {
       const matched = new CoupleMatchRepository();
+      const wants = (profileId: string) =>
+        db.transaction(agencyId, (tx) => matched.wantsSuccessRequest(tx, agencyId, profileId));
+      assert.equal(await wants(clientId), false, 'a client with asks is asked by their agent');
+
+      // An older two-part plan (agreements only, no asks), as written before 7 December 2026.
+      const older = await agentProfile();
+      await operator.query(
+        `INSERT INTO matrimony.client_agreements (agency_id, profile_id, stage, amount, set_by)
+         SELECT $1, $2, stage, amount, $3
+           FROM (VALUES ('registration', 50000), ('success', 100000), ('total', 150000)) v(stage, amount)`,
+        [agencyId, older, agent.accountId],
+      );
       const open = (reference: string) =>
         db.transaction(agencyId, (tx) =>
-          matched.openSuccessRequest(tx, agencyId, clientId, reference, agent.accountId),
+          matched.openSuccessRequest(tx, agencyId, older, reference, agent.accountId),
         );
-      assert.equal(
-        await db.transaction(agencyId, (tx) => matched.wantsSuccessRequest(tx, agencyId, clientId)),
-        true,
-      );
+      assert.equal(await wants(older), true);
       const created = await open('MS-23456');
       assert.ok(created);
-      assert.equal(
-        await db.transaction(agencyId, (tx) => matched.wantsSuccessRequest(tx, agencyId, clientId)),
-        false,
-      );
+      assert.equal(await wants(older), false);
       assert.equal(await open('MS-23457'), null, 'only one live request per stage');
-      const ledger = await payment.ledger(agent, { kind: 'client', profileId: clientId });
+      const ledger = await payment.ledger(agent, { kind: 'client', profileId: older });
       const success = ledger.requests.find((r) => r.stage === 'success')!;
       assert.equal(success.amount, 100000);
       assert.equal(success.status, 'open');
+      // Counted as asked, so nothing more can be asked of the older plan's total.
+      assert.equal(ledger.fee.notAskedYet, 50000);
       await db.transaction(agencyId, (tx) =>
-        matched.cancelOpenSuccessRequests(tx, agencyId, clientId, agent.accountId),
+        matched.cancelOpenSuccessRequests(tx, agencyId, older, agent.accountId),
       );
-      const undone = await payment.ledger(agent, { kind: 'client', profileId: clientId });
+      const undone = await payment.ledger(agent, { kind: 'client', profileId: older });
       assert.equal(undone.requests.find((r) => r.id === success.id)?.status, 'cancelled');
-      // The old routes may not write a client with a fee plan.
-      await assert.rejects(payment.setAgreement(agent, clientId, 'total', 1, 't'), {
-        code: 'USE_FEE_PLAN',
+
+      // The old agreement route: the stages that follow the first ask are refused; the total keeps its rules.
+      await assert.rejects(payment.setAgreement(agent, clientId, 'registration', 1, 't'), {
+        code: 'USE_PAYMENT_ASKS',
       });
+      await assert.rejects(payment.setAgreement(agent, clientId, 'total', 0, 't'), {
+        code: 'INVALID_REQUEST',
+      });
+      // The first fee was refunded above: its ask is gone, so is the agreement to pay it, and the total may move.
+      assert.equal((await state()).agreementRecorded, false);
+      const moved = await payment.setAgreement(agent, clientId, 'total', 60000, 't');
+      assert.deepEqual([moved.fee.total, moved.fee.notAskedYet, moved.asks.length], [60000, 60000, 0]);
     },
   );
 });

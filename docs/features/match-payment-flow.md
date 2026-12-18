@@ -91,6 +91,18 @@ agents and both clients are told.
 - Website: a "Match requests waiting" card on the Agenda board; the combined instalment's name is editable before
   "Take together" (default "দ্বিতীয় কিস্তি ও সাকসেস ফি").
 
+## Step 4: ask as you go (18 December 2026, not pushed)
+
+The owner replaced the up-front instalment plan with payment asks (`docs/features/payment-asks.md`). For this flow:
+
+- "Take together" (combining) and "take later" are retired. `POST .../sides/{profileId}/later` gives 409
+  `TAKE_LATER_RETIRED`; a "later" made before can still be withdrawn or decided.
+- Recording a match opens nothing and sets no fee; `MarkMatchedInput.fees` is ignored (ids still checked). An ask made
+  after the match is stage `success` with `beforeMatch` false.
+- A side is ready when every ask made before the match is paid (`sideState` unchanged). `MatchSideInstalment.status`
+  has no `not_open`.
+- Migration 103 drops the check `fee_instalments_first_before_match` from step 1.
+
 ## Not built yet
 
-The agent and client apps; retiring the old direct match route; undo match closing the instalments opened by it.
+The agent and client apps; retiring the old direct match route.

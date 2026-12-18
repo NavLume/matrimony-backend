@@ -9,7 +9,7 @@ import type {
   ReceivingAccountDetails,
 } from '../src/bo/payment.js';
 import type { PaymentUnit } from '../src/db/service/payment-db-service.js';
-import { amountChangeSchema, feePlanSchema } from '../src/bo/payment.js';
+import { amountChangeSchema } from '../src/bo/payment.js';
 import { AppError } from '../src/exception/app-error.js';
 import { agency, accountId, otherAgency } from './fixtures.js';
 
@@ -63,6 +63,7 @@ function fixture() {
     beforeMatch: boolean;
     removed: boolean;
   }[] = [];
+  const state = { matched: false };
   let details: ReceivingAccountDetails | null = null;
   let qrKey: string | null = null;
   let nextReference = 0;
@@ -119,7 +120,24 @@ function fixture() {
           amount,
           dueOn,
           beforeMatch,
+          createdAt: '2026-12-18T10:00:00.000Z',
         })),
+    renumberInstalments: async () => {
+      instalments
+        .filter((item) => !item.removed)
+        .sort((x, y) => x.position - y.position)
+        .forEach((item, index) => (item.position = index + 1));
+    },
+    hasStandingMatch: async () => state.matched,
+    deleteAgreement: async (_a: string, _id: string, stage: AgreementStage) => {
+      agreements.delete(stage);
+    },
+    cancelOpenRequest: async (_a: string, id: string) => {
+      const request = requests.find((item) => item.id === id && item.status === 'open');
+      if (!request) return false;
+      request.status = 'cancelled';
+      return true;
+    },
     insertInstalment: async (
       _a: string,
       _p: string,
@@ -200,7 +218,7 @@ function fixture() {
     { error: () => {} },
     () => new Date('2026-10-17T10:00:00.000Z'),
     () => 'p2',
-    () => ['22222', '22222', '22223'][nextReference++] ?? '99999',
+    () => ['22222', '22222', '22223'][nextReference++] ?? String(100003 - nextReference),
   );
   return {
     service,
@@ -210,80 +228,121 @@ function fixture() {
     stored,
     requests,
     instalments,
+    agreements,
+    state,
     setKey: (key: string | null) => (invoiceKey = key),
   };
 }
 
 const pdf = Buffer.from('%PDF-1.4 test');
 
-await test('fee plan creates, updates and cancels one request without reusing a reference', async () => {
-  const { service, events } = fixture();
-  const save = (beforeMatch: number) =>
-    service.setFeePlan(staff(), profile.id, { beforeMatch, afterMatch: 100000 }, 'test');
-  const created = await save(50000);
-  assert.equal(created.total.agreed, 150000);
+/** A client with a total fee and no payments yet ("ask as you go", 18 December 2026). */
+async function withTotal(total = 50000) {
+  const f = fixture();
+  f.stored.length = 0;
+  f.agreements.clear();
+  await f.service.setTotalFee(staff(), profile.id, { amount: total }, 'test');
+  return f;
+}
+
+await test('asks: each opens at once with a fresh reference; a change follows the window; a cancel closes it for good', async () => {
+  const { service, events } = await withTotal(150000);
+  const created = await service.createAsk(
+    staff(),
+    profile.id,
+    { name: 'Registration fee', amount: 50000 },
+    'test',
+  );
   assert.equal(created.requests[0]?.referenceCode, 'MS-22222');
   assert.equal(created.requests[0]?.status, 'open');
-  const updated = await save(20000);
+  assert.equal(created.asks[0]?.status, 'open');
+  const askId = created.asks[0]!.id;
+  const updated = await service.changeAsk(
+    staff(),
+    profile.id,
+    askId,
+    { name: 'Registration fee', amount: 20000 },
+    'test',
+  );
   assert.equal(updated.requests[0]?.id, created.requests[0]?.id);
   assert.equal(updated.requests[0]?.amount, 20000);
-  assert.equal((await save(0)).requests[0]?.status, 'cancelled');
-  assert.equal((await save(50000)).requests[0]?.referenceCode, 'MS-22223');
+  const second = await service.createAsk(
+    staff(),
+    profile.id,
+    { name: 'Second instalment', amount: 50000 },
+    'test',
+  );
+  const secondId = second.asks[1]!.id;
+  const cancelled = await service.cancelAsk(staff(), profile.id, secondId, 'test');
+  assert.equal(cancelled.requests.find((r) => r.instalmentId === secondId)?.status, 'cancelled');
+  assert.equal(cancelled.asks.length, 1);
+  const again = await service.createAsk(
+    staff(),
+    profile.id,
+    { name: 'Second instalment', amount: 50000 },
+    'test',
+  );
+  assert.equal(again.asks[1]?.referenceCode, 'MS-99999');
   assert.deepEqual(
-    events.filter((event) => event.startsWith('payment.request_')),
+    events.filter((event) => event !== 'payment.agreement_set'),
     [
       'payment.request_created',
       'payment.request_amount_changed',
+      'payment.plan_changed',
+      'payment.request_created',
       'payment.request_cancelled',
+      'payment.plan_changed',
       'payment.request_created',
     ],
   );
 });
 
-await test('validates whole taka and the total and allows either instalment to be zero', () => {
-  assert.equal(feePlanSchema.safeParse({ beforeMatch: 0, afterMatch: 0 }).success, false);
-  assert.equal(feePlanSchema.safeParse({ beforeMatch: 0, afterMatch: 50000 }).success, true);
-  assert.equal(feePlanSchema.safeParse({ beforeMatch: 50000, afterMatch: 0 }).success, true);
-  assert.equal(feePlanSchema.safeParse({ beforeMatch: 1.5, afterMatch: 0 }).success, false);
-  assert.equal(feePlanSchema.safeParse({ beforeMatch: 100000000, afterMatch: 1 }).success, false);
-});
-
-await test('locked requests and legacy writes cannot move a fee plan; other actors cannot write it', async () => {
-  const { service, requests } = fixture();
-  const plan = { beforeMatch: 5000, afterMatch: 2000 };
-  await service.setFeePlan(staff(), profile.id, plan, 'test');
-  for (const status of ['claimed', 'confirmed'] as const) {
-    requests[0]!.status = status;
-    await assert.rejects(
-      service.setFeePlan(staff(), profile.id, { ...plan, beforeMatch: 0 }, 'test'),
-      code(409, 'AMOUNT_LOCKED'),
-    );
-    assert.equal(
-      (await service.setFeePlan(staff(), profile.id, { ...plan, afterMatch: 1000 }, 'test')).total
-        .agreed,
-      6000,
-    );
-  }
-  for (const stage of ['registration', 'success', 'total'] as const) {
+await test('the retired plan routes and the old agreement stages are refused; the total goes through the agreement route too', async () => {
+  const { service, agreements } = fixture();
+  for (const stage of ['registration', 'success'] as const)
     await assert.rejects(
       service.setAgreement(staff(), profile.id, stage, 5, 'test'),
-      code(409, 'USE_FEE_PLAN'),
+      code(409, 'USE_PAYMENT_ASKS'),
     );
-  }
   await assert.rejects(
-    service.setFeePlan(staff('agent', other), profile.id, plan, 'test'),
+    service.setAgreement(staff(), profile.id, 'total', 0, 'test'),
+    code(400, 'INVALID_REQUEST'),
+  );
+  const ledger = await service.setAgreement(staff(), profile.id, 'total', 90000, 'test');
+  assert.equal(ledger.fee.total, 90000);
+  assert.equal(agreements.get('total'), 90000);
+  assert.throws(() => service.retiredPlanRoute(staff()), code(409, 'USE_PAYMENT_ASKS'));
+  assert.throws(
+    () => service.retiredPlanRoute({ ...staff(), role: 'member' }),
+    code(403, 'ROLE_FORBIDDEN'),
+  );
+});
+
+await test('asks are for staff who look after the client, in their own agency', async () => {
+  const { service } = await withTotal();
+  const input = { name: 'Registration fee', amount: 5000 };
+  await assert.rejects(
+    service.createAsk(staff('agent', other), profile.id, input, 'test'),
     code(404, 'PROFILE_NOT_FOUND'),
   );
   await assert.rejects(
-    service.setFeePlan({ ...staff('admin'), agencyId: otherAgency }, profile.id, plan, 'test'),
+    service.createAsk({ ...staff('admin'), agencyId: otherAgency }, profile.id, input, 'test'),
     code(404, 'PROFILE_NOT_FOUND'),
   );
   for (const role of ['member', 'guardian'] as const) {
     await assert.rejects(
-      service.setFeePlan({ ...staff(), role }, profile.id, plan, 'test'),
+      service.createAsk({ ...staff(), role }, profile.id, input, 'test'),
+      code(403, 'ROLE_FORBIDDEN'),
+    );
+    await assert.rejects(
+      service.setTotalFee({ ...staff(), role }, profile.id, { amount: 1 }, 'test'),
       code(403, 'ROLE_FORBIDDEN'),
     );
   }
+  assert.equal(
+    (await service.createAsk(staff('admin', other), profile.id, input, 'test')).asks.length,
+    1,
+  );
 });
 
 await test('receiving information is conditional and the stored QR preserves pixels', async () => {
@@ -302,7 +361,8 @@ await test('receiving information is conditional and the stored QR preserves pix
     service.saveReceivingAccount(staff(), details, 'test'),
     code(403, 'ROLE_FORBIDDEN'),
   );
-  await service.setFeePlan(staff(), profile.id, { beforeMatch: 5000, afterMatch: 0 }, 'test');
+  await service.setTotalFee(staff(), profile.id, { amount: 50000 }, 'test');
+  await service.createAsk(staff(), profile.id, { name: 'Registration fee', amount: 5000 }, 'test');
   assert.equal(
     ((await service.ledger(member, own)) as { receivingAccount?: unknown }).receivingAccount,
     null,
@@ -547,236 +607,240 @@ await test('a new amount is whole taka within range and needs a reason of a few 
   );
 });
 
-await test('instalments: named parts, the first opens at once, the others when the agent opens them', async () => {
-  const { service, events } = fixture();
-  const plan = await service.setInstalments(
+await test('asks: a total first; the first ask is the fee before matching, later ones are success; the agreements follow', async () => {
+  const f = fixture();
+  f.stored.length = 0;
+  f.agreements.clear();
+  await assert.rejects(
+    f.service.createAsk(staff(), profile.id, { name: 'Registration fee', amount: 5000 }, 'test'),
+    code(409, 'TOTAL_FEE_NOT_SET'),
+  );
+  await f.service.setTotalFee(staff(), profile.id, { amount: 35000 }, 'test');
+  const first = await f.service.createAsk(
     staff(),
     profile.id,
-    {
-      instalments: [
-        { name: 'Registration fee', amount: 5000 },
-        { name: 'Second part', amount: 10000, dueOn: '2027-01-15' },
-        { name: 'After the wedding', amount: 20000 },
-      ],
-    },
+    { name: 'Registration fee', amount: 5000 },
+    'test',
+  );
+  assert.deepEqual(first.fee, {
+    total: 35000,
+    paid: 0,
+    waiting: 5000,
+    notAskedYet: 30000,
+    asked: 5000,
+    locked: 0,
+  });
+  assert.deepEqual(Object.fromEntries(f.agreements), {
+    total: 35000,
+    registration: 5000,
+    success: 30000,
+  });
+  const second = await f.service.createAsk(
+    staff(),
+    profile.id,
+    { name: 'Second instalment', amount: 10000, dueOn: '2027-01-15' },
     'test',
   );
   assert.deepEqual(
-    plan.instalments.map((item) => [item.position, item.name, item.status]),
+    second.asks.map((ask) => [ask.name, ask.stage, ask.status, ask.dueOn, ask.canChange]),
+    [
+      ['Registration fee', 'registration', 'open', null, true],
+      ['Second instalment', 'success', 'open', '2027-01-15', true],
+    ],
+  );
+  assert.deepEqual(
+    second.instalments.map((item) => [item.position, item.name, item.status]),
     [
       [1, 'Registration fee', 'open'],
-      [2, 'Second part', 'not_open'],
-      [3, 'After the wedding', 'not_open'],
+      [2, 'Second instalment', 'open'],
     ],
   );
-  assert.equal(plan.instalments[1]?.dueOn, '2027-01-15');
-  assert.equal(plan.total.agreed, 35000);
-  assert.equal(plan.requests[0]?.stage, 'registration');
-  assert.equal(plan.requests[0]?.name, 'Registration fee');
-  const second = plan.instalments[1]!.id;
-  const opened = await service.openInstalment(staff(), profile.id, second, 'test');
-  const open = opened.instalments.find((item) => item.id === second)!;
-  assert.equal(open.status, 'open');
-  assert.equal(opened.requests.find((item) => item.id === open.requestId)?.stage, 'success');
-  await assert.rejects(
-    service.openInstalment(staff(), profile.id, second, 'test'),
-    code(409, 'INSTALMENT_ALREADY_OPEN'),
-  );
-  await assert.rejects(
-    service.openInstalment(staff(), profile.id, 'missing', 'test'),
-    code(404, 'INSTALMENT_NOT_FOUND'),
-  );
-  assert.equal(events.filter((event) => event === 'payment.request_created').length, 2);
+  assert.equal(second.requests[0]?.name, 'Second instalment');
+  // The total changes the rest; the first ask stays the fee before matching.
+  await f.service.setTotalFee(staff(), profile.id, { amount: 40000 }, 'test');
+  assert.deepEqual(Object.fromEntries(f.agreements), {
+    total: 40000,
+    registration: 5000,
+    success: 35000,
+  });
 });
 
-await test('instalments: an open window follows its amount; removing one closes it; the older plan is refused', async () => {
-  const { service, requests } = fixture();
-  const first = await service.setInstalments(
+await test('asks: the amount fits in what is not asked yet, counting a changed ask as free', async () => {
+  const { service } = await withTotal(20000);
+  const first = await service.createAsk(
     staff(),
     profile.id,
-    {
-      instalments: [
-        { name: 'One', amount: 5000 },
-        { name: 'Two', amount: 7000 },
-      ],
-    },
+    { name: 'Registration fee', amount: 5000 },
     'test',
   );
-  const [one, two] = first.instalments;
-  await service.openInstalment(staff(), profile.id, two!.id, 'test');
-  const changed = await service.setInstalments(
-    staff(),
-    profile.id,
-    { instalments: [{ id: one!.id, name: 'One renamed', amount: 6000 }] },
-    'test',
-  );
-  assert.deepEqual(
-    changed.instalments.map((item) => [item.name, item.amount, item.status]),
-    [['One renamed', 6000, 'open']],
-  );
-  assert.equal(requests.find((item) => item.instalmentId === one!.id)?.amount, 6000);
-  assert.equal(requests.find((item) => item.instalmentId === two!.id)?.status, 'cancelled');
   await assert.rejects(
-    service.setFeePlan(staff(), profile.id, { beforeMatch: 1000, afterMatch: 1000 }, 'test'),
-    code(409, 'USE_INSTALMENTS'),
+    service.createAsk(staff(), profile.id, { name: 'Second', amount: 15001 }, 'test'),
+    (error: unknown) =>
+      code(409, 'ASK_OVER_REMAINING')(error) &&
+      (error as AppError).details?.remaining === 15000,
+  );
+  const id = first.asks[0]!.id;
+  assert.equal(
+    (await service.changeAsk(staff(), profile.id, id, { name: 'All of it', amount: 20000 }, 't'))
+      .fee.notAskedYet,
+    0,
+  );
+  await assert.rejects(
+    service.changeAsk(staff(), profile.id, id, { name: 'All of it', amount: 20001 }, 't'),
+    code(409, 'ASK_OVER_REMAINING'),
+  );
+  await assert.rejects(
+    service.changeAsk(staff(), profile.id, 'missing', { name: 'X', amount: 1 }, 't'),
+    code(404, 'PAYMENT_ASK_NOT_FOUND'),
   );
 });
 
-await test('instalments: a reported or paid part keeps its amount and place', async () => {
-  const { service, requests } = fixture();
-  const plan = await service.setInstalments(
+await test('asks: once reported or paid an ask is locked; the total never goes below paid or asked', async () => {
+  const { service, requests } = await withTotal(30000);
+  const plan = await service.createAsk(
     staff(),
     profile.id,
-    {
-      instalments: [
-        { name: 'One', amount: 5000 },
-        { name: 'Two', amount: 7000 },
-      ],
-    },
+    { name: 'Registration fee', amount: 5000 },
     'test',
   );
-  const [one, two] = plan.instalments;
-  requests.find((item) => item.instalmentId === one!.id)!.status = 'confirmed';
-  for (const instalments of [
-    [{ id: one!.id, name: 'One', amount: 5500 }],
-    [
-      { id: two!.id, name: 'Two', amount: 7000 },
-      { id: one!.id, name: 'One', amount: 5000 },
-    ],
-    [{ id: two!.id, name: 'Two', amount: 7000 }],
-  ])
+  await service.createAsk(staff(), profile.id, { name: 'Second', amount: 10000 }, 'test');
+  const id = plan.asks[0]!.id;
+  for (const status of ['claimed', 'confirmed'] as const) {
+    requests.find((item) => item.instalmentId === id)!.status = status;
     await assert.rejects(
-      service.setInstalments(staff(), profile.id, { instalments }, 'test'),
-      code(409, 'INSTALMENT_LOCKED'),
+      service.changeAsk(staff(), profile.id, id, { name: 'Renamed', amount: 5000 }, 't'),
+      code(409, 'PAYMENT_ASK_LOCKED'),
     );
-  const renamed = await service.setInstalments(
-    staff(),
-    profile.id,
-    {
-      instalments: [
-        { id: one!.id, name: 'Paid part', amount: 5000, dueOn: '2027-02-01' },
-        { id: two!.id, name: 'Two', amount: 9000 },
-      ],
-    },
-    'test',
-  );
-  assert.deepEqual(
-    renamed.instalments.map((item) => [item.name, item.status, item.amount]),
-    [
-      ['Paid part', 'paid', 5000],
-      ['Two', 'not_open', 9000],
-    ],
+    await assert.rejects(
+      service.cancelAsk(staff(), profile.id, id, 't'),
+      code(409, 'PAYMENT_ASK_LOCKED'),
+    );
+  }
+  await assert.rejects(
+    service.setTotalFee(staff(), profile.id, { amount: 4999 }, 't'),
+    (error: unknown) =>
+      code(409, 'TOTAL_BELOW_PAID')(error) && (error as AppError).details?.minimum === 5000,
   );
   await assert.rejects(
-    service.setInstalments(
-      staff(),
-      profile.id,
-      { instalments: [{ id: 'nope', name: 'X', amount: 1 }] },
-      'test',
-    ),
-    code(404, 'INSTALMENT_NOT_FOUND'),
+    service.setTotalFee(staff(), profile.id, { amount: 14999 }, 't'),
+    (error: unknown) =>
+      code(409, 'TOTAL_BELOW_ASKED')(error) && (error as AppError).details?.minimum === 15000,
+  );
+  assert.equal(
+    (await service.setTotalFee(staff(), profile.id, { amount: 15000 }, 't')).fee.notAskedYet,
+    0,
   );
 });
 
-await test('instalments: before or after the match; the first is always before, a kept one keeps its answer', async () => {
-  const { service } = fixture();
-  const plan = await service.setInstalments(
+await test('asks: the first cannot be cancelled while a later one exists; cancelled alone, its agreements go', async () => {
+  const f = await withTotal(30000);
+  const plan = await f.service.createAsk(
     staff(),
     profile.id,
-    {
-      instalments: [
-        { name: 'Registration fee', amount: 5000, beforeMatch: false },
-        { name: 'Second instalment', amount: 10000, beforeMatch: true },
-        { name: 'Success fee', amount: 20000 },
-      ],
-    },
+    { name: 'Registration fee', amount: 5000 },
     'test',
   );
-  assert.deepEqual(
-    plan.instalments.map((item) => [item.name, item.beforeMatch]),
-    [
-      ['Registration fee', true],
-      ['Second instalment', true],
-      ['Success fee', false],
-    ],
-  );
-  const [one, two, three] = plan.instalments;
-  // Left out, the answer is kept; the two later parts combined into one new part start as after.
-  const combined = await service.setInstalments(
+  const later = await f.service.createAsk(
     staff(),
     profile.id,
-    {
-      instalments: [
-        { id: one!.id, name: 'Registration fee', amount: 5000 },
-        { id: two!.id, name: 'Second instalment', amount: 10000 },
-        { id: three!.id, name: 'Success fee', amount: 20000, beforeMatch: true },
-      ],
-    },
+    { name: 'Second', amount: 10000 },
     'test',
   );
-  assert.deepEqual(
-    combined.instalments.map((item) => item.beforeMatch),
-    [true, true, true],
+  const [first, second] = later.asks;
+  await assert.rejects(
+    f.service.cancelAsk(staff(), profile.id, first!.id, 't'),
+    code(409, 'FIRST_ASK_HAS_LATER'),
   );
-  const merged = await service.setInstalments(
+  await f.service.cancelAsk(staff(), profile.id, second!.id, 't');
+  const none = await f.service.cancelAsk(staff(), profile.id, plan.asks[0]!.id, 't');
+  assert.deepEqual(none.asks, []);
+  assert.equal(none.fee.notAskedYet, 30000);
+  assert.deepEqual(Object.fromEntries(f.agreements), { total: 30000 });
+  // The next ask is the fee before matching again.
+  const next = await f.service.createAsk(
     staff(),
     profile.id,
-    {
-      instalments: [
-        { id: one!.id, name: 'Registration fee', amount: 5000 },
-        { name: 'Second instalment and success fee', amount: 30000 },
-      ],
-    },
-    'test',
+    { name: 'Registration fee', amount: 8000 },
+    't',
   );
-  assert.deepEqual(
-    merged.instalments.map((item) => [item.name, item.amount, item.beforeMatch]),
-    [
-      ['Registration fee', 5000, true],
-      ['Second instalment and success fee', 30000, false],
-    ],
-  );
-  assert.equal(merged.total.agreed, 35000);
+  assert.equal(next.asks[0]?.stage, 'registration');
+  assert.equal(f.agreements.get('registration'), 8000);
 });
 
-await test('instalments: a new total is agreement_set; the same total split differently is plan_changed', async () => {
-  const { service, events, requests } = fixture();
-  const plan = await service.setInstalments(
+await test('asks: before the match unless the client is already matched; no flag is taken', async () => {
+  const f = await withTotal(30000);
+  const before = await f.service.createAsk(
     staff(),
     profile.id,
-    {
-      instalments: [
-        { name: 'First instalment', amount: 60000 },
-        { name: 'Second instalment', amount: 60000 },
-        { name: 'Success fee', amount: 80000 },
-      ],
-    },
-    'test',
+    { name: 'Registration fee', amount: 5000 },
+    't',
   );
-  assert.equal(events.filter((event) => event === 'payment.agreement_set').length, 1);
-  const [one, two, three] = plan.instalments;
-  await service.openInstalment(staff(), profile.id, three!.id, 'test');
-  // Two parts combined into one, continuing the part already asked for: the total stays 200,000.
-  const merged = await service.setInstalments(
+  assert.equal(before.asks[0]?.beforeMatch, true);
+  f.state.matched = true;
+  const after = await f.service.createAsk(
     staff(),
     profile.id,
-    {
-      instalments: [
-        { id: one!.id, name: 'First instalment', amount: 60000 },
-        { id: three!.id, name: 'Success fee', amount: 140000, dueOn: '2027-01-10' },
-      ],
-    },
-    'test',
+    { name: 'Success fee', amount: 25000 },
+    't',
   );
   assert.deepEqual(
-    merged.instalments.map((item) => [item.name, item.amount, item.status]),
+    after.asks.map((ask) => [ask.beforeMatch, ask.stage]),
     [
-      ['First instalment', 60000, 'open'],
-      ['Success fee', 140000, 'open'],
+      [true, 'registration'],
+      [false, 'success'],
     ],
   );
-  assert.equal(requests.find((item) => item.instalmentId === three!.id)?.amount, 140000);
-  assert.equal(two && merged.instalments.some((item) => item.id === two.id), false);
-  assert.equal(events.filter((event) => event === 'payment.plan_changed').length, 1);
-  assert.equal(events.filter((event) => event === 'payment.agreement_set').length, 1);
+
+  // Matched without a first fee (let through by an admin): the first ask is after-match money, all of it `success`.
+  const g = await withTotal(20000);
+  g.state.matched = true;
+  const only = await g.service.createAsk(
+    staff(),
+    profile.id,
+    { name: 'Success fee', amount: 20000 },
+    't',
+  );
+  assert.deepEqual(
+    only.asks.map((ask) => [ask.beforeMatch, ask.stage]),
+    [[false, 'success']],
+  );
+  assert.deepEqual(Object.fromEntries(g.agreements), { total: 20000, success: 20000 });
+});
+
+await test('asks: a change tells the client (plan_changed); nothing changed is silent; a new total is agreement_set', async () => {
+  const { service, events } = await withTotal(30000);
+  assert.deepEqual(events, ['payment.agreement_set']);
+  const plan = await service.createAsk(
+    staff(),
+    profile.id,
+    { name: 'Registration fee', amount: 5000 },
+    't',
+  );
+  const id = plan.asks[0]!.id;
+  events.length = 0;
+  await service.changeAsk(staff(), profile.id, id, { name: 'Registration fee', amount: 5000 }, 't');
+  assert.deepEqual(events, []);
+  await service.changeAsk(
+    staff(),
+    profile.id,
+    id,
+    { name: 'Registration fee', amount: 5000, dueOn: '2027-01-10' },
+    't',
+  );
+  assert.deepEqual(events, ['payment.plan_changed']);
+  events.length = 0;
+  await service.setTotalFee(staff(), profile.id, { amount: 30000 }, 't');
+  assert.deepEqual(events, []);
+  await service.setTotalFee(staff(), profile.id, { amount: 32000 }, 't');
+  assert.deepEqual(events, ['payment.agreement_set']);
+});
+
+await test('asks: a client may have at most 20 live asks', async () => {
+  const { service } = await withTotal(100);
+  for (let i = 0; i < 20; i++)
+    await service.createAsk(staff(), profile.id, { name: `Part ${i + 1}`, amount: 1 }, 't');
+  await assert.rejects(
+    service.createAsk(staff(), profile.id, { name: 'One more', amount: 1 }, 't'),
+    code(409, 'PAYMENT_ASK_LIMIT'),
+  );
 });

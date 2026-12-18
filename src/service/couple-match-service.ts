@@ -42,9 +42,12 @@ export interface MatchContext {
 
 /**
  * Records a match inside the caller's transaction (both profiles already locked and checked): both clients leave the
- * search, an older plan's success fee is set and asked for, every instalment nobody has asked for yet is opened (the
- * after-match ones, and those taken later), the record is kept, a story draft may start, and the event is appended.
- * Used by the direct route and by a match request once both sides are ready. Returns the match id.
+ * search, an older two-part plan's success fee is asked for, the record is kept, a story draft may start, and the event
+ * is appended. Used by the direct route and by a match request once both sides are ready. Returns the match id.
+ *
+ * Since "ask as you go" (18 December 2026) nothing about the fee is planned at the match: staff ask for what is due
+ * after it (those asks are "after the match" by themselves), and the `fees` the older agent app still sends are not
+ * used (the same as for every client with instalments before).
  */
 export async function recordMatch(
   unit: CoupleMatchUnit,
@@ -53,7 +56,6 @@ export async function recordMatch(
   input: {
     note: string | null;
     story: MatchStory | null;
-    fees: { profileId: string; amount: number }[];
   },
 ): Promise<string> {
   const { agencyId, accountId } = ctx.actor;
@@ -69,15 +71,11 @@ export async function recordMatch(
     correlationId: ctx.correlationId,
   });
   for (const profile of [a, b]) await unit.matchProfile(agencyId, profile.id);
-  for (const fee of input.fees) {
-    if (!(await unit.setSuccessFee(agencyId, fee.profileId, fee.amount, accountId)))
-      throw new AppError(422, 'FEE_PLAN_TOTAL_TOO_HIGH');
-  }
   const letters = (await unit.agencyAppCode(agencyId))?.replace(/[^A-Z]/g, '').slice(0, 2);
   const prefix = letters?.length === 2 ? letters : 'PY';
   const reference = () => `${prefix}-${Array.from({ length: 5 }, () => randomInt(2, 10)).join('')}`;
   for (const profile of [a, b]) {
-    // An older two-part plan: its after-match request, from the plan (or the amount typed above).
+    // An older two-part plan (no asks): its after-match request, from the plan. A taken reference is tried again.
     for (
       let attempt = 0;
       attempt < 12 && (await unit.wantsSuccessRequest(agencyId, profile.id));
@@ -85,16 +83,6 @@ export async function recordMatch(
     ) {
       const id = await unit.openSuccessRequest(agencyId, profile.id, reference(), accountId);
       if (id) await unit.appendEvent(event('payment.request_created', id));
-    }
-    // Instalments: everything not asked for yet is asked for now. A taken reference is tried again.
-    let left = (await unit.sideInstalments(agencyId, profile.id)).filter(
-      (item) => item.status === 'not_open',
-    ).length;
-    for (let attempt = 0; left > 0 && attempt < left + 12; attempt++) {
-      const id = await unit.openNextInstalment(agencyId, profile.id, reference(), accountId);
-      if (!id) continue;
-      left -= 1;
-      await unit.appendEvent(event('payment.request_created', id));
     }
   }
   const matchId = await unit.insertMatch(agencyId, {
@@ -126,8 +114,8 @@ export async function recordMatch(
  * - Only for an accepted connection whose two clients are both published.
  * - An admin may mark any connection; an agent only one whose two clients they both look after. With
  *   two different agents it is an admin's step.
- * - Everything happens in one transaction: both clients, their other waiting proposals, the success
- *   fees, the record and the first draft of a story.
+ * - Everything happens in one transaction: both clients, their other waiting proposals, the record and
+ *   the first draft of a story.
  */
 export class CoupleMatchService {
   constructor(
@@ -171,11 +159,12 @@ export class CoupleMatchService {
           throw new AppError(400, 'INVALID_REQUEST', {
             fields: [{ path: 'fees', code: 'invalid' }],
           });
+      // `fees` is still checked (older apps send it) but no longer sets a fee: see recordMatch.
       await recordMatch(
         unit,
         { actor, correlationId, now: this.now, newId: this.newId },
         { interestId: connectionId, a, b },
-        { note: input.note ?? null, story: input.story ?? null, fees: input.fees },
+        { note: input.note ?? null, story: input.story ?? null },
       );
       return { matchedAt: this.now().toISOString() };
     });

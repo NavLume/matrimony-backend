@@ -1967,6 +1967,7 @@ paths:
         receipt. Nobody else has to approve it. It cannot be edited, only reversed. The amount must equal the
         request's amount (409 `CLAIM_AMOUNT_MISMATCH`); the request must be open (409 `CLAIM_PENDING` when a claim is
         waiting, `CLAIM_REQUEST_CLOSED` otherwise). The date defaults to today in Dhaka and may not be in the future.
+        For an ask, use the ask's `requestId` and its amount; the ask then shows as paid.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -2272,44 +2273,69 @@ paths:
   /api/v1/staff/clients/{profileId}/fee-plan:
     put:
       tags: [Payments]
-      summary: Set both instalments in one transaction
-      description: Admin or the assigned agent. An open registration request is created, updated or cancelled to match the fee plan.
+      summary: Retired - set both instalments (use total-fee and payment-asks)
+      deprecated: true
+      description: >-
+        Retired on 2026-12-18 by the ask-as-you-go payment model. Staff get 409 `USE_PAYMENT_ASKS` and nothing is
+        written; anyone else gets 403. Kept so older apps get a clear answer.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [beforeMatch, afterMatch]
-              description: Whole taka. The sum must be between 1 and 100000000.
-              properties:
-                beforeMatch: { type: integer, minimum: 0, maximum: 100000000 }
-                afterMatch: { type: integer, minimum: 0, maximum: 100000000 }
+            schema: { type: object, description: Ignored. }
       responses:
-        '200':
-          description: The updated ledger, with requests and the receiving account setup status.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PaymentLedger' }
-        '400': { $ref: '#/components/responses/Error400' }
         '403': { $ref: '#/components/responses/Error403' }
-        '404': { $ref: '#/components/responses/TenantNotFound' }
-        '409': { description: AMOUNT_LOCKED when changing a claimed or confirmed amount. USE_INSTALMENTS once the client has instalments. }
-        '503': { description: PAYMENT_REFERENCE_UNAVAILABLE when the reference cannot be reserved. }
+        '409': { description: USE_PAYMENT_ASKS. }
 
   /api/v1/staff/clients/{profileId}/instalments:
     put:
       tags: [Payments]
-      summary: Set a client's instalments
+      summary: Retired - set a whole instalment plan (use total-fee and payment-asks)
+      deprecated: true
       description: >-
-        Admin or the assigned agent. 1 to 20 instalments in order, each named by the agent, with an amount and an optional
-        due date. An id keeps an existing instalment; one left out is removed (its open request is cancelled). The first
-        instalment is opened for payment at once (the fee before matching); the others wait until the agent opens them.
-        An instalment that was reported or paid keeps its amount and place.
+        Retired on 2026-12-18 by the ask-as-you-go payment model. Staff get 409 `USE_PAYMENT_ASKS` and nothing is
+        written; anyone else gets 403. Kept so older apps get a clear answer.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, description: Ignored. }
+      responses:
+        '403': { $ref: '#/components/responses/Error403' }
+        '409': { description: USE_PAYMENT_ASKS. }
+
+  /api/v1/staff/clients/{profileId}/instalments/{instalmentId}/open:
+    post:
+      tags: [Payments]
+      summary: Retired - open an instalment (an ask is open from the moment it is made)
+      deprecated: true
+      description: >-
+        Retired on 2026-12-18 by the ask-as-you-go payment model. Staff get 409 `USE_PAYMENT_ASKS` and nothing is
+        written; anyone else gets 403.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: instalmentId, in: path, required: true, schema: { type: string } }
+      responses:
+        '403': { $ref: '#/components/responses/Error403' }
+        '409': { description: USE_PAYMENT_ASKS. }
+
+  /api/v1/staff/clients/{profileId}/total-fee:
+    put:
+      tags: [Payments]
+      summary: Set the client's total fee
+      description: >-
+        Admin or the client's agent. The whole fee agreed with the client, saved on its own (it is not the sum of the
+        asks). It can be changed later but never below what is paid or reported (409 `TOTAL_BELOW_PAID`) nor below
+        what is already asked for (409 `TOTAL_BELOW_ASKED`); both carry `details.minimum`. Saving the same amount
+        again changes nothing. A change tells the client in the inbox (`agreement_set`). A total must be set before
+        the first ask.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -2317,45 +2343,108 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/InstalmentPlan' }
+            schema: { $ref: '#/components/schemas/TotalFeeInput' }
       responses:
         '200':
-          description: The updated ledger.
+          description: The updated staff ledger.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PaymentLedger' }
         '400': { $ref: '#/components/responses/Error400' }
         '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: PROFILE_NOT_FOUND, or INSTALMENT_NOT_FOUND for an unknown id. }
-        '409': { description: INSTALMENT_LOCKED when a reported or paid instalment would change amount or place or be removed. }
-        '503': { description: PAYMENT_REFERENCE_UNAVAILABLE when the reference cannot be reserved. }
+        '404': { description: PROFILE_NOT_FOUND. }
+        '409': { description: 'TOTAL_BELOW_PAID or TOTAL_BELOW_ASKED, with details.minimum (whole taka).' }
 
-  /api/v1/staff/clients/{profileId}/instalments/{instalmentId}/open:
+  /api/v1/staff/clients/{profileId}/payment-asks:
     post:
       tags: [Payments]
-      summary: Open an instalment for payment
-      description: Admin or the assigned agent. The client then sees it as due and can pay it. The client is told in the inbox.
+      summary: Ask the client for a payment
+      description: >-
+        Admin or the client's agent. One ask at a time, open for payment at once: the client sees it as due, can pay
+        it and is told in the inbox (`payment_requested`). The amount must be at most what is not asked yet (the
+        total less every open, reported or paid ask). The first ask is the registration fee (the search starts when
+        it is paid); later asks, and every ask made after the client's match is recorded, are stage `success`.
+        `beforeMatch` is worked out by the server (true while the client has no recorded match) and cannot be sent.
+        At most 20 asks may be live at once.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: instalmentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentAskInput' }
       responses:
-        '200':
-          description: The updated ledger.
+        '201':
+          description: The updated staff ledger; the new ask is the last of `asks`.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PaymentLedger' }
         '400': { $ref: '#/components/responses/Error400' }
         '403': { $ref: '#/components/responses/Error403' }
-        '404': { description: PROFILE_NOT_FOUND or INSTALMENT_NOT_FOUND. }
-        '409': { description: INSTALMENT_ALREADY_OPEN. }
+        '404': { description: PROFILE_NOT_FOUND. }
+        '409': { description: 'TOTAL_FEE_NOT_SET; ASK_OVER_REMAINING with details.remaining; PAYMENT_ASK_LIMIT.' }
         '503': { description: PAYMENT_REFERENCE_UNAVAILABLE when the reference cannot be reserved. }
+
+  /api/v1/staff/clients/{profileId}/payment-asks/{askId}:
+    put:
+      tags: [Payments]
+      summary: Change an open ask
+      description: >-
+        Admin or the client's agent. Replaces the name, amount and due date (a left-out due date clears it). Only an
+        open ask can change: once the client reported paying it, or it is paid, it is locked (409
+        `PAYMENT_ASK_LOCKED`). The new amount must be at most what is not asked yet plus the ask's own amount. A
+        change tells the client in the inbox (`payment_plan_changed`); sending the same values changes nothing.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: askId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentAskInput' }
+      responses:
+        '200':
+          description: The updated staff ledger.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentLedger' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: PROFILE_NOT_FOUND or PAYMENT_ASK_NOT_FOUND. }
+        '409': { description: 'PAYMENT_ASK_LOCKED; ASK_OVER_REMAINING with details.remaining.' }
+
+  /api/v1/staff/clients/{profileId}/payment-asks/{askId}/cancel:
+    post:
+      tags: [Payments]
+      summary: Cancel an open ask
+      description: >-
+        Admin or the client's agent. Only an open ask (409 `PAYMENT_ASK_LOCKED` once reported or paid). The first ask
+        cannot be cancelled while later asks exist (409 `FIRST_ASK_HAS_LATER`). Its payment window is cancelled
+        (reason `ask_cancelled`), the ask leaves the list and the client is told in the inbox
+        (`payment_plan_changed`).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: askId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The updated staff ledger.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentLedger' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: PROFILE_NOT_FOUND or PAYMENT_ASK_NOT_FOUND. }
+        '409': { description: 'PAYMENT_ASK_LOCKED or FIRST_ASK_HAS_LATER.' }
 
   /api/v1/staff/clients/{profileId}/agreements/{stage}:
     put:
       tags: [Payments]
-      summary: Set the amount agreed with a client for a stage
-      description: Admin or the client's agent. A record of what was agreed, not a charge. Zero is allowed.
+      summary: Set the total fee (older route)
+      description: >-
+        Admin or the client's agent. Stage `total` does what PUT total-fee does (amount at least 1, same rules and
+        errors). Stages `registration` and `success` are worked out from the asks now: 409 `USE_PAYMENT_ASKS`.
       security:
         - bearerAuth: []
       parameters:
@@ -2370,14 +2459,14 @@ paths:
               required: [amount]
               additionalProperties: false
               properties:
-                amount: { type: integer, minimum: 0, maximum: 100000000 }
+                amount: { type: integer, minimum: 0, maximum: 100000000, description: 'At least 1 for total (400 INVALID_REQUEST otherwise).' }
       responses:
         '200':
           description: The updated ledger.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PaymentLedger' }
-        '409': { description: USE_FEE_PLAN when the client already has registration and total agreement rows. }
+        '409': { description: 'USE_PAYMENT_ASKS for registration or success; TOTAL_BELOW_PAID or TOTAL_BELOW_ASKED for total.' }
         '400': { $ref: '#/components/responses/Error400' }
         '404': { $ref: '#/components/responses/TenantNotFound' }
 
@@ -2703,11 +2792,11 @@ paths:
       - { name: for, in: query, required: false, schema: { type: string, format: uuid } }
     post:
       tags: [Matches]
-      summary: Take this side's before-match money later
+      summary: Retired - take this side's before-match money later
+      deprecated: true
       description: |
-        The side's agent or an admin (403 `MATCH_SIDE_NOT_YOURS`). An admin's choice is approved at once; an
-        agent's waits for an admin. On approval the date becomes the due date of the unpaid before-match
-        instalments. 409 `NO_OPEN_MATCH_REQUEST`, `NOTHING_OWED_BEFORE_MATCH`.
+        Retired on 2026-12-18 (ask as you go): staff get 409 `TAKE_LATER_RETIRED` and nothing is written; anyone else
+        403. A "later" made before then can still be decided or withdrawn on the routes below.
       security:
         - bearerAuth: []
       requestBody:
@@ -9834,7 +9923,7 @@ components:
         amount: { type: integer }
         dueOn: { type: [string, 'null'], format: date }
         beforeMatch: { type: boolean }
-        status: { type: string, enum: [not_open, open, claimed, paid] }
+        status: { type: string, enum: [open, claimed, paid] }
         referenceCode: { type: [string, 'null'] }
     MatchLaterState:
       type: object
@@ -9899,6 +9988,10 @@ components:
         fees:
           type: array
           maxItems: 2
+          deprecated: true
+          description: >-
+            Ignored since 2026-12-18 (ask as you go): recording a match sets no fee and opens no payment. The profile
+            ids are still checked. Staff ask for a success fee with POST payment-asks afterwards.
           items:
             type: object
             additionalProperties: false
@@ -10723,38 +10816,62 @@ components:
       properties:
         candidateId: { type: string, format: uuid }
         memberCode: { type: string, pattern: '^[Mm][0-9]{7}$', description: 'Trimmed and upper-cased.' }
-    InstalmentPlan:
+    TotalFeeInput:
       type: object
       additionalProperties: false
-      required: [instalments]
-      description: The sum of the amounts must be at most 100000000. Ids must not repeat.
+      required: [amount]
       properties:
-        instalments:
-          type: array
-          minItems: 1
-          maxItems: 20
-          items:
-            type: object
-            additionalProperties: false
-            required: [name, amount]
-            properties:
-              id: { type: string, format: uuid }
-              name: { type: string, minLength: 1, maxLength: 60, description: Trimmed. Typed by the agent. }
-              amount: { type: integer, minimum: 1, maximum: 100000000 }
-              dueOn: { type: [string, 'null'], format: date }
-              beforeMatch: { type: boolean, description: 'Paid before the match is recorded. Always true for the first. Left out, a kept instalment keeps its answer and a new one is false.' }
-    Instalment:
+        amount: { type: integer, minimum: 1, maximum: 100000000, description: Whole taka. }
+    PaymentAskInput:
       type: object
       additionalProperties: false
-      required: [id, position, name, amount, dueOn, beforeMatch, status, requestId, referenceCode]
+      required: [name, amount]
+      description: beforeMatch, stage and status are worked out by the server; sending them is a 400.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60, description: 'Trimmed. Typed by staff, e.g. "Registration fee". No control characters.' }
+        amount: { type: integer, minimum: 1, maximum: 100000000, description: Whole taka. }
+        dueOn: { type: [string, 'null'], format: date, description: Optional. Left out or null = no due date. }
+    PaymentAsk:
+      type: object
+      additionalProperties: false
+      required: [id, name, amount, dueOn, beforeMatch, stage, status, canChange, requestId, referenceCode, createdAt]
       properties:
         id: { type: string, format: uuid }
-        position: { type: integer, minimum: 1, maximum: 20, description: '1 is the fee before matching.' }
         name: { type: string }
         amount: { type: integer, minimum: 1, maximum: 100000000 }
         dueOn: { type: [string, 'null'], format: date }
-        beforeMatch: { type: boolean, description: 'Paid before the match is recorded. Always true for the first.' }
-        status: { type: string, enum: [not_open, open, claimed, paid], description: 'not_open = the agent has not asked for it yet.' }
+        beforeMatch: { type: boolean, description: "Made before the client's match was recorded." }
+        stage: { type: string, enum: [registration, success], description: 'registration = the first ask; the search starts when it is paid.' }
+        status: { type: string, enum: [open, claimed, paid], description: 'open = waiting for payment; claimed = the client reported paying and staff are checking.' }
+        canChange: { type: boolean, description: Staff may still change or cancel it (status open). }
+        requestId: { type: string, format: uuid, description: 'Its payment window: pay, report or record office cash against this.' }
+        referenceCode: { type: string, pattern: '^[A-Z]{2}-[2-9]{5}$' }
+        createdAt: { type: string, format: date-time }
+    FeeSummary:
+      type: object
+      additionalProperties: false
+      required: [total, paid, waiting, notAskedYet, asked, locked]
+      description: Whole taka.
+      properties:
+        total: { type: [integer, 'null'], description: The total fee staff saved; null while none is set. }
+        paid: { type: integer, description: Paid and not cancelled. }
+        waiting: { type: integer, description: 'Asked for and not paid yet (open, or reported and being checked).' }
+        notAskedYet: { type: [integer, 'null'], description: The total less everything asked for; null while no total is set. Never negative. }
+        asked: { type: integer, description: 'Everything asked for: open, reported and paid asks, plus older payments recorded without one.' }
+        locked: { type: integer, description: 'Reported or paid: the lowest the total can go.' }
+    Instalment:
+      type: object
+      additionalProperties: false
+      description: An ask in the older shape, kept for the agent app. Prefer PaymentAsk.
+      required: [id, position, name, amount, dueOn, beforeMatch, status, requestId, referenceCode]
+      properties:
+        id: { type: string, format: uuid }
+        position: { type: integer, minimum: 1, maximum: 20, description: '1 is the first ask (the registration fee).' }
+        name: { type: string }
+        amount: { type: integer, minimum: 1, maximum: 100000000 }
+        dueOn: { type: [string, 'null'], format: date }
+        beforeMatch: { type: boolean, description: "Made before the client's match was recorded." }
+        status: { type: string, enum: [open, claimed, paid] }
         requestId: { type: [string, 'null'], format: uuid }
         referenceCode: { type: [string, 'null'] }
     PaymentRequest:
@@ -10844,9 +10961,11 @@ components:
     PaymentLedger:
       type: object
       additionalProperties: false
-      required: [profile, stages, total, payments, instalments, requests, claims]
+      required: [profile, stages, total, payments, fee, asks, instalments, requests, claims]
       properties:
-        instalments: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/Instalment' }, description: 'In order. Empty for a client whose fee was set before instalments.' }
+        fee: { $ref: '#/components/schemas/FeeSummary' }
+        asks: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/PaymentAsk' }, description: 'Live asks (open, reported, paid) in the order they were made. A cancelled or refunded ask is not listed.' }
+        instalments: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/Instalment' }, description: 'The same asks in the older shape, for the agent app.' }
         requests: { type: array, items: { $ref: '#/components/schemas/PaymentRequest' } }
         claims: { type: array, items: { $ref: '#/components/schemas/PaymentClaim' } }
         receivingAccountConfigured: { type: boolean, description: Present only in a staff ledger. }

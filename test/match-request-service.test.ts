@@ -35,14 +35,16 @@ const actor = (role: 'admin' | 'agent', accountId: string) => ({
 const code = (status: number, name: string) => (error: unknown) =>
   error instanceof AppError && error.status === status && error.code === name;
 
+// An ask (18 December 2026: every ask is open from the moment it is made). By default the first is paid and later
+// ones are open and "after the match".
 const instalment = (position: number, extra: Partial<SideInstalment> = {}): SideInstalment => ({
   id: ID(600 + position),
   name: `Part ${position}`,
   amount: 10000,
   dueOn: null,
   beforeMatch: position === 1,
-  status: position === 1 ? 'paid' : 'not_open',
-  referenceCode: null,
+  status: position === 1 ? 'paid' : 'open',
+  referenceCode: `MS-${20000 + position}`,
   ...extra,
 });
 
@@ -77,7 +79,7 @@ await test('sideState: a "later" choice decides the state only while money is ow
   assert.equal(sideState(owed, { status: 'declined' }).state, 'later_declined');
   assert.deepEqual(sideState(owed, { status: 'approved' }).readyBy, 'later');
   assert.equal(sideState([instalment(1)], { status: 'declined' }).state, 'ready');
-  assert.equal(sideState([], null).state, 'ready', 'no plan at all owes nothing');
+  assert.equal(sideState([], null).state, 'ready', 'nothing asked at all owes nothing');
 });
 
 await test('input schemas: a later needs a date and a note; a decline needs a reason', () => {
@@ -112,7 +114,6 @@ function setup(
   const events: WorkflowEvent[] = [];
   const notices: Array<{ to: string; template: string; what?: string; forProfileId: string }> = [];
   const due: Array<[string, string]> = [];
-  const opened: string[] = [];
   const profile = (id: string, agent: string | null, extra: Partial<MatchProfile> = {}) => ({
     id,
     fullName: id === A ? 'Rahim' : 'Nusrat',
@@ -229,17 +230,9 @@ function setup(
     matchProfile: async (_a: string, id: string) => {
       profiles[id] = { ...profiles[id]!, status: 'matched' };
     },
-    setSuccessFee: async () => true,
     agencyAppCode: async () => 'MSBD',
     wantsSuccessRequest: async () => false,
     openSuccessRequest: async () => null,
-    openNextInstalment: async (_a: string, profileId: string) => {
-      const next = plans[profileId]?.find((item) => item.status === 'not_open');
-      if (!next) return null;
-      next.status = 'open';
-      opened.push(`${profileId}:${next.id}`);
-      return ID(800 + opened.length);
-    },
     insertMatch: async () => {
       matched = true;
       return ID(900);
@@ -256,7 +249,6 @@ function setup(
     events,
     notices,
     due,
-    opened,
     plans,
     later,
     profiles,
@@ -269,22 +261,34 @@ function setup(
   };
 }
 
+/** A "take it later" asked before it was retired (18 December 2026), still waiting for an admin. */
+const legacyLater = (s: ReturnType<typeof setup>, profileId: string, dueOn = '2027-01-10') =>
+  void s.later.set(profileId, {
+    dueOn,
+    note: 'Family pays after the wedding',
+    status: 'pending',
+    declineReason: null,
+    requestedBy: SALMA,
+    decidedBy: null,
+    by: SALMA,
+  });
+
 const owedBefore = () => ({
   [A]: [instalment(1), instalment(2, { beforeMatch: true, status: 'open' }), instalment(3)],
   [B]: [instalment(1), instalment(2)],
 });
 
-await test('start: both sides ready records the match at once and opens every not-opened instalment', async () => {
+await test('start: both sides ready records the match at once; nothing is planned or opened by the match', async () => {
   const s = setup();
   const view = await s.service.start(actor('agent', SALMA), CONNECTION, {}, 'r1', B);
   assert.equal(view.request?.status, 'matched');
   assert.equal(view.matchedAt, '2026-12-16T10:00:00.000Z');
   assert.equal(view.sides[0].profileId, B, '?for= puts that side first');
+  // "Ask as you go": staff ask for the after-match money themselves, so the match opens no payment window.
   assert.deepEqual(
     s.events.map((event) => event.type),
-    ['match.requested', 'payment.request_created', 'payment.request_created', 'match.recorded'],
+    ['match.requested', 'match.recorded'],
   );
-  assert.equal(s.opened.length, 2);
   // Kamal heard of the request; both agents heard of the match.
   assert.deepEqual(
     s.notices.map((notice) => `${notice.to}:${notice.template}`),
@@ -324,44 +328,25 @@ await test('an agent who looks after neither client is told the proposal is not 
   );
 });
 
-await test('an agent may ask "later" only for their own side', async () => {
+await test('asking "later" is retired: refused for agents and admins alike, and nothing is stored', async () => {
   const s = setup({ plans: owedBefore() });
   await s.service.start(actor('agent', SALMA), CONNECTION, {}, 'r1');
-  await assert.rejects(
-    s.service.askLater(
-      actor('agent', KAMAL),
-      CONNECTION,
-      A,
-      { dueOn: '2027-01-10', note: 'Later' },
-      'r',
-    ),
-    code(403, 'MATCH_SIDE_NOT_YOURS'),
-  );
-  await assert.rejects(
-    s.service.askLater(
-      actor('agent', KAMAL),
-      CONNECTION,
-      B,
-      { dueOn: '2027-01-10', note: 'Later' },
-      'r',
-    ),
-    code(409, 'NOTHING_OWED_BEFORE_MATCH'),
-  );
+  for (const who of [actor('agent', SALMA), actor('agent', KAMAL), actor('admin', ADMIN)])
+    await assert.rejects(
+      s.service.askLater(who, CONNECTION, A, { dueOn: '2027-01-10', note: 'Later' }, 'r'),
+      code(409, 'TAKE_LATER_RETIRED'),
+    );
+  assert.equal(s.later.size, 0);
+  assert.deepEqual(s.due, []);
+  assert.equal(s.request()?.status, 'open');
 });
 
-await test('agent asks later, admin declines with a reason, then approves a new one: the match is recorded', async () => {
+await test('a "later" asked before it was retired: an admin declines with a reason, or approves and the match is recorded', async () => {
   const s = setup({ plans: owedBefore() });
   await s.service.start(actor('agent', SALMA), CONNECTION, {}, 'r1');
-  const asked = await s.service.askLater(
-    actor('agent', SALMA),
-    CONNECTION,
-    A,
-    { dueOn: '2027-01-10', note: 'Family pays after the wedding' },
-    'r2',
-  );
+  legacyLater(s, A);
+  const asked = await s.service.view(actor('agent', SALMA), CONNECTION);
   assert.equal(asked.sides[0].state, 'later_pending');
-  assert.ok(s.notices.some((n) => n.to === ADMIN && n.template === 'match.later_requested'));
-  assert.deepEqual(s.due, [], 'nothing changes before an admin decides');
 
   await assert.rejects(
     s.service.decideLater(actor('agent', SALMA), CONNECTION, A, { approve: true }, 'r'),
@@ -383,13 +368,7 @@ await test('agent asks later, admin declines with a reason, then approves a new 
     code(409, 'NOTHING_TO_DECIDE'),
   );
 
-  await s.service.askLater(
-    actor('agent', SALMA),
-    CONNECTION,
-    A,
-    { dueOn: '2027-02-01', note: 'Second try' },
-    'r4',
-  );
+  legacyLater(s, A, '2027-02-01');
   const approved = await s.service.decideLater(
     actor('admin', ADMIN),
     CONNECTION,
@@ -400,20 +379,6 @@ await test('agent asks later, admin declines with a reason, then approves a new 
   assert.deepEqual(s.due, [[A, '2027-02-01']]);
   assert.equal(approved.request?.status, 'matched');
   assert.equal(approved.sides.find((side) => side.profileId === A)?.readyBy, 'later');
-});
-
-await test('an admin choosing later is approved at once', async () => {
-  const s = setup({ plans: owedBefore() });
-  await s.service.start(actor('agent', SALMA), CONNECTION, {}, 'r1');
-  const view = await s.service.askLater(
-    actor('admin', ADMIN),
-    CONNECTION,
-    A,
-    { dueOn: '2027-01-10', note: 'Approved by the office' },
-    'r2',
-  );
-  assert.equal(view.request?.status, 'matched');
-  assert.deepEqual(s.due, [[A, '2027-01-10']]);
 });
 
 await test('a payment confirmed later settles the request; a paused profile keeps it open', async () => {
@@ -440,13 +405,7 @@ await test('withdraw and cancel need an open request', async () => {
     code(409, 'NO_OPEN_MATCH_REQUEST'),
   );
   await s.service.start(actor('agent', SALMA), CONNECTION, {}, 'r1');
-  await s.service.askLater(
-    actor('agent', SALMA),
-    CONNECTION,
-    A,
-    { dueOn: '2027-01-10', note: 'Later' },
-    'r2',
-  );
+  legacyLater(s, A);
   const withdrawn = await s.service.withdrawLater(actor('agent', SALMA), CONNECTION, A);
   assert.equal(withdrawn.sides[0].state, 'waiting_payment');
   const cancelled = await s.service.cancel(actor('agent', KAMAL), CONNECTION, 'r3');
@@ -488,7 +447,7 @@ await test("one side becomes ready: the other side's agent is told once", async 
   assert.equal(sideReady(s).length, 1, 'both ready: the match line, not another ready line');
 });
 
-await test('ready at the start is not announced again; an admin approving later tells the other agent', async () => {
+await test('ready at the start is not announced again; an admin approving an older "later" tells the other agent', async () => {
   const s = setup({ plans: owedBefore() });
   await s.service.start(actor('agent', SALMA), CONNECTION, {}, 'r1');
   await s.service.settleAll(agency, 'round');
@@ -500,22 +459,11 @@ await test('ready at the start is not announced again; an admin approving later 
 
   const t = setup({ plans: bothOwe() });
   await t.service.start(actor('agent', SALMA), CONNECTION, {}, 'r1');
-  await t.service.askLater(
-    actor('agent', KAMAL),
-    CONNECTION,
-    B,
-    { dueOn: '2027-01-10', note: 'After the wedding' },
-    'r2',
-  );
+  legacyLater(t, B);
   await t.service.decideLater(actor('admin', ADMIN), CONNECTION, B, { approve: true }, 'r3');
   assert.deepEqual(sideReady(t), [`${SALMA}:${A}`]);
   await t.service.withdrawLater(actor('agent', KAMAL), CONNECTION, B);
-  await t.service.askLater(
-    actor('admin', ADMIN),
-    CONNECTION,
-    B,
-    { dueOn: '2027-01-20', note: 'Office decided' },
-    'r4',
-  );
+  legacyLater(t, B, '2027-01-20');
+  await t.service.decideLater(actor('admin', ADMIN), CONNECTION, B, { approve: true }, 'r4');
   assert.equal(sideReady(t).length, 2, 'taken back and ready again: told again');
 });

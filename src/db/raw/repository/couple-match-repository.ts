@@ -1,7 +1,6 @@
 import type { Transaction } from '../../config/database.js';
 import type { AdminStory } from '../../../bo/success-story.js';
 import { profileQueries } from '../query/profile.js';
-import { MAX_PAYMENT_AMOUNT } from '../../../bo/payment.js';
 import type { OwnMatch } from '../../../bo/story-answer.js';
 import type { LaterState, MatchStory, SideInstalment } from '../../../bo/match-request.js';
 
@@ -193,43 +192,6 @@ export class CoupleMatchRepository {
           AND instalment_id IS NULL`,
       [agencyId, profileId, by],
     );
-  }
-
-  /** Sets what a client agreed to pay as the success fee. */
-  async setSuccessFee(
-    tx: Transaction,
-    agencyId: string,
-    profileId: string,
-    amount: number,
-    by: string,
-  ): Promise<boolean> {
-    // A client with instalments keeps the parts their agent set; the match does not change them.
-    const instalments = await tx.query(
-      `SELECT 1 FROM matrimony.fee_instalments
-        WHERE agency_id = $1 AND profile_id = $2 AND removed_at IS NULL LIMIT 1`,
-      [agencyId, profileId],
-    );
-    if (instalments.rows.length > 0) return true;
-    const result = await tx.query(
-      `WITH fee_plan AS (
-         SELECT registration.amount + $3::bigint AS total
-           FROM matrimony.client_agreements registration
-           JOIN matrimony.client_agreements total USING (agency_id, profile_id)
-          WHERE registration.agency_id = $1 AND registration.profile_id = $2
-            AND registration.stage = 'registration' AND total.stage = 'total'
-       ), recalculate AS (
-         UPDATE matrimony.client_agreements SET amount = fee_plan.total, set_by = $4, updated_at = now()
-           FROM fee_plan
-          WHERE agency_id = $1 AND profile_id = $2 AND stage = 'total' AND fee_plan.total <= $5
-       )
-       INSERT INTO matrimony.client_agreements (agency_id, profile_id, stage, amount, set_by)
-       SELECT $1, $2, 'success', $3, $4 WHERE NOT EXISTS (SELECT 1 FROM fee_plan WHERE total > $5)
-       ON CONFLICT (agency_id, profile_id, stage)
-       DO UPDATE SET amount = EXCLUDED.amount, set_by = EXCLUDED.set_by, updated_at = now()
-       RETURNING profile_id`,
-      [agencyId, profileId, amount, by, MAX_PAYMENT_AMOUNT],
-    );
-    return result.rows.length > 0;
   }
 
   async insertMatch(
@@ -813,7 +775,10 @@ export class CoupleMatchRepository {
     );
   }
 
-  /** A client's instalments with where each stands (from the newest request that is not cancelled). */
+  /**
+   * A client's asks with where each stands (from the newest request that is not cancelled). A row without a live
+   * request is not an ask (as `asksOf` in bo/payment-ask.ts) and is left out.
+   */
   async sideInstalments(
     tx: Transaction,
     agencyId: string,
@@ -827,7 +792,7 @@ export class CoupleMatchRepository {
            SELECT status, reference_code FROM matrimony.payment_requests
             WHERE agency_id = i.agency_id AND instalment_id = i.id AND status <> 'cancelled'
             ORDER BY created_at DESC LIMIT 1) q ON true
-        WHERE i.agency_id = $1 AND i.profile_id = $2 AND i.removed_at IS NULL
+        WHERE i.agency_id = $1 AND i.profile_id = $2 AND i.removed_at IS NULL AND q.status IS NOT NULL
         ORDER BY i.position, i.created_at, i.id`,
       [agencyId, profileId],
     );
@@ -842,9 +807,7 @@ export class CoupleMatchRepository {
           ? 'paid'
           : row.request_status === 'claimed'
             ? 'claimed'
-            : row.request_status
-              ? 'open'
-              : 'not_open',
+            : 'open',
       referenceCode: (row.reference_code as string | null) ?? null,
     }));
   }
@@ -902,31 +865,5 @@ export class CoupleMatchRepository {
       [agencyId, profileId],
     );
     return result.rows.map((row: Row) => row.interest_id as string);
-  }
-
-  /**
-   * At the match, the next instalment nobody asked for yet is opened for payment (the after-match ones, and those
-   * taken later). Returns the new request's id, or null when nothing is left to open or the reference was taken.
-   */
-  async openNextInstalment(
-    tx: Transaction,
-    agencyId: string,
-    profileId: string,
-    reference: string,
-    by: string,
-  ): Promise<string | null> {
-    const result = await tx.query(
-      `INSERT INTO matrimony.payment_requests
-         (agency_id, profile_id, stage, amount, reference_code, created_by, instalment_id)
-       SELECT $1, $2, CASE WHEN i.position = 1 THEN 'registration' ELSE 'success' END, i.amount, $3, $4, i.id
-         FROM matrimony.fee_instalments i
-        WHERE i.agency_id = $1 AND i.profile_id = $2 AND i.removed_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM matrimony.payment_requests q
-                           WHERE q.agency_id = i.agency_id AND q.instalment_id = i.id AND q.status <> 'cancelled')
-        ORDER BY i.position LIMIT 1
-       ON CONFLICT DO NOTHING RETURNING id`,
-      [agencyId, profileId, reference, by],
-    );
-    return ((result.rows[0] as Row | undefined)?.id as string | undefined) ?? null;
   }
 }

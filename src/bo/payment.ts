@@ -64,86 +64,30 @@ export const paymentInputSchema = z
   });
 export type PaymentInput = z.output<typeof paymentInputSchema>;
 
+/** The old agreement route (`PUT .../agreements/{stage}`): only `total` is still taken, as the total fee. */
 export const agreementInputSchema = z.object({ amount: amount(0) }).strict();
 export const stageParamSchema = z.enum(AGREEMENT_STAGES, fail('invalidOption'));
 
-export const feePlanSchema = z
-  .object({ beforeMatch: amount(0), afterMatch: amount(0) })
-  .strict()
-  .refine((value) => value.beforeMatch + value.afterMatch > 0, {
-    path: ['beforeMatch'],
-    message: 'outOfRange',
-  })
-  .refine((value) => value.beforeMatch + value.afterMatch <= MAX_PAYMENT_AMOUNT, {
-    path: ['afterMatch'],
-    message: 'outOfRange',
-  });
-export type FeePlan = z.output<typeof feePlanSchema>;
-
 /**
- * Flexible instalments (owner, 7 December 2026): the agent agrees the fee with the client and sets 1 to 20
- * instalments, each with a name they type, an amount and an optional due date. The first instalment is the fee
- * before matching (the search starts when it is paid); the agent opens the others for payment when they are due.
- * An `id` keeps an existing instalment; one left out is removed. An instalment that was reported or paid keeps its
- * amount and its place (409 INSTALMENT_LOCKED); its name and due date can still change.
+ * One ask in the older shape the agent app reads (`instalments` in the ledger), kept while that app still uses it.
+ * Since "ask as you go" (18 December 2026) every entry is asked for, so the status is never `not_open`; see
+ * `PaymentAsk` in bo/payment-ask.ts for the current shape.
  */
-export const MAX_INSTALMENTS = 20;
-export const instalmentInputSchema = z
-  .object({
-    id: z.uuid(fail('invalid')).optional(),
-    name: z
-      .string(fail('invalid'))
-      .trim()
-      .min(1, fail('required'))
-      .max(60, fail('tooLong'))
-      .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value), fail('invalid')),
-    amount: amount(1),
-    dueOn: z.iso.date(fail('invalid')).nullable().optional(),
-    /**
-     * Paid before the match is recorded (16 December 2026). The first instalment is always before; left out, a kept
-     * instalment keeps its answer and a new one is after.
-     */
-    beforeMatch: z.boolean(fail('invalid')).optional(),
-  })
-  .strict();
-export const instalmentPlanSchema = z
-  .object({
-    instalments: z
-      .array(instalmentInputSchema, fail('invalid'))
-      .min(1, fail('required'))
-      .max(MAX_INSTALMENTS, fail('tooMany')),
-  })
-  .strict()
-  .refine(
-    (value) => value.instalments.reduce((sum, item) => sum + item.amount, 0) <= MAX_PAYMENT_AMOUNT,
-    { path: ['instalments'], message: 'outOfRange' },
-  )
-  .refine(
-    (value) => {
-      const ids = value.instalments.flatMap((item) => (item.id ? [item.id] : []));
-      return new Set(ids).size === ids.length;
-    },
-    { path: ['instalments'], message: 'invalid' },
-  );
-export type InstalmentInput = z.output<typeof instalmentInputSchema>;
-export type InstalmentPlan = z.output<typeof instalmentPlanSchema>;
-
-/** One instalment as staff and the client see it. `open` = waiting for payment; `not_open` = not asked for yet. */
 export interface Instalment {
   id: string;
   position: number;
   name: string;
   amount: number;
   dueOn: string | null;
-  /** Paid before the match is recorded (always true for the first). */
+  /** Asked for before the client's match was recorded. */
   beforeMatch: boolean;
-  status: 'not_open' | 'open' | 'claimed' | 'paid';
-  /** The payment window (request) while it is open, reported or paid. */
+  status: 'open' | 'claimed' | 'paid';
+  /** The payment window (request) of the ask. */
   requestId: string | null;
   referenceCode: string | null;
 }
 
-/** A stored instalment, before its status is read from its request. */
+/** A stored ask (`fee_instalments` row), before its status is read from its request. */
 export interface InstalmentRow {
   id: string;
   position: number;
@@ -152,34 +96,6 @@ export interface InstalmentRow {
   dueOn: string | null;
   beforeMatch: boolean;
 }
-
-/** The status of each instalment, from the request joined to it (the newest one that is not cancelled). */
-export function instalmentsOf(
-  rows: readonly InstalmentRow[],
-  requests: readonly PaymentRequest[],
-): Instalment[] {
-  return rows.map((row) => {
-    const request = requests.find(
-      (item) => item.instalmentId === row.id && item.status !== 'cancelled',
-    );
-    const status: Instalment['status'] = !request
-      ? 'not_open'
-      : request.status === 'confirmed'
-        ? 'paid'
-        : request.status === 'claimed'
-          ? 'claimed'
-          : 'open';
-    return {
-      ...row,
-      status,
-      requestId: request?.id ?? null,
-      referenceCode: request?.referenceCode ?? null,
-    };
-  });
-}
-
-export const hasFeePlan = (agreements: ReadonlyMap<AgreementStage, number>) =>
-  agreements.has('registration') && agreements.has('total');
 
 const requiredText = (max: number) =>
   z.string(fail('invalid')).trim().min(1, fail('required')).max(max, fail('tooLong'));
@@ -358,14 +274,57 @@ export interface PaymentLedger {
   payments: PaymentRow[];
 }
 
-export type StaffPaymentLedger = PaymentLedger & {
+/** One ask as staff and the client see it ("ask as you go", 18 December 2026; rules in bo/payment-ask.ts). */
+export interface PaymentAsk {
+  id: string;
+  name: string;
+  amount: number;
+  dueOn: string | null;
+  /** Made before the client's match was recorded. */
+  beforeMatch: boolean;
+  /** `registration` for the first ask (the search starts when it is paid), `success` for every later one. */
+  stage: PaymentStage;
+  /** `open` = waiting for payment; `claimed` = the client reported paying, staff are checking; `paid`. */
+  status: 'open' | 'claimed' | 'paid';
+  /** Staff may still change or cancel it (open, not reported or paid). */
+  canChange: boolean;
+  requestId: string;
+  referenceCode: string;
+  createdAt: string;
+}
+
+/** Where the client's fee stands. Every amount is whole taka. */
+export interface FeeSummary {
+  /** The total fee staff saved; null while none is set. */
+  total: number | null;
+  /** Paid and not cancelled. */
+  paid: number;
+  /** Asked for and not paid yet (open, or reported and being checked). */
+  waiting: number;
+  /** The total less everything asked for (paid, waiting); null while no total is set. */
+  notAskedYet: number | null;
+  /** Everything asked for: live payment windows, plus older payments recorded without one. */
+  asked: number;
+  /** What can no longer move: paid or reported windows, plus older payments recorded without one. */
+  locked: number;
+}
+
+/** What the ledger adds for "ask as you go" (18 December 2026): where the fee stands and the asks. */
+export interface AskLedger {
+  fee: FeeSummary;
+  asks: PaymentAsk[];
+  /** The asks in the older shape, for the agent app (same entries as `asks`). */
   instalments: Instalment[];
-  requests: PaymentRequest[];
-  claims: PaymentClaim[];
-  receivingAccountConfigured: boolean;
-};
-export type MemberPaymentLedger = PaymentLedger & {
-  instalments: Instalment[];
+}
+
+export type StaffPaymentLedger = PaymentLedger &
+  AskLedger & {
+    requests: PaymentRequest[];
+    claims: PaymentClaim[];
+    receivingAccountConfigured: boolean;
+  };
+export type MemberPaymentLedger = PaymentLedger &
+  AskLedger & {
   requests: PaymentRequest[];
   claims: PaymentClaim[];
   receivingAccount: ReceivingAccount | null;

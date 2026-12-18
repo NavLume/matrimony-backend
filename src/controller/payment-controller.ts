@@ -11,8 +11,6 @@ import {
   reversePaymentSchema,
   rejectClaimSchema,
   agreementInputSchema,
-  feePlanSchema,
-  instalmentPlanSchema,
   receivingAccountSchema,
   deletePaymentSchema,
   paymentInputSchema,
@@ -20,6 +18,7 @@ import {
   amountChangeSchema,
   voidInputSchema,
 } from '../bo/payment.js';
+import { paymentAskInputSchema, totalFeeInputSchema } from '../bo/payment-ask.js';
 import { AppError } from '../exception/app-error.js';
 import type { PaymentService, PaymentTarget } from '../service/payment-service.js';
 import type { ProfileActor } from '../service/profile-service.js';
@@ -34,7 +33,7 @@ const stageParams = clientParams.extend({ stage: stageParamSchema });
 const ownPaymentParams = z.object({ paymentId: z.uuid() });
 const requestParams = z.object({ requestId: z.uuid() });
 const claimParams = z.object({ claimId: z.uuid() });
-const instalmentParams = clientParams.extend({ instalmentId: z.uuid() });
+const askParams = clientParams.extend({ askId: z.uuid() });
 
 function claimFields(header: string | string[] | undefined): unknown {
   if (
@@ -77,9 +76,11 @@ export function registerPaymentController(
     PaymentService,
     | 'ledger'
     | 'setAgreement'
-    | 'setFeePlan'
-    | 'setInstalments'
-    | 'openInstalment'
+    | 'setTotalFee'
+    | 'createAsk'
+    | 'changeAsk'
+    | 'cancelAsk'
+    | 'retiredPlanRoute'
     | 'getReceivingAccount'
     | 'saveReceivingAccount'
     | 'saveReceivingQr'
@@ -288,32 +289,61 @@ export function registerPaymentController(
     }),
   );
 
-  app.put('/api/v1/staff/clients/:profileId/fee-plan', { config: staffOnly }, async (req) =>
-    payments.setFeePlan(
+  // "Ask as you go" (18 December 2026): the total fee on its own, then one payment asked for at a time.
+  app.put('/api/v1/staff/clients/:profileId/total-fee', { config: staffOnly }, async (req) =>
+    payments.setTotalFee(
       actor(req),
       clientParams.parse(req.params).profileId,
-      feePlanSchema.parse(req.body),
+      totalFeeInputSchema.parse(req.body),
       req.id,
     ),
   );
-
-  app.put('/api/v1/staff/clients/:profileId/instalments', { config: staffOnly }, async (req) =>
-    payments.setInstalments(
-      actor(req),
-      clientParams.parse(req.params).profileId,
-      instalmentPlanSchema.parse(req.body),
-      req.id,
-    ),
+  app.post('/api/v1/staff/clients/:profileId/payment-asks', { config: staffOnly }, async (req, reply) =>
+    reply
+      .code(201)
+      .send(
+        await payments.createAsk(
+          actor(req),
+          clientParams.parse(req.params).profileId,
+          paymentAskInputSchema.parse(req.body),
+          req.id,
+        ),
+      ),
   );
-
+  app.put('/api/v1/staff/clients/:profileId/payment-asks/:askId', { config: staffOnly }, async (req) => {
+    const params = askParams.parse(req.params);
+    return payments.changeAsk(
+      actor(req),
+      params.profileId,
+      params.askId,
+      paymentAskInputSchema.parse(req.body),
+      req.id,
+    );
+  });
   app.post(
-    '/api/v1/staff/clients/:profileId/instalments/:instalmentId/open',
+    '/api/v1/staff/clients/:profileId/payment-asks/:askId/cancel',
     { config: staffOnly },
     async (req) => {
-      const params = instalmentParams.parse(req.params);
-      return payments.openInstalment(actor(req), params.profileId, params.instalmentId, req.id);
+      const params = askParams.parse(req.params);
+      return payments.cancelAsk(actor(req), params.profileId, params.askId, req.id);
     },
   );
+
+  // Retired by "ask as you go": refused with 409 USE_PAYMENT_ASKS (the older agent app still calls them).
+  for (const [method, url] of [
+    ['PUT', '/api/v1/staff/clients/:profileId/fee-plan'],
+    ['PUT', '/api/v1/staff/clients/:profileId/instalments'],
+    ['POST', '/api/v1/staff/clients/:profileId/instalments/:instalmentId/open'],
+  ] as const)
+    app.route({
+      method,
+      url,
+      config: staffOnly,
+      handler: async (req) => {
+        clientParams.passthrough().parse(req.params);
+        return payments.retiredPlanRoute(actor(req));
+      },
+    });
 
   app.put(
     '/api/v1/staff/clients/:profileId/agreements/:stage',

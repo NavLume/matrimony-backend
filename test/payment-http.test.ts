@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { Redis } from 'ioredis';
 import { pino } from 'pino';
 import { buildApp } from '../src/controller/app.js';
+import { AppError } from '../src/exception/app-error.js';
 import type { ProfileActor } from '../src/service/profile-service.js';
 import {
   account,
@@ -69,31 +70,37 @@ await test('payment foundation routes validate and authorize writes and keep ban
     auth: authFor(async () => ({ ...account, role })),
     access: unusedAccess,
     payments: {
-      setFeePlan: async (actor, profileId, plan) => {
+      setTotalFee: async (actor, profileId, input) => {
         writes++;
         assert.equal(actor.role, 'admin');
         assert.equal(profileId, accountId);
-        assert.deepEqual(plan, { beforeMatch: 50000, afterMatch: 100000 });
-        return { requests: [], receivingAccountConfigured: false } as never;
+        assert.deepEqual(input, { amount: 150000 });
+        return { requests: [], asks: [], receivingAccountConfigured: false } as never;
       },
-      setInstalments: async (actor, profileId, plan) => {
+      createAsk: async (actor, profileId, input) => {
         writes++;
         assert.equal(actor.role, 'admin');
         assert.equal(profileId, accountId);
-        assert.deepEqual(plan, {
-          instalments: [
-            { name: 'Registration fee', amount: 5000 },
-            { name: 'Second part', amount: 7000, dueOn: '2027-01-15' },
-          ],
-        });
-        return { requests: [], instalments: [], receivingAccountConfigured: false } as never;
+        assert.deepEqual(input, { name: 'Registration fee', amount: 5000 });
+        return { requests: [], asks: [], receivingAccountConfigured: false } as never;
       },
-      openInstalment: async (actor, profileId, instalmentId) => {
+      changeAsk: async (actor, profileId, askId, input) => {
         writes++;
         assert.equal(actor.role, 'admin');
         assert.equal(profileId, accountId);
-        assert.equal(instalmentId, accountId);
-        return { requests: [], instalments: [], receivingAccountConfigured: false } as never;
+        assert.equal(askId, accountId);
+        assert.deepEqual(input, { name: 'Second instalment', amount: 7000, dueOn: '2027-01-15' });
+        return { requests: [], asks: [], receivingAccountConfigured: false } as never;
+      },
+      cancelAsk: async (actor, profileId, askId) => {
+        writes++;
+        assert.equal(actor.role, 'admin');
+        assert.equal(profileId, accountId);
+        assert.equal(askId, accountId);
+        return { requests: [], asks: [], receivingAccountConfigured: false } as never;
+      },
+      retiredPlanRoute: () => {
+        throw new AppError(409, 'USE_PAYMENT_ASKS');
       },
       getReceivingAccount: async () => ({ details, hasQr: true }),
       saveReceivingAccount: async () => {
@@ -145,7 +152,13 @@ await test('payment foundation routes validate and authorize writes and keep ban
     },
   });
   t.after(() => app.close());
-  const planUrl = `/api/v1/staff/clients/${accountId}/fee-plan`;
+  const client = `/api/v1/staff/clients/${accountId}`;
+  const planUrl = `${client}/fee-plan`;
+  const partsUrl = `${client}/instalments`;
+  const openUrl = `${partsUrl}/${accountId}/open`;
+  const totalUrl = `${client}/total-fee`;
+  const asksUrl = `${client}/payment-asks`;
+  const askUrl = `${asksUrl}/${accountId}`;
   const bankUrl = '/api/v1/admin/settings/receiving-account';
   const qrUrl = '/api/v1/me/payments/receiving-account/qr';
   const headers = {
@@ -153,52 +166,52 @@ await test('payment foundation routes validate and authorize writes and keep ban
     authorization: 'Bearer test-access',
     origin: 'http://localhost',
   };
-  const call = (method: 'GET' | 'PUT', url: string, payload?: Record<string, unknown>) =>
-    app.inject({ method, url, headers, payload });
-  assert.equal((await call('PUT', planUrl, { beforeMatch: 0, afterMatch: 0 })).statusCode, 400);
+  const call = (
+    method: 'GET' | 'PUT' | 'POST',
+    url: string,
+    payload?: Record<string, unknown>,
+  ) => app.inject({ method, url, headers, payload });
+  // "Ask as you go" (18 December 2026): the total on its own, then one ask at a time.
+  assert.equal((await call('PUT', totalUrl, { amount: 0 })).statusCode, 400);
+  assert.equal((await call('PUT', totalUrl, { amount: 1.5 })).statusCode, 400);
+  assert.equal((await call('PUT', totalUrl, { amount: 150000, extra: 1 })).statusCode, 400);
+  assert.equal((await call('PUT', totalUrl, { amount: 150000 })).statusCode, 200);
+  assert.equal((await call('POST', asksUrl, { name: '', amount: 5000 })).statusCode, 400);
+  assert.equal((await call('POST', asksUrl, { name: 'X', amount: 0 })).statusCode, 400);
   assert.equal(
-    (await call('PUT', planUrl, { beforeMatch: 50000, afterMatch: 100000 })).statusCode,
+    (await call('POST', asksUrl, { name: 'X', amount: 1, dueOn: '15-01-2027' })).statusCode,
+    400,
+  );
+  // Before or after the match is decided by the server; the flag is refused.
+  assert.equal(
+    (await call('POST', asksUrl, { name: 'X', amount: 1, beforeMatch: true })).statusCode,
+    400,
+  );
+  assert.equal(
+    (await call('POST', asksUrl, { name: ' Registration fee ', amount: 5000 })).statusCode,
+    201,
+  );
+  assert.equal(
+    (await call('PUT', askUrl, { name: 'Second instalment', amount: 7000, dueOn: '2027-01-15' }))
+      .statusCode,
     200,
   );
-  const partsUrl = `/api/v1/staff/clients/${accountId}/instalments`;
-  const parts = [
-    { name: ' Registration fee ', amount: 5000 },
-    { name: 'Second part', amount: 7000, dueOn: '2027-01-15' },
-  ];
-  assert.equal((await call('PUT', partsUrl, { instalments: [] })).statusCode, 400);
   assert.equal(
-    (await call('PUT', partsUrl, { instalments: [{ name: '', amount: 5000 }] })).statusCode,
+    (await call('PUT', `${asksUrl}/not-a-uuid`, { name: 'X', amount: 1 })).statusCode,
     400,
   );
-  assert.equal(
-    (await call('PUT', partsUrl, { instalments: [{ name: 'X', amount: 0 }] })).statusCode,
-    400,
-  );
-  assert.equal(
-    (await call('PUT', partsUrl, { instalments: [{ name: 'X', amount: 1, dueOn: '15-01-2027' }] }))
-      .statusCode,
-    400,
-  );
-  assert.equal(
-    (await call('PUT', partsUrl, { instalments: [{ name: 'X', amount: 1, beforeMatch: 'yes' }] }))
-      .statusCode,
-    400,
-  );
-  assert.equal(
-    (
-      await call('PUT', partsUrl, {
-        instalments: Array.from({ length: 21 }, (_, i) => ({ name: `P${i}`, amount: 1 })),
-      })
-    ).statusCode,
-    400,
-  );
-  assert.equal((await call('PUT', partsUrl, { instalments: parts })).statusCode, 200);
-  const openUrl = `${partsUrl}/${accountId}/open`;
-  assert.equal((await app.inject({ method: 'POST', url: openUrl, headers })).statusCode, 200);
-  assert.equal(
-    (await app.inject({ method: 'POST', url: `${partsUrl}/not-a-uuid/open`, headers })).statusCode,
-    400,
-  );
+  assert.equal((await call('POST', `${askUrl}/cancel`)).statusCode, 200);
+  // The retired plan routes answer 409 USE_PAYMENT_ASKS (the older agent app still calls them).
+  for (const [method, url, payload] of [
+    ['PUT', planUrl, { beforeMatch: 50000, afterMatch: 100000 }],
+    ['PUT', partsUrl, { instalments: [{ name: 'Registration fee', amount: 5000 }] }],
+    ['POST', openUrl, undefined],
+  ] as const) {
+    const refused = await call(method, url, payload);
+    assert.equal(refused.statusCode, 409);
+    assert.equal(refused.json().error.code, 'USE_PAYMENT_ASKS');
+  }
+  assert.equal(writes, 4);
   assert.deepEqual((await call('GET', bankUrl)).json(), { details, hasQr: true });
   const upload = await app.inject({
     method: 'PUT',
@@ -210,9 +223,12 @@ await test('payment foundation routes validate and authorize writes and keep ban
   role = 'agent';
   assert.equal((await call('PUT', bankUrl, details)).statusCode, 403);
   role = 'member';
+  assert.equal((await call('PUT', totalUrl, { amount: 150000 })).statusCode, 403);
+  assert.equal((await call('POST', asksUrl, { name: 'X', amount: 1 })).statusCode, 403);
+  assert.equal((await call('PUT', askUrl, { name: 'X', amount: 1 })).statusCode, 403);
+  assert.equal((await call('POST', `${askUrl}/cancel`)).statusCode, 403);
   assert.equal((await call('PUT', planUrl, { beforeMatch: 1, afterMatch: 0 })).statusCode, 403);
-  assert.equal((await call('PUT', partsUrl, { instalments: parts })).statusCode, 403);
-  assert.equal((await app.inject({ method: 'POST', url: openUrl, headers })).statusCode, 403);
+  assert.equal((await call('POST', openUrl)).statusCode, 403);
   const qr = await call('GET', qrUrl);
   assert.equal(qr.statusCode, 200);
   assert.equal(qr.headers['cache-control'], 'private, no-store');
@@ -285,5 +301,6 @@ await test('payment foundation routes validate and authorize writes and keep ban
   });
   assert.equal(publicTenant.statusCode, 200);
   assert.equal(publicTenant.body.includes('accountNumber'), false);
-  assert.equal(writes, 4);
+  // The total, a new ask, a change, a cancel and the QR upload; nothing refused was written.
+  assert.equal(writes, 5);
 });

@@ -32,6 +32,10 @@ export interface PaymentUnit {
   insertInstalment: PaymentRepositoryBound['insertInstalment'];
   updateInstalment: PaymentRepositoryBound['updateInstalment'];
   removeInstalment: PaymentRepositoryBound['removeInstalment'];
+  renumberInstalments: PaymentRepositoryBound['renumberInstalments'];
+  hasStandingMatch: PaymentRepositoryBound['hasStandingMatch'];
+  deleteAgreement: PaymentRepositoryBound['deleteAgreement'];
+  cancelOpenRequest: PaymentRepositoryBound['cancelOpenRequest'];
   receivingAccount: PaymentRepositoryBound['receivingAccount'];
   setReceivingAccount: PaymentRepositoryBound['setReceivingAccount'];
   swapReceivingQr: PaymentRepositoryBound['swapReceivingQr'];
@@ -93,6 +97,10 @@ export class PaymentDbService {
       insertInstalment: (...a) => repo.insertInstalment(tx, ...a),
       updateInstalment: (...a) => repo.updateInstalment(tx, ...a),
       removeInstalment: (...a) => repo.removeInstalment(tx, ...a),
+      renumberInstalments: (...a) => repo.renumberInstalments(tx, ...a),
+      hasStandingMatch: (...a) => repo.hasStandingMatch(tx, ...a),
+      deleteAgreement: (...a) => repo.deleteAgreement(tx, ...a),
+      cancelOpenRequest: (...a) => repo.cancelOpenRequest(tx, ...a),
       receivingAccount: (...a) => repo.receivingAccount(tx, ...a),
       setReceivingAccount: (...a) => repo.setReceivingAccount(tx, ...a),
       swapReceivingQr: (...a) => repo.swapReceivingQr(tx, ...a),

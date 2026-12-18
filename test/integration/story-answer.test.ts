@@ -109,7 +109,9 @@ await test('"May we share your story?" on real PostgreSQL (Phase 7, migration 09
 
   await t.test('not asked before the after-match fee is paid in full', async () => {
     assert.deepEqual(await matches.storyAnswer(ayesha), { asked: false, answer: null });
-    await payment.setFeePlan(admin, ayeshaProfile, { beforeMatch: 0, afterMatch: 20000 }, 't');
+    // "Ask as you go" (18 December 2026): after the match the agent asks for the after-match fee.
+    await payment.setTotalFee(admin, ayeshaProfile, { amount: 20000 }, 't');
+    await payment.createAsk(admin, ayeshaProfile, { name: 'Success fee', amount: 20000 }, 't');
     assert.deepEqual(await matches.storyAnswer(ayesha), { asked: false, answer: null });
     await assert.rejects(matches.answerStory(ayesha, true, 't'), refused(409, 'STORY_NOT_ASKED'));
     assert.equal(await story(), undefined);
@@ -141,7 +143,8 @@ await test('"May we share your story?" on real PostgreSQL (Phase 7, migration 09
   await t.test(
     'both yes lets an admin publish; a later no takes the consent away and hides it',
     async () => {
-      await payment.setFeePlan(admin, rahimProfile, { beforeMatch: 0, afterMatch: 15000 }, 't');
+      await payment.setTotalFee(admin, rahimProfile, { amount: 15000 }, 't');
+      await payment.createAsk(admin, rahimProfile, { name: 'Success fee', amount: 15000 }, 't');
       const ledger = await payment.ledger(admin, { kind: 'client', profileId: rahimProfile });
       const request = ledger.requests.find((row) => row.stage === 'success')!;
       await payment.recordOfficePayment(admin, rahimProfile, request.id, { amount: 15000 }, 't');

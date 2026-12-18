@@ -97,50 +97,59 @@ await test('match requests on real PostgreSQL: two sides, later, payment settles
     requests.settleProfile(agency, profileId, correlationId),
   );
 
-  // Rahim: the first part paid, a second part before the match, a third after. Nusrat: nothing before the match.
-  const rahimPlan = await payment.setInstalments(
+  // "Ask as you go" (18 December 2026). Rahim: the first ask paid, then a second asked before the match. Nusrat: the
+  // first ask paid and nothing else asked yet.
+  await payment.setTotalFee(salma, rahim, { amount: 32000 }, 'test');
+  await payment.setTotalFee(kamal, nusrat, { amount: 20000 }, 'test');
+  for (const [actor, profileId] of [
+    [salma, rahim],
+    [kamal, nusrat],
+  ] as const) {
+    const first = await payment.createAsk(
+      actor,
+      profileId,
+      { name: 'Registration fee', amount: 5000 },
+      'test',
+    );
+    await payment.recordOfficePayment(
+      actor,
+      profileId,
+      first.asks[0]!.requestId,
+      { amount: 5000 },
+      'test',
+    );
+  }
+  const rahimPlan = await payment.createAsk(
     salma,
     rahim,
-    {
-      instalments: [
-        { name: 'Registration fee', amount: 5000 },
-        { name: 'Before the wedding', amount: 7000, beforeMatch: true },
-        { name: 'After the wedding', amount: 20000 },
-      ],
-    },
+    { name: 'Before the wedding', amount: 7000 },
     'test',
   );
-  await payment.setInstalments(
-    kamal,
-    nusrat,
-    {
-      instalments: [
-        { name: 'Registration fee', amount: 5000 },
-        { name: 'Success fee', amount: 15000 },
-      ],
-    },
-    'test',
-  );
+  assert.equal(rahimPlan.asks[1]?.beforeMatch, true, 'asked before the match: before the match');
   const openRequestOf = async (profileId: string, position: number) =>
     (
       await operator.query<{ id: string }>(
         `SELECT r.id FROM matrimony.payment_requests r
            JOIN matrimony.fee_instalments i ON i.agency_id = r.agency_id AND i.id = r.instalment_id
-          WHERE i.profile_id = $1 AND i.position = $2 AND r.status = 'open'`,
+          WHERE i.profile_id = $1 AND i.position = $2 AND i.removed_at IS NULL AND r.status = 'open'`,
         [profileId, position],
       )
     ).rows[0]?.id;
-  for (const [actor, profileId] of [
-    [salma, rahim],
-    [kamal, nusrat],
-  ] as const)
-    await payment.recordOfficePayment(
-      actor,
-      profileId,
-      (await openRequestOf(profileId, 1))!,
-      { amount: 5000 },
-      'test',
+  const repository = new CoupleMatchRepository();
+  /** A "take it later" asked before it was retired, written as the old route did. */
+  const legacyLater = async (profileId: string) => {
+    const request = await db.transaction(agencyId, (tx) =>
+      repository.matchRequest(tx, agencyId, interestId),
     );
+    await db.transaction(agencyId, (tx) =>
+      repository.setLater(tx, agencyId, request!.id, profileId, {
+        dueOn: '2027-01-15',
+        note: 'Paid after the wedding',
+        by: salma.accountId,
+        approvedBy: null,
+      }),
+    );
+  };
 
   await t.test(
     'an agent of either side starts it; Rahim owes before the match, so it stays open',
@@ -159,7 +168,7 @@ await test('match requests on real PostgreSQL: two sides, later, payment settles
       assert.equal(view.sides[0].readyBy, 'nothing_owed');
       assert.equal(view.sides[1].state, 'waiting_payment');
       assert.equal(view.sides[1].owedBefore, 7000);
-      assert.equal(view.sides[1].owedAfter, 20000);
+      assert.equal(view.sides[1].owedAfter, 0, 'nothing is asked for after the match yet');
       assert.equal(view.sides[1].canAct, false);
       await assert.rejects(
         requests.start(salma, interestId, {}, 'r2'),
@@ -188,15 +197,19 @@ await test('match requests on real PostgreSQL: two sides, later, payment settles
   });
 
   await t.test(
-    'agent asks later, admin declines, the reason is stored and the side waits',
+    'asking "later" is retired; an older one can still be declined, the reason is stored and the side waits',
     async () => {
-      await requests.askLater(
-        salma,
-        interestId,
-        rahim,
-        { dueOn: '2027-01-15', note: 'Paid after the wedding' },
-        'r3',
+      await assert.rejects(
+        requests.askLater(
+          salma,
+          interestId,
+          rahim,
+          { dueOn: '2027-01-15', note: 'Paid after the wedding' },
+          'r3',
+        ),
+        code(409, 'TAKE_LATER_RETIRED'),
       );
+      await legacyLater(rahim);
       const declined = await requests.decideLater(
         admin,
         interestId,
@@ -228,13 +241,7 @@ await test('match requests on real PostgreSQL: two sides, later, payment settles
             await attention.items(tx, agencyId, agentId, await attention.limits(tx, agencyId))
           ).filter((item) => item.kind.startsWith('match_')),
         );
-      await requests.askLater(
-        salma,
-        interestId,
-        rahim,
-        { dueOn: '2027-01-15', note: 'Paid after the wedding' },
-        'r7',
-      );
+      await legacyLater(rahim);
       const forAdmin = await agenda(null);
       assert.deepEqual(
         forAdmin.map((item) => [item.kind, item.client.id, item.with?.fullName]),
@@ -278,10 +285,8 @@ await test('match requests on real PostgreSQL: two sides, later, payment settles
   });
 
   await t.test(
-    'paying the before-match part records the match and opens every remaining part',
+    'paying the ask made before the match records it; the match opens nothing, and an ask made after it is "after"',
     async () => {
-      const second = rahimPlan.instalments[1]!;
-      await payment.openInstalment(salma, rahim, second.id, 'r5');
       await payment.recordOfficePayment(
         salma,
         rahim,
@@ -300,8 +305,23 @@ await test('match requests on real PostgreSQL: two sides, later, payment settles
         statuses.rows.map((row) => row.status),
         ['matched', 'matched'],
       );
-      assert.ok(await openRequestOf(rahim, 3), "Rahim's after-match part is open");
-      assert.ok(await openRequestOf(nusrat, 2), "Nusrat's success fee is open");
+      assert.equal(await openRequestOf(nusrat, 2), undefined, 'the match asks for nothing');
+      const after = await payment.createAsk(
+        salma,
+        rahim,
+        { name: 'After the wedding', amount: 20000 },
+        'r8',
+      );
+      assert.deepEqual(
+        after.asks.map((ask) => [ask.name, ask.beforeMatch, ask.stage, ask.status]),
+        [
+          ['Registration fee', true, 'registration', 'paid'],
+          ['Before the wedding', true, 'success', 'paid'],
+          ['After the wedding', false, 'success', 'open'],
+        ],
+      );
+      assert.equal(after.fee.notAskedYet, 0);
+      assert.ok(await openRequestOf(rahim, 3), "Rahim's after-match ask is open");
       const match = await operator.query(
         `SELECT id FROM matrimony.couple_matches WHERE interest_id = $1 AND undone_at IS NULL`,
         [interestId],

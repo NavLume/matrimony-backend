@@ -207,10 +207,12 @@ await test('journey state uses real reviews, receipts and matching milestones', 
   );
   assert.equal((await own()).tracks.photo, 'approved');
 
-  const plan = await payment.setFeePlan(
+  // "Ask as you go" (18 December 2026): the total, then the first payment asked for.
+  await payment.setTotalFee(agent, id, { amount: 20000 }, 'journey-test');
+  const plan = await payment.createAsk(
     agent,
     id,
-    { beforeMatch: 15000, afterMatch: 5000 },
+    { name: 'Registration fee', amount: 15000 },
     'journey-test',
   );
   const before = plan.requests.find((r) => r.stage === 'registration')!;
@@ -301,7 +303,14 @@ await test('journey state uses real reviews, receipts and matching milestones', 
   await checkStage(7);
   await matches.markMatched(admin, interest, { fees: [] }, 'journey-test');
   await checkStage(8);
-  const next = await payment.ledger(agent, client);
+  // The match opens nothing: the agent asks for the rest after it.
+  const next = await payment.createAsk(
+    agent,
+    id,
+    { name: 'Success fee', amount: 5000 },
+    'journey-test',
+  );
+  assert.equal(next.asks.at(-1)?.beforeMatch, false);
   const after = next.requests.find((r) => r.stage === 'success')!;
   await payment.recordOfficePayment(agent, id, after.id, { amount: 5000 }, 'journey-test');
   await checkStage(9);

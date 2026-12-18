@@ -425,18 +425,15 @@ for (const person of people) {
     correlation,
   );
   await container.photos.setVisibility(agent.actor, 1, correlation, { kind: 'client', profileId });
-  const plan = await container.payments.setInstalments(
+  // "Ask as you go" (18 December 2026): the total fee, then the first payment asked for.
+  await container.payments.setTotalFee(agent.actor, profileId, { amount: 50000 }, correlation);
+  const plan = await container.payments.createAsk(
     agent.actor,
     profileId,
-    {
-      instalments: [
-        { name: 'Registration fee', amount: 20000 },
-        { name: 'After the match', amount: 30000 },
-      ],
-    },
+    { name: 'Registration fee', amount: 20000 },
     correlation,
   );
-  const first = (plan as { instalments: { requestId: string | null }[] }).instalments[0]!;
+  const first = plan.asks[0]!;
   await container.payments.recordOfficePayment(
     agent.actor,
     profileId,

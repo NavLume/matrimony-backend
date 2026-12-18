@@ -12,8 +12,8 @@ import type {
   ClaimDecision,
   StaffPaymentClaim,
   ReceivingAccountDetails,
-  InstalmentRow,
 } from '../../../bo/payment.js';
+import type { AskRow } from '../../../bo/payment-ask.js';
 import { receivingAccountSchema } from '../../../bo/payment.js';
 import type { Transaction } from '../../config/database.js';
 
@@ -106,8 +106,7 @@ const CLAIM_PROFILE_JOINS = `FROM matrimony.payment_claims c
 const VISIBLE_PENDING = `WHERE c.agency_id = $1 AND c.status = 'pending' AND r.status = 'claimed'
   AND p.erased_at IS NULL AND ($2::uuid IS NULL OR p.assigned_agent_id = $2)`;
 
-/** What the office recorded: agreements, payments and their invoice files. Never deletes a row. */
-/** What a plan save writes for one instalment. */
+/** What an ask stores (a `fee_instalments` row). */
 export interface InstalmentFields {
   position: number;
   name: string;
@@ -474,15 +473,11 @@ export class PaymentRepository {
     return (result.rows[0]?.id as string | undefined) ?? null;
   }
 
-  /** The client's instalments in order (removed ones left out). */
-  async instalments(
-    tx: Transaction,
-    agencyId: string,
-    profileId: string,
-  ): Promise<InstalmentRow[]> {
+  /** The client's asks in order (removed ones left out). */
+  async instalments(tx: Transaction, agencyId: string, profileId: string): Promise<AskRow[]> {
     const result = await tx.query(
       `SELECT id, position, name, amount::bigint AS amount, to_char(due_on, 'YYYY-MM-DD') AS due_on,
-              before_match
+              before_match, created_at
          FROM matrimony.fee_instalments
         WHERE agency_id = $1 AND profile_id = $2 AND removed_at IS NULL
         ORDER BY position, created_at, id`,
@@ -495,7 +490,46 @@ export class PaymentRepository {
       amount: Number(row.amount),
       dueOn: (row.due_on as string | null) ?? null,
       beforeMatch: row.before_match === true,
+      createdAt: (row.created_at as Date).toISOString(),
     }));
+  }
+
+  /** Numbers the client's asks 1, 2, 3 again in their order, after one was removed. */
+  async renumberInstalments(tx: Transaction, agencyId: string, profileId: string) {
+    await tx.query(
+      `WITH numbered AS (
+         SELECT id, row_number() OVER (ORDER BY position, created_at, id) AS next
+           FROM matrimony.fee_instalments
+          WHERE agency_id = $1 AND profile_id = $2 AND removed_at IS NULL
+       )
+       UPDATE matrimony.fee_instalments i SET position = n.next
+         FROM numbered n
+        WHERE i.agency_id = $1 AND i.id = n.id AND i.position <> n.next`,
+      [agencyId, profileId],
+    );
+  }
+
+  /** Whether the client has a recorded match that was not undone (an ask made now is "after the match"). */
+  async hasStandingMatch(tx: Transaction, agencyId: string, profileId: string) {
+    const result = await tx.query(
+      `SELECT 1 FROM matrimony.couple_matches
+        WHERE agency_id = $1 AND undone_at IS NULL AND (profile_a = $2 OR profile_b = $2) LIMIT 1`,
+      [agencyId, profileId],
+    );
+    return result.rows.length > 0;
+  }
+
+  /** Takes a derived agreement away (the first ask was cancelled). */
+  async deleteAgreement(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+    stage: AgreementStage,
+  ) {
+    await tx.query(
+      'DELETE FROM matrimony.client_agreements WHERE agency_id = $1 AND profile_id = $2 AND stage = $3',
+      [agencyId, profileId, stage],
+    );
   }
 
   async insertInstalment(
@@ -565,6 +599,22 @@ export class PaymentRepository {
               cancel_reason = CASE WHEN $3 = 0 THEN 'fee_plan_zero' ELSE NULL END
         WHERE agency_id = $1 AND id = $2 AND status = 'open' RETURNING id`,
       [agencyId, requestId, amount, by],
+    );
+    return result.rows.length > 0;
+  }
+
+  /** Closes an open window, with why. False when it is not open any more (reported, paid or closed). */
+  async cancelOpenRequest(
+    tx: Transaction,
+    agencyId: string,
+    requestId: string,
+    by: string,
+    reason: string,
+  ) {
+    const result = await tx.query(
+      `UPDATE matrimony.payment_requests SET status = 'cancelled', cancelled_by = $3, cancel_reason = $4
+        WHERE agency_id = $1 AND id = $2 AND status = 'open' RETURNING id`,
+      [agencyId, requestId, by, reason],
     );
     return result.rows.length > 0;
   }

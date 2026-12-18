@@ -145,8 +145,9 @@ export class MatchRequestService {
   }
 
   /**
-   * "Take it later" for one side: a date and a note for the admin. Its agent asks and an admin decides; an admin
-   * asking is approved at once (and the date becomes the due date of what is still owed before the match).
+   * "Take it later" is retired with "ask as you go" (18 December 2026): staff ask for money before the match only when
+   * they want it before, so a side with nothing to take now is ready by itself (cancel an open ask to stop waiting
+   * for it). Refused with 409 TAKE_LATER_RETIRED. A "later" asked before this change can still be withdrawn or decided.
    */
   async askLater(
     actor: ProfileActor,
@@ -155,37 +156,10 @@ export class MatchRequestService {
     input: LaterInput,
     correlationId: string,
     forProfileId?: string,
-  ) {
+  ): Promise<never> {
     this.staffOnly(actor);
-    return this.db.inTransaction(actor.agencyId, async (unit) => {
-      const pair = await this.pair(unit, actor.agencyId, connectionId);
-      const side = this.side(actor, pair, profileId);
-      const request = await this.openRequest(unit, actor.agencyId, connectionId);
-      const instalments = await unit.sideInstalments(actor.agencyId, side.id);
-      if (sideState(instalments, null).owedBefore === 0)
-        throw new AppError(409, 'NOTHING_OWED_BEFORE_MATCH');
-      const admin = actor.role === 'admin';
-      await unit.setLater(actor.agencyId, request.id, side.id, {
-        dueOn: input.dueOn,
-        note: input.note,
-        by: actor.accountId,
-        approvedBy: admin ? actor.accountId : null,
-      });
-      await unit.appendEvent(this.event('match.later_asked', actor, request.id, correlationId));
-      if (admin) {
-        await unit.setDueOfOwedBefore(actor.agencyId, side.id, input.dueOn, actor.accountId);
-        await this.settleIn(unit, actor, pair, correlationId, { except: actor.accountId });
-      } else {
-        const other = side.id === pair.a.id ? pair.b : pair.a;
-        for (const recipient of await unit.adminIds(actor.agencyId))
-          await unit.notifyStaff(actor.agencyId, recipient, 'match.later_requested', {
-            forProfileId: side.id,
-            aboutProfileId: other.id,
-            interestId: pair.interestId,
-          });
-      }
-      return this.read(unit, actor, pair, forProfileId);
-    });
+    void [connectionId, profileId, input, correlationId, forProfileId];
+    throw new AppError(409, 'TAKE_LATER_RETIRED');
   }
 
   /** Takes a side's "take it later" back (waiting, declined or approved), so the side waits for payment again. */
@@ -319,7 +293,7 @@ export class MatchRequestService {
       unit,
       { actor, correlationId, now: this.now, newId: this.newId },
       pair,
-      { note: request.note, story: request.story, fees: [] },
+      { note: request.note, story: request.story },
     );
     await unit.closeMatchRequest(actor.agencyId, request.id, {
       status: 'matched',

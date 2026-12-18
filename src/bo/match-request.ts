@@ -6,9 +6,9 @@ import { localized } from './couple-match.js';
  *
  * Pressing Match on an accepted proposal opens a request with one side per client. Each side is handled by that
  * client's agent (or an admin; the same agent may handle both). A side is ready when:
- *   - nothing before the match is unpaid (no instalment marked before the match, or all of them paid), or
- *   - its agent chose to take the money later (a date and a note) and an admin approved it. An admin choosing it is
- *     approved at once.
+ *   - nothing asked for before the match is unpaid (every ask made before the match was recorded is paid), or
+ *   - a "take it later" asked before 18 December 2026 was approved by an admin. Asking a new one is retired with
+ *     "ask as you go" (docs/features/payment-asks.md): staff simply ask before the match only for what they want then.
  * When both sides are ready the match is recorded automatically. A match is never blocked by money owed after it.
  */
 const fail = (key: string) => ({ error: key });
@@ -61,14 +61,14 @@ export const laterDecisionSchema = z
   });
 export type LaterDecision = z.output<typeof laterDecisionSchema>;
 
-/** One instalment as the dialog shows it. */
+/** One ask as the dialog shows it (an ask is open from the moment it is made, 18 December 2026). */
 export interface SideInstalment {
   id: string;
   name: string;
   amount: number;
   dueOn: string | null;
   beforeMatch: boolean;
-  status: 'not_open' | 'open' | 'claimed' | 'paid';
+  status: 'open' | 'claimed' | 'paid';
   referenceCode: string | null;
 }
 
@@ -85,8 +85,8 @@ export type SideState = 'ready' | 'waiting_payment' | 'later_pending' | 'later_d
 export type ReadyBy = 'nothing_owed' | 'paid' | 'later';
 
 /**
- * How one side stands. `nothing_owed` = no instalment is marked before the match (besides the first, which is the
- * search's own gate); `paid` = every before-match instalment is paid; `later` = an approved "take it later".
+ * How one side stands. `nothing_owed` = nothing was asked for before the match besides the first ask (the search's own
+ * gate); `paid` = every before-match ask is paid; `later` = an approved "take it later" (from before 18 December 2026).
  */
 export function sideState(
   instalments: readonly SideInstalment[],
