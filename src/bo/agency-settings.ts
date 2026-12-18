@@ -11,6 +11,7 @@ import {
   MAX_DAILY_LIMIT,
   MAX_PER_MEMBER_DAILY,
 } from './messaging.js';
+import { normalizeContactNumber } from './phone-number.js';
 
 /**
  * An agency's own settings (21 October 2026), set by its admin. Today: after how many days each kind of
@@ -89,8 +90,26 @@ export type AssignmentSettings = z.output<typeof assignmentSettingsSchema>;
  * Leads (21 November 2026): the addresses of the agency's old website, so a visitor who clicks through from it is
  * counted as coming from the old site even when the link carries no tag. Typed as domains or full addresses; kept
  * as bare hosts without "www.". And how many office hours staff have to call a new enquiry (default 2).
+ *
+ * Talk to us (owner, 19 December 2026): the agency's default adviser number and its website WhatsApp number. These are
+ * private: they are given to a visitor only in the answer that saves their enquiry, never on a public page or in the
+ * public site content. Null when not set (the visitor is then told an adviser will call them).
  */
 export const MAX_OLD_SITE_HOSTS = 5;
+
+/** An agency contact number when saving: an empty box (or null) clears it. */
+const contactNumber = z
+  .string(fail('invalid'))
+  .trim()
+  .max(40, fail('tooLong'))
+  .transform((value, ctx) => {
+    if (value === '') return null;
+    const number = normalizeContactNumber(value);
+    if (!number) ctx.addIssue({ code: 'custom', message: 'invalidPhone' });
+    return number;
+  })
+  .nullable();
+
 export const leadSettingsSchema = z
   .object({
     oldSiteHosts: z
@@ -114,6 +133,10 @@ export const leadSettingsSchema = z
       .min(MIN_FOLLOW_UP_HOURS, fail('outOfRange'))
       .max(MAX_FOLLOW_UP_HOURS, fail('outOfRange'))
       .optional(),
+    /** The number "Talk to an adviser" dials after a visitor's enquiry is saved. */
+    adviserPhone: contactNumber.optional(),
+    /** The number "Talk on WhatsApp" opens after a visitor's enquiry is saved. */
+    whatsappPhone: contactNumber.optional(),
   })
   .strict();
 /** Each part is optional when saving: a part left out keeps what is stored. */
@@ -121,7 +144,13 @@ export type LeadSettingsInput = z.output<typeof leadSettingsSchema>;
 export interface LeadSettings {
   oldSiteHosts: string[];
   followUpHours: number;
+  adviserPhone: string | null;
+  whatsappPhone: string | null;
 }
+
+/** A stored contact number, or null when it is missing or no longer reads as one. */
+const storedNumber = (value: unknown) =>
+  typeof value === 'string' ? normalizeContactNumber(value) : null;
 
 /** Time promises shown to members (spec gap G2): off until the admin switches them on and gives the days. */
 export const MIN_PROMISE_DAYS = 1;
@@ -214,10 +243,9 @@ export function parseSettings(raw: unknown): AgencySettings {
     raw && typeof raw === 'object' && !Array.isArray(raw)
       ? (raw as Record<string, unknown>).leads
       : undefined;
-  const hostsRaw =
-    leadsRaw && typeof leadsRaw === 'object'
-      ? (leadsRaw as Record<string, unknown>).oldSiteHosts
-      : undefined;
+  const leadValues =
+    leadsRaw && typeof leadsRaw === 'object' ? (leadsRaw as Record<string, unknown>) : {};
+  const hostsRaw = leadValues.oldSiteHosts;
   const oldSiteHosts = Array.isArray(hostsRaw)
     ? [
         ...new Set(
@@ -256,7 +284,12 @@ export function parseSettings(raw: unknown): AgencySettings {
       reviewDays: reviewDays.success ? reviewDays.data : DEFAULT_REVIEW_DAYS,
       firstMatchesDays: firstDays.success ? firstDays.data : DEFAULT_FIRST_MATCHES_DAYS,
     },
-    leads: { oldSiteHosts, followUpHours: hours.data ?? DEFAULT_FOLLOW_UP_HOURS },
+    leads: {
+      oldSiteHosts,
+      followUpHours: hours.data ?? DEFAULT_FOLLOW_UP_HOURS,
+      adviserPhone: storedNumber(leadValues.adviserPhone),
+      whatsappPhone: storedNumber(leadValues.whatsappPhone),
+    },
     assignment: { mode: mode.success ? mode.data : DEFAULT_ASSIGNMENT_MODE },
     messaging: {
       enabled: stored2.enabled === true,

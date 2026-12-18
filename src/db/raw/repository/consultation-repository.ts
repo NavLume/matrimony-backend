@@ -1,5 +1,6 @@
 import type { Transaction } from '../../config/database.js';
 import type {
+  ChosenOption,
   Intent,
   HeardFrom,
   LeadMatch,
@@ -48,7 +49,7 @@ export interface NewConsultation {
   country: string | null;
   whatsapp: string | null;
   mode: StartMode;
-  /** A ticket's hash for a proved number; null otherwise. */
+  /** A ticket's hash, so the visitor's browser can take the next step; null when nobody holds one (a registration). */
   ticketHash: string | null;
 }
 
@@ -57,6 +58,7 @@ const STAFF_SELECT = `SELECT l.id, l.kind, l.reference, l.name, l.phone_e164, l.
        l.last_verified_at, l.visits, l.office, l.callback_requested_at, l.call_clicked_at,
        l.assigned_agent_id, ag.display_name AS agent_name, hb.display_name AS handled_by_name, l.handled_at,
        l.intent, l.for_whom, l.heard_from, l.verified_at, l.visit_requested_at, l.visit_time, l.whatsapp_opened_at,
+       l.chosen_option, l.option_chosen_at,
        l.source, l.utm_source, l.utm_medium, l.utm_campaign, l.utm_content, l.referrer_host, l.landing_path,
        l.first_seen_at, l.click_id, l.code_sent_at, l.registration_started_at, l.profile_id, m.member_code,
        l.client_profile_id, l.linked_at, l.link_method, cp.member_code AS client_code,
@@ -139,6 +141,8 @@ const staffLead = (row: Row): StaffLead => ({
   visitRequestedAt: iso(row.visit_requested_at),
   visitTime: text(row.visit_time) as StaffLead['visitTime'],
   whatsappOpenedAt: iso(row.whatsapp_opened_at),
+  chosenOption: text(row.chosen_option) as ChosenOption | null,
+  optionChosenAt: iso(row.option_chosen_at),
   adviser: row.assigned_agent_id
     ? { id: row.assigned_agent_id as string, name: (row.agent_name as string | null) ?? '' }
     : null,
@@ -403,9 +407,10 @@ export class ConsultationRepository {
     callbackRequested: boolean;
     called: boolean;
     visitRequested: boolean;
+    chosenOption: ChosenOption | null;
   } | null> {
     const result = await tx.query(
-      `SELECT id, assigned_agent_id, callback_requested_at, call_clicked_at, visit_requested_at
+      `SELECT id, assigned_agent_id, callback_requested_at, call_clicked_at, visit_requested_at, chosen_option
          FROM matrimony.website_leads
         WHERE agency_id = $1 AND reference = $2 AND ticket_hash = $3
         FOR UPDATE`,
@@ -419,7 +424,29 @@ export class ConsultationRepository {
       callbackRequested: row.callback_requested_at !== null,
       called: row.call_clicked_at !== null,
       visitRequested: row.visit_requested_at !== null,
+      chosenOption: text(row.chosen_option) as ChosenOption | null,
     };
+  }
+
+  /** The option the visitor picked after saving the enquiry (the latest one wins). */
+  async setChosenOption(tx: Transaction, agencyId: string, id: string, option: ChosenOption) {
+    await tx.query(
+      `UPDATE matrimony.website_leads SET chosen_option = $3, option_chosen_at = now()
+        WHERE agency_id = $1 AND id = $2`,
+      [agencyId, id, option],
+    );
+  }
+
+  /**
+   * A new ticket for an open enquiry continued without a proved number. Only while it is still unverified, so an
+   * unproved request never replaces the ticket of a visitor who proved the number (checked here too, in the row).
+   */
+  async setUnverifiedTicket(tx: Transaction, agencyId: string, id: string, ticketHash: string) {
+    await tx.query(
+      `UPDATE matrimony.website_leads SET ticket_hash = $3
+        WHERE agency_id = $1 AND id = $2 AND verified_at IS NULL`,
+      [agencyId, id, ticketHash],
+    );
   }
 
   async markCallback(tx: Transaction, agencyId: string, id: string) {

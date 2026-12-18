@@ -3539,8 +3539,8 @@ paths:
   /api/v1/public/consultations/code:
     post:
       tags: [Consultations]
-      summary: Send a visitor a code before they see an adviser number
-      description: Public, same-origin only. Works whether or not the showcase is on. Same limits as other phone codes. With `name`, the enquiry (and its origin) is saved before the text is sent, so a visitor who never types the code is still a lead staff may call; the open enquiry of the same number is reused. Staff are not told until the number is proved or a call is requested.
+      summary: The Talk to us form - a code when text messages are on, else the enquiry saved at once
+      description: "Public, same-origin only, Cloudflare Turnstile header when the agency uses it (400 `CAPTCHA_FAILED`). Works whether or not the showcase is on. Same limits as other phone codes. No office is asked for; a branch page link may still send `office`. With text messages on (an SMS provider set up): with `name`, the enquiry (and its origin) is saved before the code is sent, so a visitor who never types it is still a lead staff may call (the open enquiry of the same number is reused), and the answer is 202 with no number. Staff are not told until the number is proved or a call is requested. With text messages off (no SMS provider, 19 December 2026), or when the code cannot be sent (`SMS_UNAVAILABLE`, `EMAIL_UNAVAILABLE`, `EMAIL_NOT_CONFIGURED`, `PHONE_COUNTRY_NOT_SUPPORTED`), the enquiry is saved unverified as a call request and the answer is 201 with the same body as /unverified plus `status: saved`: the reference, a ticket and the agency's two numbers from its private settings. Without `name` and with text messages off, 404 `PHONE_NOT_CONFIGURED`. Never cached."
       requestBody:
         required: true
         content:
@@ -3562,22 +3562,34 @@ paths:
                 country: { type: string, pattern: '^[A-Za-z]{2}$', description: 'The country the visitor lives in (two letters, default BD). BD proves the mobile by a text-message code; any other country proves the email by a code, so email is then required.' }
                 whatsapp: { type: string, maxLength: 40, description: 'Optional WhatsApp number (not proved).' }
       responses:
+        '201':
+          description: Text messages are off (or the code could not be sent) - the enquiry was saved unverified. With /unverified and the code check, the only answers that carry the agency's numbers.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ConsultationResult'
+                  - type: object
+                    required: [status]
+                    properties:
+                      status: { type: string, enum: [saved] }
         '202':
-          description: The code was sent.
+          description: The code was sent. No number is given.
           content:
             application/json:
               schema:
                 type: object
+                required: [status]
                 properties:
-                  status: { type: string }
+                  status: { type: string, enum: [code_sent] }
                   resendAfter: { type: integer }
                   expiresIn: { type: integer }
 
   /api/v1/public/consultations:
     post:
       tags: [Consultations]
-      summary: A visitor proves their number and is shown the branch number
-      description: Public, same-origin only. The enquiry and its origin are saved before anything is returned (400 `CODE_INVALID` or `CODE_EXPIRED`). The same number with an open enquiry from the last 90 days continues it (200, same reference). `office` is the index of the agency branch.
+      summary: A visitor proves their number and is given the agency's numbers
+      description: Public, same-origin only. The enquiry and its origin are saved before anything is returned (400 `CODE_INVALID` or `CODE_EXPIRED`). The same number with an open enquiry from the last 90 days continues it (200, same reference). `office` is optional, the index of the agency branch when a branch page link sent one. The numbers are the agency's default adviser and website WhatsApp numbers (agency settings), never a branch's or staff member's. Never cached.
       requestBody:
         required: true
         content:
@@ -3613,8 +3625,8 @@ paths:
   /api/v1/public/consultations/unverified:
     post:
       tags: [Consultations]
-      summary: The code never arrived, keep an unverified call request
-      description: Public, same-origin only, 5 per 10 minutes. The same details without a code. Nothing is returned (no reference, no number); an open enquiry for the number is reused. Staff confirm it on the phone.
+      summary: Keep an enquiry without a proved number and give the agency's numbers
+      description: "Public, same-origin only, 5 per 10 minutes, Cloudflare Turnstile header when the agency uses it (since 19 December 2026, because the answer carries the numbers). The code never arrived (no code? call me): the same details without a code are kept as an unverified call request; staff confirm it on the phone. An open enquiry for the number is reused; `returning` is always false so the answer never says whether the number asked before. The ticket replaces the enquiry's ticket only while it is unverified (a proved visitor's ticket keeps working). Never cached."
       requestBody:
         required: true
         content:
@@ -3635,20 +3647,17 @@ paths:
                 country: { type: string, pattern: '^[A-Za-z]{2}$', description: 'The country the visitor lives in (two letters, default BD). BD proves the mobile by a text-message code; any other country proves the email by a code, so email is then required.' }
                 whatsapp: { type: string, maxLength: 40, description: 'Optional WhatsApp number (not proved).' }
       responses:
-        '202':
-          description: Received.
+        '201':
+          description: Kept. The reference, a ticket for the next step and the agency's two numbers.
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  status: { type: string }
+              schema: { $ref: '#/components/schemas/ConsultationResult' }
 
   /api/v1/public/consultations/{reference}/actions:
     post:
       tags: [Consultations]
-      summary: A verified visitor's next step
-      description: Public, same-origin only. Needs the ticket returned with the enquiry (404 otherwise). `callback` asks to be called, `call` records that they dialled the branch, `visit` asks for an office visit at a part of the day (a request, not an appointment), `whatsapp` records that they opened WhatsApp. `forWhom` may come with any of them. A request already made is not made again.
+      summary: A visitor's next step once the enquiry is saved
+      description: "Public, same-origin only. Needs the ticket returned with the enquiry (404 otherwise), verified or not. The two options shown after saving: `adviser` records that they picked talk to an adviser (the number was dialled on a phone or shown on a computer), `call` that they pressed the number (also picks adviser), `whatsapp` that they opened WhatsApp. The latest option picked is kept on the enquiry (`chosenOption`, with event lead.option_chosen on a change). `callback` (ask to be called) and `visit` (an office visit at a part of the day) come from the earlier flow and are still accepted. `forWhom` may come with any of them. A request already made is not made again."
       parameters:
         - { name: reference, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -3661,7 +3670,7 @@ paths:
               required: [ticket, action]
               properties:
                 ticket: { type: string }
-                action: { type: string, enum: [callback, call, visit, whatsapp] }
+                action: { type: string, enum: [adviser, call, whatsapp, callback, visit] }
                 forWhom: { type: string, enum: [self, child, relative, later] }
                 visitTime: { type: string, enum: [morning, afternoon, any] }
       responses:
@@ -10646,7 +10655,7 @@ components:
         leads:
           type: object
           additionalProperties: false
-          required: [oldSiteHosts, followUpHours]
+          required: [oldSiteHosts, followUpHours, adviserPhone, whatsappPhone]
           description: Always returned in full. When saving, the object and each field are optional; what is left out keeps the stored value.
           properties:
             oldSiteHosts:
@@ -10659,6 +10668,14 @@ components:
               minimum: 1
               maximum: 48
               description: Office hours (10:00 to 20:00 Bangladesh time) staff have to call a new enquiry. Default 2. Past it the agent is reminded; past twice it the admins are told.
+            adviserPhone:
+              type: [string, 'null']
+              maxLength: 40
+              description: "Talk to us (19 December 2026): the default adviser number a visitor dials (phone) or sees (computer) after their enquiry is saved. A Bangladeshi number may be written with its leading 0 (a landline or hotline is fine); abroad needs + and the country code. Stored as E.164. An empty string or null clears it (the site then says an adviser will call). Private: given to visitors only in the answers that save an enquiry, never on a public page or in PublicConfig."
+            whatsappPhone:
+              type: [string, 'null']
+              maxLength: 40
+              description: "Talk to us (19 December 2026): the agency's website WhatsApp number, opened with wa.me and a prefilled message after a visitor's enquiry is saved. Same format and privacy as adviserPhone."
         promises:
           type: object
           additionalProperties: false
@@ -11575,14 +11592,19 @@ components:
         clickId: { type: string, enum: [facebook, google], description: 'The landing address carried fbclid (facebook) or gclid/gbraid/wbraid (google). The id itself is never sent.' }
     ConsultationResult:
       type: object
-      required: [reference, officePhone, ticket, returning, callbackRequested, visitRequested]
+      description: What a visitor gets once their enquiry is saved (proved by a code, or unverified). The only place the agency's two numbers reach the public. Never a branch's or staff member's number.
+      required: [reference, adviserPhone, whatsappPhone, ticket, verified, returning, callbackRequested, visitRequested]
       properties:
         reference: { type: string, description: 'For example 7KQ3-9XAB.' }
-        officePhone:
+        adviserPhone:
           type: [string, 'null']
-          description: The chosen branch number, else the agency number. Never a staff member's.
+          description: The agency's default adviser number (E.164) from its settings; null when not set.
+        whatsappPhone:
+          type: [string, 'null']
+          description: The agency's website WhatsApp number (E.164) from its settings; null when not set.
         ticket: { type: string, description: 'Kept by the browser for the next step.' }
-        returning: { type: boolean }
+        verified: { type: boolean, description: 'The number was proved by a code in this request; false for an enquiry saved unverified.' }
+        returning: { type: boolean, description: 'They had proved this number before (the same enquiry). Always false for an unverified save.' }
         callbackRequested: { type: boolean }
         visitRequested: { type: boolean }
     CampaignLinkKind:
@@ -11731,6 +11753,8 @@ components:
           visitRequestedAt,
           visitTime,
           whatsappOpenedAt,
+          chosenOption,
+          optionChosenAt,
           adviser,
           handledBy,
           handledAt,
@@ -11790,6 +11814,8 @@ components:
             - { type: string, enum: [morning, afternoon, any] }
             - type: 'null'
         whatsappOpenedAt: { type: [string, 'null'], format: date-time }
+        chosenOption: { type: [string, 'null'], enum: [adviser, whatsapp, null], description: 'The option the visitor picked after the enquiry was saved (the latest one); null before they picked.' }
+        optionChosenAt: { type: [string, 'null'], format: date-time }
         adviser:
           anyOf:
             - type: object

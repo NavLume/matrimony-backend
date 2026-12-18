@@ -152,6 +152,7 @@ export const eventSchema = z
       'lead.follow_up_escalated',
       'lead.callback_requested',
       'lead.visit_requested',
+      'lead.option_chosen',
       'lead.updated',
       'lead.assigned',
       'campaign_link.created',

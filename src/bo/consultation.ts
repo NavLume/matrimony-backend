@@ -9,14 +9,17 @@ import { REGISTRATION_LOCALES, type RegistrationInput } from './registration.js'
 import { LEAD_STATUSES } from './showcase.js';
 
 /**
- * Talk to an adviser (21 November 2026, Shammo Bhai's guideline, his prototype and NavLume's lead traceability brief).
+ * Talk to an adviser (21 November 2026, Shammo Bhai's guideline, his prototype and NavLume's lead traceability brief;
+ * reworked by the owner on 19 December 2026).
  *
- * - The public site shows the offices' addresses but no phone number. A visitor chooses what they want (talk on the
- *   phone, visit an office, WhatsApp), leaves a name and a mobile number and proves the number with a text-message
- *   code. Only then are they shown the branch's number (never a staff member's), and they can call, ask to be
- *   called, ask for an office visit at a part of the day, or open WhatsApp with their reference.
- * - When the code never arrives they can still leave a call request: it is kept unverified (no reference shown) and
- *   staff confirm it on the phone.
+ * - The public site shows the offices' addresses but no phone number. A visitor fills in one short form first (name,
+ *   mobile number, optional email and where they heard of the agency; no office question) and the enquiry is saved.
+ * - When text messages are on, the number is proved by a code before the enquiry is confirmed. While they are off
+ *   (no SMS provider yet), or when the text cannot be sent, the form saves the enquiry at once, unverified, as a call
+ *   request; staff confirm it on the phone.
+ * - Only in the answer that saves the enquiry is the visitor given the agency's default adviser number and its website
+ *   WhatsApp number (agency settings, never public), with a reference and a ticket. They then pick "talk to an
+ *   adviser" or "talk on WhatsApp", and the pick is recorded on the enquiry.
  * - An adviser (agent) is still chosen for every enquiry, so someone follows it up; the visitor is not told who.
  * - The lead is saved, with where the visitor came from, before any number is shown, so every digital enquiry
  *   leaves a record even when the person later walks into an office.
@@ -55,9 +58,16 @@ export const HEARD_FROM = [
   'other',
 ] as const;
 export type HeardFrom = (typeof HEARD_FROM)[number];
-/** What a verified visitor does next. */
-export const ACTIONS = ['callback', 'call', 'visit', 'whatsapp'] as const;
+/**
+ * What a visitor does once the enquiry is saved: `adviser` (picked "talk to an adviser": the number was dialled on a
+ * phone or shown on a computer), `call` (pressed the number to dial it), `whatsapp` (opened WhatsApp). `callback` and
+ * `visit` come from the earlier flow and are still accepted.
+ */
+export const ACTIONS = ['callback', 'call', 'visit', 'whatsapp', 'adviser'] as const;
 export type Action = (typeof ACTIONS)[number];
+/** The two options shown after the enquiry is saved; the latest one picked is kept on the enquiry. */
+export const CHOSEN_OPTIONS = ['adviser', 'whatsapp'] as const;
+export type ChosenOption = (typeof CHOSEN_OPTIONS)[number];
 /**
  * How a new enquiry starts: the number proved by a code (it gets a ticket), a call request without a proved number,
  * or only a code asked for (the code may never be typed).
@@ -291,18 +301,30 @@ export function cleanPath(path: string | undefined): string | null {
   return path.split(/[?#]/)[0]!.slice(0, 300) || null;
 }
 
-/** What the visitor sees once their number is proved. No staff member's name or number. */
+/**
+ * What the visitor sees once their enquiry is saved (proved by a code, or unverified while codes are off). No staff
+ * member's name or number: only the agency's own two numbers from its settings.
+ */
 export interface ConsultationResult {
   reference: string;
-  /** The chosen branch's number, else the agency's. */
-  officePhone: string | null;
+  /** The agency's default adviser number (E.164); null when the admin has not set one. */
+  adviserPhone: string | null;
+  /** The agency's website WhatsApp number (E.164); null when the admin has not set one. */
+  whatsappPhone: string | null;
   /** The secret the browser keeps for the next step. Shown once. */
   ticket: string;
-  /** They had asked before with this number: the same enquiry. */
+  /** The number was proved by a code in this request (false: saved unverified, staff confirm it on the phone). */
+  verified: boolean;
+  /** They had proved this number before: the same enquiry. Always false for an unverified save, so it reveals nothing. */
   returning: boolean;
   callbackRequested: boolean;
   visitRequested: boolean;
 }
+
+/** The answer to the form: a code was sent (codes are on), or the enquiry was saved at once (codes are off). */
+export type CodeOutcome =
+  | { status: 'code_sent'; resendAfter?: number; expiresIn?: number }
+  | ({ status: 'saved' } & ConsultationResult);
 
 // ---- staff ------------------------------------------------------------------------------------------
 
@@ -392,6 +414,9 @@ export interface StaffLead {
   visitRequestedAt: string | null;
   visitTime: (typeof VISIT_TIMES)[number] | null;
   whatsappOpenedAt: string | null;
+  /** Which option the visitor picked after saving the enquiry (the latest one), and when. */
+  chosenOption: ChosenOption | null;
+  optionChosenAt: string | null;
   adviser: { id: string; name: string } | null;
   handledBy: string | null;
   handledAt: string | null;

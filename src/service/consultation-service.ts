@@ -8,6 +8,7 @@ import {
   REPEAT_WINDOW_DAYS,
   sourceOf,
   typedReference,
+  type ChosenOption,
   type ConsultationAction,
   type LeadMatch,
   type ConsultationResult,
@@ -49,9 +50,10 @@ export type ConsultationDetails = UnverifiedInput;
  * The rules of "Talk to an adviser" (see bo/consultation.ts). Nothing here sends a text.
  *
  * - A proved number: the enquiry and its origin are saved in the same transaction that chooses the agent who
- *   follows it up, before the branch's number is returned, so no visitor ever sees a number without a record of it.
- * - An unproved number (the code never arrived): the same details are kept as a call request with no reference shown
- *   and no number returned; staff confirm it on the phone.
+ *   follows it up, before the agency's numbers are returned, so no visitor ever sees a number without a record of it.
+ * - An unproved number (text messages off, the code could not be sent, or it never arrived): the same details are kept
+ *   as a call request, unverified, and the same answer is returned (reference, ticket, numbers); staff confirm it on
+ *   the phone.
  * - A code asked for (21 November 2026): the enquiry is saved the moment the visitor asks for the code, so a person
  *   who never types it is still a lead staff may call. Staff are told when it becomes a proved enquiry or a call
  *   request, not for the code alone (the follow-up time limit will catch the ones left there).
@@ -75,7 +77,7 @@ export class ConsultationService {
 
   // ---- the visitor -------------------------------------------------------------------------------
 
-  /** Saves (or continues) the enquiry of a visitor whose number was just proved, and gives the branch's number. */
+  /** Saves (or continues) the enquiry of a visitor whose number was just proved, and gives the agency's numbers. */
   async start(
     agencyId: string,
     input: ConsultationDetails,
@@ -85,7 +87,7 @@ export class ConsultationService {
   ): Promise<ConsultationResult> {
     const ticket = Buffer.from(this.random(32)).toString('base64url');
     return this.db.inTransaction(agencyId, async (unit) => {
-      const { manual, officePhone, officeName, oldSiteHosts } = await this.agency(
+      const { manual, adviserPhone, whatsappPhone, officeName, oldSiteHosts } = await this.agency(
         unit,
         agencyId,
         input.office,
@@ -116,8 +118,10 @@ export class ConsultationService {
         }
         return {
           reference: open.reference,
-          officePhone,
+          adviserPhone,
+          whatsappPhone,
           ticket,
+          verified: true,
           returning: open.verified,
           callbackRequested: open.callbackRequested,
           visitRequested: open.visitRequested,
@@ -137,8 +141,10 @@ export class ConsultationService {
       await unit.appendEvent(this.event(agencyId, null, id, 'lead.created'));
       return {
         reference,
-        officePhone,
+        adviserPhone,
+        whatsappPhone,
         ticket,
+        verified: true,
         returning: false,
         callbackRequested: false,
         visitRequested: false,
@@ -147,30 +153,63 @@ export class ConsultationService {
   }
 
   /**
-   * The code never arrived: keeps a call request with the same details, unverified. Nothing is returned, so the
-   * request reveals nothing (not even whether the number asked before); an open enquiry for the number is reused.
+   * An enquiry without a proved number: the form while text messages are off (or when the code could not be sent),
+   * or "no code? call me" on the code step. It is kept as a call request, unverified, and the visitor gets its
+   * reference, a ticket for the next step and the agency's two numbers (owner, 19 December 2026).
+   *
+   * An open enquiry for the number is reused. The answer never says whether the number asked before (`returning` is
+   * always false). The ticket replaces the enquiry's ticket only while it is unverified: an unproved request must not
+   * take the next step away from a visitor who proved the number (their ticket keeps working; this one then does not).
    */
-  async requestUnverified(agencyId: string, input: ConsultationDetails, ownHost: string | null) {
-    await this.db.inTransaction(agencyId, (unit) =>
-      this.keepCallRequest(unit, agencyId, input, ownHost),
-    );
+  async requestUnverified(
+    agencyId: string,
+    input: ConsultationDetails,
+    ownHost: string | null,
+  ): Promise<ConsultationResult> {
+    const ticket = Buffer.from(this.random(32)).toString('base64url');
+    return this.db.inTransaction(agencyId, async (unit) => {
+      const { adviserPhone, whatsappPhone } = await this.agency(unit, agencyId, undefined);
+      const { reference } = await this.keepCallRequest(
+        unit,
+        agencyId,
+        input,
+        ownHost,
+        hash(ticket),
+      );
+      return {
+        reference,
+        adviserPhone,
+        whatsappPhone,
+        ticket,
+        verified: false,
+        returning: false,
+        callbackRequested: true,
+        visitRequested: false,
+      };
+    });
   }
 
-  /** A call request without a proved number: the open enquiry for the number, or a new one. Returns its id. */
+  /**
+   * A call request without a proved number: the open enquiry for the number, or a new one. With a ticket hash, the
+   * visitor's browser may take the next step on it (an open enquiry only while it is unverified).
+   */
   private async keepCallRequest(
     unit: ConsultationUnit,
     agencyId: string,
     input: ConsultationDetails,
     ownHost: string | null,
-  ): Promise<string> {
+    ticketHash: string | null = null,
+  ): Promise<{ id: string; reference: string }> {
     const open = await unit.openByPhone(agencyId, input.phone, REPEAT_WINDOW_DAYS);
     if (open) {
       await unit.requestAgain(agencyId, open.id);
       if (input.email) await unit.setEmail(agencyId, open.id, input.email);
+      if (ticketHash && !open.verified)
+        await unit.setUnverifiedTicket(agencyId, open.id, ticketHash);
       if (!open.callbackRequested)
         await this.tellStaff(unit, agencyId, open.agentId, 'lead.callback', open.reference);
       await unit.appendEvent(this.event(agencyId, null, open.id, 'lead.callback_requested'));
-      return open.id;
+      return { id: open.id, reference: open.reference };
     }
     const { manual, officeName, oldSiteHosts } = await this.agency(unit, agencyId, input.office);
     const agentId = manual ? null : await unit.chooseAdviser(agencyId);
@@ -179,11 +218,11 @@ export class ConsultationService {
       officeName,
       oldSiteHosts,
       mode: 'callback',
-      ticketHash: null,
+      ticketHash,
     });
     await this.tellStaff(unit, agencyId, agentId, 'lead.callback', reference);
     await unit.appendEvent(this.event(agencyId, null, id, 'lead.created'));
-    return id;
+    return { id, reference };
   }
 
   /**
@@ -193,7 +232,7 @@ export class ConsultationService {
    */
   async registrationStarted(agencyId: string, input: ConsultationDetails, ownHost: string | null) {
     await this.db.inTransaction(agencyId, async (unit) => {
-      const id = await this.keepCallRequest(unit, agencyId, input, ownHost);
+      const { id } = await this.keepCallRequest(unit, agencyId, input, ownHost);
       await unit.markRegistration(agencyId, id);
     });
   }
@@ -224,8 +263,10 @@ export class ConsultationService {
   }
 
   /**
-   * What a verified visitor does next: ask to be called, dial the branch, ask for an office visit at a part of the
-   * day, or open WhatsApp; and, with any of them, who the enquiry is for. A request already made is not made again.
+   * What a visitor does once the enquiry is saved, with the ticket their browser holds: pick "talk to an adviser"
+   * (`adviser`), press the number (`call`) or open WhatsApp (`whatsapp`); the earlier flow's "call me" and visit
+   * requests are still accepted. The option picked (the latest one) is recorded on the enquiry. And, with any of them,
+   * who the enquiry is for. A request already made is not made again.
    */
   async act(agencyId: string, reference: string, input: ConsultationAction) {
     await this.db.inTransaction(agencyId, async (unit) => {
@@ -248,12 +289,29 @@ export class ConsultationService {
           return;
         case 'whatsapp':
           await unit.markWhatsapp(agencyId, lead.id);
+          await this.choose(unit, agencyId, lead, 'whatsapp');
           return;
         case 'call':
           if (!lead.called) await unit.markCalled(agencyId, lead.id);
+          await this.choose(unit, agencyId, lead, 'adviser');
+          return;
+        case 'adviser':
+          await this.choose(unit, agencyId, lead, 'adviser');
           return;
       }
     });
+  }
+
+  /** Records the option the visitor picked; an event only when it is new or changed. */
+  private async choose(
+    unit: ConsultationUnit,
+    agencyId: string,
+    lead: { id: string; chosenOption: ChosenOption | null },
+    option: ChosenOption,
+  ) {
+    if (lead.chosenOption === option) return;
+    await unit.setChosenOption(agencyId, lead.id, option);
+    await unit.appendEvent(this.event(agencyId, null, lead.id, 'lead.option_chosen'));
   }
 
   // ---- staff -------------------------------------------------------------------------------------
@@ -392,7 +450,10 @@ export class ConsultationService {
 
   // ---- helpers -----------------------------------------------------------------------------------
 
-  /** The agency's assignment mode, and the chosen branch's number and name (else the agency's number). */
+  /**
+   * The agency's assignment mode, the chosen branch's name, and its two private numbers for visitors (from the
+   * settings, never from the public site content).
+   */
   private async agency(unit: ConsultationUnit, agencyId: string, office: number | undefined) {
     const agency = await unit.agency(agencyId);
     const config = parsePublicConfig(agency.publicConfig);
@@ -402,7 +463,8 @@ export class ConsultationService {
       manual: settings.assignment.mode === 'manual',
       oldSiteHosts: settings.leads.oldSiteHosts,
       followUpHours: settings.leads.followUpHours,
-      officePhone: branch?.phone ?? config.contact?.phone ?? null,
+      adviserPhone: settings.leads.adviserPhone,
+      whatsappPhone: settings.leads.whatsappPhone,
       officeName: branch ? (branch.name.en ?? branch.name.bn ?? null) : null,
     };
   }

@@ -27,8 +27,10 @@ const profileParams = z.object({ profileId: z.uuid() });
 const referenceParams = z.object({ reference: referenceSchema });
 
 /**
- * Talk to an adviser (see bo/consultation.ts): the visitor's code, enquiry, unverified call request and next step
- * (call, call me, office visit, WhatsApp), and the staff list of enquiries.
+ * Talk to an adviser (see bo/consultation.ts): the visitor's form (a code, or the enquiry saved at once while text
+ * messages are off), the code check, the unverified call request, the next step (talk to an adviser, call, WhatsApp),
+ * and the staff list of enquiries. The agency's two numbers appear only in the answers that save an enquiry, which are
+ * never cached.
  */
 export function registerConsultationController(
   app: FastifyInstance,
@@ -69,19 +71,23 @@ export function registerConsultationController(
 
   // ---- public ----------------------------------------------------------------------------------
 
-  // Tight limits by address, on top of those by number and agency that the code process keeps.
+  // The form. Tight limits by address, on top of those by number and agency that the code process keeps.
+  // 202 code_sent (text messages on), or 201 saved with the reference, ticket and the agency's numbers.
   app.post(
     '/api/v1/public/consultations/code',
     { config: { public: true, rateLimit: { max: 10, timeWindow: 600000 } } },
     async (req, reply) => {
       sameOrigin(req);
       await requireHuman(human, req);
-      const sent = await process.sendCode(
+      const outcome = await process.sendCode(
         { agencyId: req.tenant!.id, agencyName: req.tenant!.name },
         consultationCodeSchema.parse(req.body),
         ownHost(req),
       );
-      return reply.code(202).send({ status: 'code_sent', ...sent });
+      return reply
+        .code(outcome.status === 'saved' ? 201 : 202)
+        .header('cache-control', 'no-store')
+        .send(outcome);
     },
   );
 
@@ -103,18 +109,19 @@ export function registerConsultationController(
   );
 
   // The code never arrived. Stricter limit: nothing proves the number, so it must not become a way to flood staff.
+  // The person check applies too, since the answer carries the agency's numbers (19 December 2026).
   app.post(
     '/api/v1/public/consultations/unverified',
     { config: { public: true, rateLimit: { max: 5, timeWindow: 600000 } } },
     async (req, reply) => {
       sameOrigin(req);
-      // No check here: a call request sends no text or email, so it costs nothing (its own tight limit applies).
-      await service.requestUnverified(
+      await requireHuman(human, req);
+      const result = await service.requestUnverified(
         req.tenant!.id,
         unverifiedInputSchema.parse(req.body),
         ownHost(req),
       );
-      return reply.code(202).send({ status: 'received' });
+      return reply.code(201).header('cache-control', 'no-store').send(result);
     },
   );
 

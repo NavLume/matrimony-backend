@@ -33,6 +33,15 @@ export class SettingsService {
         leads: {
           oldSiteHosts: input.leads?.oldSiteHosts ?? current.leads.oldSiteHosts,
           followUpHours: input.leads?.followUpHours ?? current.leads.followUpHours,
+          // Null clears a number; left out keeps it.
+          adviserPhone:
+            input.leads?.adviserPhone !== undefined
+              ? input.leads.adviserPhone
+              : current.leads.adviserPhone,
+          whatsappPhone:
+            input.leads?.whatsappPhone !== undefined
+              ? input.leads.whatsappPhone
+              : current.leads.whatsappPhone,
         },
         promises: input.promises ?? current.promises,
         trial: input.trial ?? current.trial,

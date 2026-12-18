@@ -45,3 +45,19 @@ export const phoneSchema = z
     }
     return phone;
   });
+
+/**
+ * An agency's own contact number as its admin types it (the default adviser line, the website WhatsApp number). Unlike
+ * a member's number it may be a landline or a hotline (`02-5555555`, `09612-345678`), so any Bangladeshi number written
+ * with its leading 0 is accepted; a number abroad needs its `+` and country code. Kept as E.164.
+ */
+export function normalizeContactNumber(input: string): string | null {
+  const typed = asciiDigits(input).replace(/[\s().-]/g, '');
+  let e164: string;
+  if (typed.startsWith('+')) e164 = typed;
+  else if (typed.startsWith('00')) e164 = `+${typed.slice(2)}`;
+  else if (/^880[1-9][0-9]{6,11}$/.test(typed)) e164 = `+${typed}`;
+  else if (/^0[1-9][0-9]{6,11}$/.test(typed)) e164 = `+880${typed.slice(1)}`;
+  else return null;
+  return /^\+[1-9][0-9]{7,14}$/.test(e164) ? e164 : null;
+}

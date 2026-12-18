@@ -93,11 +93,42 @@ void test('the old site addresses are an optional admin setting, kept as bare ho
     { oldSiteHosts: ['msbd.com', 'blog.msbd.com'] },
   );
   assert.throws(() => settingsInputSchema.parse({ ...base, leads: { oldSiteHosts: ['nope'] } }));
-  assert.deepEqual(parseSettings({}).leads, { oldSiteHosts: [], followUpHours: 2 });
+  assert.deepEqual(parseSettings({}).leads, {
+    oldSiteHosts: [],
+    followUpHours: 2,
+    adviserPhone: null,
+    whatsappPhone: null,
+  });
   assert.deepEqual(parseSettings({ leads: { oldSiteHosts: ['msbd.com', 7, 'x'] } }).leads, {
     oldSiteHosts: ['msbd.com'],
     followUpHours: 2,
+    adviserPhone: null,
+    whatsappPhone: null,
   });
+});
+
+void test('the adviser and WhatsApp numbers are admin settings: a hotline or landline is fine, empty clears', () => {
+  const base = {
+    attention: { reviewDays: 2, unansweredDays: 5, noCandidatesDays: 3, noMeetingDays: 7 },
+    messaging: { enabled: false, perMemberDaily: 3, dailyLimit: 100 },
+    assignment: { mode: 'automatic' },
+  };
+  const leads = (value: object) => settingsInputSchema.parse({ ...base, leads: value }).leads;
+  assert.deepEqual(leads({ adviserPhone: '09612-345678', whatsappPhone: '01712 345678' }), {
+    adviserPhone: '+8809612345678',
+    whatsappPhone: '+8801712345678',
+  });
+  assert.equal(leads({ adviserPhone: '02-5555555' })?.adviserPhone, '+88025555555');
+  assert.equal(leads({ whatsappPhone: '+44 7700 900123' })?.whatsappPhone, '+447700900123');
+  assert.equal(leads({ adviserPhone: '' })?.adviserPhone, null, 'an empty box clears it');
+  assert.equal(leads({ adviserPhone: null })?.adviserPhone, null);
+  assert.equal(leads({})?.adviserPhone, undefined, 'left out keeps what is stored');
+  assert.throws(() => leads({ adviserPhone: 'call us' }));
+  assert.throws(() => leads({ whatsappPhone: '12345' }));
+  // Read leniently: a stored value that no longer reads as a number is no number.
+  const stored = parseSettings({ leads: { adviserPhone: '+8809612345678', whatsappPhone: 42 } });
+  assert.equal(stored.leads.adviserPhone, '+8809612345678');
+  assert.equal(stored.leads.whatsappPhone, null);
 });
 
 void test('only the referrer host and the path without its query are kept', () => {
@@ -137,6 +168,7 @@ interface Row extends NewConsultation {
   called: boolean;
   visit: string | null;
   whatsappOpened: boolean;
+  chosen: string | null;
   forWhom: string | null;
   status: string;
   client?: { profileId: string; method: 'auto' | 'staff' } | null;
@@ -156,7 +188,17 @@ interface Client {
   phones: string[];
 }
 
-function setup(opts: { mode?: 'automatic' | 'manual'; agents?: string[]; now?: () => Date } = {}) {
+const NUMBERS = { adviserPhone: '+8809612345678', whatsappPhone: '+8801711111111' };
+
+function setup(
+  opts: {
+    mode?: 'automatic' | 'manual';
+    agents?: string[];
+    now?: () => Date;
+    /** The agency's lead settings beyond the old-site address (the two numbers by default). */
+    leads?: object;
+  } = {},
+) {
   const state = {
     rows: [] as Row[],
     notes: [] as { to: string; template: string; reference: string }[],
@@ -177,7 +219,7 @@ function setup(opts: { mode?: 'automatic' | 'manual'; agents?: string[]; now?: (
       },
       settings: {
         assignment: { mode: opts.mode ?? 'automatic' },
-        leads: { oldSiteHosts: ['msbd-old.test'] },
+        leads: { oldSiteHosts: ['msbd-old.test'], ...(opts.leads ?? NUMBERS) },
       },
     }),
     profileOfRef: async () => null,
@@ -218,6 +260,7 @@ function setup(opts: { mode?: 'automatic' | 'manual'; agents?: string[]; now?: (
         called: false,
         visit: null,
         whatsappOpened: false,
+        chosen: null,
         forWhom: null,
         status: 'new',
       });
@@ -234,6 +277,11 @@ function setup(opts: { mode?: 'automatic' | 'manual'; agents?: string[]; now?: (
       row(id).callback = true;
     },
     markCodeSent: async (_a: string, id: string) => void row(id).codeSent++,
+    setUnverifiedTicket: async (_a: string, id: string, ticketHash: string) => {
+      if (!row(id).verified) row(id).ticketHash = ticketHash;
+    },
+    setChosenOption: async (_a: string, id: string, option: string) =>
+      void (row(id).chosen = option),
     markRegistration: async (_a: string, id: string) =>
       void (row(id).registration ??= new Date('2026-11-28T05:00:00Z')),
     setEmail: async (_a: string, id: string, email: string) => void (row(id).email = email),
@@ -269,6 +317,7 @@ function setup(opts: { mode?: 'automatic' | 'manual'; agents?: string[]; now?: (
             callbackRequested: found.callback,
             called: found.called,
             visitRequested: found.visit !== null,
+            chosenOption: found.chosen,
           }
         : null;
     },
@@ -352,7 +401,7 @@ const input = {
   origin: { utmSource: 'qr', utmCampaign: 'lalmatia' },
 };
 
-void test('a new enquiry is saved with its origin before the branch number is shown, and its agent is told', async () => {
+void test('a new enquiry is saved with its origin before the numbers are shown, and its agent is told', async () => {
   const { state, service } = setup();
   const result = await service.start(AGENCY, { ...input, office: 1 }, 'msbd.test');
   assert.equal(state.rows.length, 1);
@@ -363,19 +412,35 @@ void test('a new enquiry is saved with its origin before the branch number is sh
   assert.equal(state.rows[0]!.agentId, AGENT);
   assert.notEqual(state.rows[0]!.ticketHash, result.ticket, 'only a hash of the ticket is stored');
   assert.equal(
-    result.officePhone,
-    '+880 2 4444 4444',
-    'the chosen branch number, else the agency number',
+    result.adviserPhone,
+    NUMBERS.adviserPhone,
+    'the default adviser number, not the branch line',
   );
+  assert.equal(result.whatsappPhone, NUMBERS.whatsappPhone);
+  assert.equal(result.verified, true);
   assert.equal('adviser' in result, false, 'no staff member is named to the visitor');
   assert.equal(result.returning, false);
   assert.deepEqual(state.notes, [{ to: AGENT, template: 'lead.new', reference: result.reference }]);
   assert.equal(state.events[0]!.type, 'lead.created');
 });
 
-void test('without a branch the agency number is given', async () => {
-  const { service } = setup();
-  assert.equal((await service.start(AGENCY, input, null)).officePhone, '+880 2 5555 5555');
+void test('the numbers come only from the settings: the public contact and branch numbers are never given', async () => {
+  const { service } = setup({ leads: {} });
+  const result = await service.start(AGENCY, { ...input, office: 1 }, null);
+  assert.equal(
+    result.adviserPhone,
+    null,
+    'not set: no number (the site says an adviser will call)',
+  );
+  assert.equal(result.whatsappPhone, null);
+  assert.doesNotMatch(JSON.stringify(result), /5555|4444/);
+  const unverified = await service.requestUnverified(
+    AGENCY,
+    { ...input, phone: '+8801812345678' },
+    null,
+  );
+  assert.equal(unverified.adviserPhone, null);
+  assert.equal(unverified.whatsappPhone, null);
 });
 
 void test('the same number again continues the same enquiry and keeps where it first came from', async () => {
@@ -414,21 +479,60 @@ void test('a manual agency gives no agent and tells the admins', async () => {
   );
 });
 
-void test('when the code never arrives the request is kept unverified, as a call request, with no ticket', async () => {
+void test('an unverified enquiry is kept as a call request and answers with its reference, a ticket and the numbers', async () => {
   const { state, service } = setup();
-  await service.requestUnverified(AGENCY, { ...input, office: 0 }, null);
+  const result = await service.requestUnverified(AGENCY, input, null);
   assert.equal(state.rows.length, 1);
-  assert.equal(state.rows[0]!.ticketHash, null);
+  assert.equal(state.rows[0]!.office, null, 'no office is needed');
+  assert.equal(state.rows[0]!.verified, false);
   assert.equal(state.rows[0]!.callback, true);
   assert.equal(state.rows[0]!.source, 'qr');
   assert.equal(state.notes[0]!.template, 'lead.callback');
-  // The same number asking again only adds a visit; proving it later continues the same enquiry.
-  await service.requestUnverified(AGENCY, input, null);
+  assert.equal(result.reference, state.rows[0]!.reference);
+  assert.equal(result.verified, false);
+  assert.equal(result.returning, false);
+  assert.deepEqual(
+    [result.adviserPhone, result.whatsappPhone],
+    [NUMBERS.adviserPhone, NUMBERS.whatsappPhone],
+  );
+  assert.ok(
+    state.rows[0]!.ticketHash && state.rows[0]!.ticketHash !== result.ticket,
+    'only a hash is kept',
+  );
+  // The ticket works for the next step.
+  await service.act(AGENCY, result.reference, { ticket: result.ticket, action: 'whatsapp' });
+  assert.equal(state.rows[0]!.chosen, 'whatsapp');
+  // The same number asking again only adds a visit, says nothing about the earlier one, and gets a working ticket.
+  const again = await service.requestUnverified(AGENCY, input, null);
   assert.equal(state.rows.length, 1);
   assert.equal(state.notes.length, 1);
+  assert.equal(again.returning, false);
+  assert.equal(again.reference, result.reference);
+  await service.act(AGENCY, again.reference, { ticket: again.ticket, action: 'adviser' });
+  assert.equal(state.rows[0]!.chosen, 'adviser');
+  // Proving it later continues the same enquiry.
   const proved = await service.start(AGENCY, input, null);
   assert.equal(proved.reference, state.rows[0]!.reference);
   assert.equal(proved.callbackRequested, true);
+});
+
+void test('a branch page may still attach its office silently', async () => {
+  const { state, service } = setup();
+  await service.requestUnverified(AGENCY, { ...input, office: 1 }, null);
+  assert.equal(state.rows[0]!.office, 'Gulshan');
+});
+
+void test('an unproved request never takes the ticket of a visitor who proved the number', async () => {
+  const { state, service } = setup();
+  const proved = await service.start(AGENCY, input, null);
+  const stranger = await service.requestUnverified(AGENCY, input, null);
+  assert.equal(stranger.returning, false, 'nothing says the number asked before');
+  await assert.rejects(
+    service.act(AGENCY, stranger.reference, { ticket: stranger.ticket, action: 'adviser' }),
+    (e: AppError) => e.status === 404,
+  );
+  await service.act(AGENCY, proved.reference, { ticket: proved.ticket, action: 'adviser' });
+  assert.equal(state.rows[0]!.chosen, 'adviser');
 });
 
 void test('a registration by email is kept as a call request marked as coming from the form, once per number', async () => {
@@ -535,6 +639,10 @@ void test('the code request saves the lead only with a name, and before the text
     {
       start: async () => ({}) as never,
       codeAsked: async (_a, details) => void calls.push(`save:${details.name}`),
+      requestUnverified: async () => {
+        calls.push('unverified');
+        return {} as never;
+      },
     },
     {
       sendLeadCode: async () => {
@@ -565,6 +673,108 @@ void test('the code request saves the lead only with a name, and before the text
   assert.deepEqual(calls, ['send'], 'no name (an older page): only the code');
 });
 
+const savedResult = {
+  reference: '7KQ3-9XAB',
+  adviserPhone: NUMBERS.adviserPhone,
+  whatsappPhone: NUMBERS.whatsappPhone,
+  ticket: 't'.repeat(43),
+  verified: false,
+  returning: false,
+  callbackRequested: true,
+  visitRequested: false,
+};
+
+void test('with text messages off the form saves the enquiry at once and answers with the numbers, no code', async () => {
+  const calls: string[] = [];
+  const process = new ConsultationProcess(
+    {
+      start: async () => ({}) as never,
+      codeAsked: async () => void calls.push('codeAsked'),
+      requestUnverified: async (_a, details) => {
+        calls.push(`unverified:${details.name}:${details.heardFrom}`);
+        return savedResult;
+      },
+    },
+    undefined,
+    { send: async () => (calls.push('email'), {}) as never, check: async () => undefined },
+  );
+  const context = { agencyId: AGENCY, agencyName: 'MSBD' };
+  const outcome = await process.sendCode(
+    context,
+    consultationCodeSchema.parse({ ...input, heardFrom: 'friend', locale: 'bn' }),
+    null,
+  );
+  assert.deepEqual(outcome, { status: 'saved', ...savedResult });
+  assert.deepEqual(calls, ['unverified:Rahima:friend'], 'no code is sent, the lead is saved once');
+  // A visitor abroad is not sent an email code either while codes are off.
+  calls.length = 0;
+  const abroad = await process.sendCode(
+    context,
+    consultationCodeSchema.parse({
+      ...input,
+      phone: '+447700900123',
+      country: 'GB',
+      email: 'a@example.com',
+      locale: 'en',
+    }),
+    null,
+  );
+  assert.equal(abroad.status, 'saved');
+  assert.deepEqual(calls, ['unverified:Rahima:undefined']);
+  // Without a name (an older page) nothing can be saved.
+  await assert.rejects(
+    process.sendCode(
+      context,
+      consultationCodeSchema.parse({ phone: '01712345678', locale: 'en' }),
+      null,
+    ),
+    (e: AppError) => e.code === 'PHONE_NOT_CONFIGURED',
+  );
+});
+
+void test('with text messages on the code is sent; a text that cannot go saves the enquiry unverified instead', async () => {
+  const calls: string[] = [];
+  let failure: AppError | null = null;
+  const process = new ConsultationProcess(
+    {
+      start: async () => ({}) as never,
+      codeAsked: async () => void calls.push('codeAsked'),
+      requestUnverified: async () => (calls.push('unverified'), savedResult),
+    },
+    {
+      sendLeadCode: async () => {
+        calls.push('send');
+        if (failure) throw failure;
+        return { resendAfter: 60, expiresIn: 300 };
+      },
+      checkLeadCode: async () => undefined as never,
+    },
+  );
+  const context = { agencyId: AGENCY, agencyName: 'MSBD' };
+  const form = consultationCodeSchema.parse({ ...input, locale: 'bn' });
+  assert.deepEqual(await process.sendCode(context, form, null), {
+    status: 'code_sent',
+    resendAfter: 60,
+    expiresIn: 300,
+  });
+  assert.deepEqual(calls, ['codeAsked', 'send'], 'no number is given before the code is typed');
+  calls.length = 0;
+  failure = new AppError(502, 'SMS_UNAVAILABLE');
+  assert.deepEqual(await process.sendCode(context, form, null), {
+    status: 'saved',
+    ...savedResult,
+  });
+  assert.deepEqual(calls, ['codeAsked', 'send', 'unverified']);
+  // Too many codes is the visitor's to wait out, not a reason to skip the check.
+  calls.length = 0;
+  failure = new AppError(429, 'CODE_RATE_LIMITED');
+  await assert.rejects(
+    process.sendCode(context, form, null),
+    (e: AppError) => e.code === 'CODE_RATE_LIMITED',
+  );
+  assert.deepEqual(calls, ['codeAsked', 'send']);
+});
+
 void test('next steps need the ticket: call me and visit tell the agent once, who-for is saved', async () => {
   const { state, service } = setup();
   const result = await service.start(AGENCY, input, null);
@@ -588,7 +798,38 @@ void test('next steps need the ticket: call me and visit tell the agent once, wh
   assert.equal(state.notes.filter((x) => x.template === 'lead.callback').length, 2);
   assert.deepEqual(
     state.events.map((e) => e.type),
-    ['lead.created', 'lead.callback_requested', 'lead.visit_requested'],
+    [
+      'lead.created',
+      'lead.callback_requested',
+      'lead.visit_requested',
+      'lead.option_chosen',
+      'lead.option_chosen',
+    ],
+  );
+});
+
+void test('the option picked after saving is recorded on the enquiry, the latest one, with an event only on a change', async () => {
+  const { state, service } = setup();
+  const result = await service.requestUnverified(AGENCY, input, null);
+  const act = (action: 'adviser' | 'call' | 'whatsapp') =>
+    service.act(AGENCY, result.reference, { ticket: result.ticket, action });
+  await act('adviser');
+  assert.equal(state.rows[0]!.chosen, 'adviser');
+  assert.equal(state.rows[0]!.called, false, 'showing the number is not dialling it');
+  await act('call');
+  assert.equal(state.rows[0]!.chosen, 'adviser');
+  assert.equal(state.rows[0]!.called, true);
+  await act('whatsapp');
+  assert.equal(state.rows[0]!.chosen, 'whatsapp');
+  assert.equal(state.rows[0]!.whatsappOpened, true);
+  assert.deepEqual(
+    state.events.filter((e) => e.type === 'lead.option_chosen').length,
+    2,
+    'adviser, then whatsapp; pressing call after adviser is no change',
+  );
+  assert.equal(
+    consultationActionSchema.parse({ ticket: 'a'.repeat(43), action: 'adviser' }).action,
+    'adviser',
   );
 });
 
@@ -832,7 +1073,11 @@ void test('an email is optional on every path, kept when given, and updated by a
 void test('the code is checked before anything is saved', async () => {
   const calls: string[] = [];
   const process = new ConsultationProcess(
-    { start: async () => (calls.push('start'), {}) as never, codeAsked: async () => undefined },
+    {
+      start: async () => (calls.push('start'), {}) as never,
+      codeAsked: async () => undefined,
+      requestUnverified: async () => (calls.push('unverified'), {}) as never,
+    },
     {
       sendLeadCode: async () => ({}) as never,
       checkLeadCode: async () => {
