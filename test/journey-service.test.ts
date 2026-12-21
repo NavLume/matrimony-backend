@@ -71,6 +71,7 @@ function setup() {
       paidBefore: 2500,
       paidAfter: 0,
       pendingPayment: false,
+      openBefore: 0,
       hasPublishedFile: false,
       fileStatus: null,
       hasPublishedPhoto: false,

@@ -586,6 +586,33 @@ paths:
               schema: { $ref: '#/components/schemas/VerificationState' }
         '404': { description: Nothing is waiting (`VERIFICATION_NOT_FOUND`). }
 
+  /api/v1/me/verification/extras:
+    put:
+      tags: [Verification]
+      summary: Add another document to my waiting request
+      description: |
+        Adds a passport, birth certificate or driving licence to the waiting request, each kind once (so at most
+        three). The body is the file itself (PDF, JPEG or PNG, up to 5 MB) and `X-Document-Type` says which. The
+        NID stays the request itself. 409 `VERIFICATION_NOT_PENDING` when nothing waits, `DOCUMENT_ALREADY_SENT`
+        for a kind already sent; 422 `DOCUMENT_INVALID`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: X-Document-Type, in: header, required: true, schema: { $ref: '#/components/schemas/ExtraDocumentType' } }
+      requestBody:
+        required: true
+        content:
+          application/pdf: { schema: { type: string, format: binary } }
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+      responses:
+        '200':
+          description: The state, with the document listed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationState' }
+        '413': { description: The file is too large. }
+
   /api/v1/staff/verifications:
     get:
       tags: [Verification]
@@ -665,6 +692,52 @@ paths:
         - bearerAuth: []
       parameters:
         - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+
+  /api/v1/staff/clients/{profileId}/verification/extras:
+    put:
+      tags: [Verification]
+      summary: Add another document to a client's waiting request (staff)
+      description: |
+        Adds a passport, birth certificate or driving licence to the waiting request, each kind once (so at most
+        three). The body is the file itself (PDF, JPEG or PNG, up to 5 MB) and `X-Document-Type` says which. The
+        NID stays the request itself. 409 `VERIFICATION_NOT_PENDING` when nothing waits, `DOCUMENT_ALREADY_SENT`
+        for a kind already sent; 422 `DOCUMENT_INVALID`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Document-Type, in: header, required: true, schema: { $ref: '#/components/schemas/ExtraDocumentType' } }
+      requestBody:
+        required: true
+        content:
+          application/pdf: { schema: { type: string, format: binary } }
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+      responses:
+        '200':
+          description: The state, with the document listed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationState' }
+        '413': { description: The file is too large. }
+
+  /api/v1/staff/clients/{profileId}/verification/extras/{docType}/document:
+    get:
+      tags: [Verification]
+      summary: Open an extra document of the waiting request (staff)
+      description: Opening it is recorded in the event log. 404 `VERIFICATION_NOT_FOUND` when there is none or the request is decided.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: docType, in: path, required: true, schema: { $ref: '#/components/schemas/ExtraDocumentType' } }
       responses:
         '200':
           description: The file.
@@ -9406,6 +9479,10 @@ components:
     DocumentType:
       type: string
       enum: [nid, passport, birth_certificate, driving_license]
+    ExtraDocumentType:
+      type: string
+      description: A document that may be added beside the main one, each kind once.
+      enum: [passport, birth_certificate, driving_license]
     VerificationState:
       type: object
       additionalProperties: false
@@ -9427,7 +9504,7 @@ components:
           anyOf:
             - type: object
               additionalProperties: false
-              required: [id, docType, status, submittedAt, decidedAt, note, hasFile]
+              required: [id, docType, status, submittedAt, decidedAt, note, hasFile, extras]
               properties:
                 id: { type: string, format: uuid }
                 docType: { $ref: '#/components/schemas/DocumentType' }
@@ -9436,6 +9513,17 @@ components:
                 decidedAt: { type: [string, 'null'], format: date-time }
                 note: { type: [string, 'null'] }
                 hasFile: { type: boolean }
+                extras:
+                  type: array
+                  description: Other documents sent with it, oldest first. Their files go with the main one.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [docType, submittedAt, hasFile]
+                    properties:
+                      docType: { $ref: '#/components/schemas/ExtraDocumentType' }
+                      submittedAt: { type: string, format: date-time }
+                      hasFile: { type: boolean }
             - type: 'null'
     VerificationWaiting:
       type: object

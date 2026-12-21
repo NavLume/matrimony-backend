@@ -246,6 +246,7 @@ export class JourneyRepository {
       paidBefore: Number(row.paid_before),
       paidAfter: Number(row.paid_after),
       pendingPayment: row.pending_payment === true,
+      openBefore: Number(row.open_before ?? 0),
       hasPublishedFile: row.has_published_file === true,
       fileStatus: row.file_status,
       hasPublishedPhoto: row.has_published_photo === true,

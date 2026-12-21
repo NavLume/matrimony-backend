@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import type { WorkflowEvent } from '../src/bo/event.js';
 import { rejectInputSchema } from '../src/bo/verification.js';
 import type {
+  StoredExtra,
   StoredRequest,
   VerificationProfile,
 } from '../src/db/raw/repository/verification-repository.js';
@@ -49,6 +50,7 @@ function setup(profile: Partial<VerificationProfile> = {}) {
       ...profile,
     } as VerificationProfile,
     requests: [] as StoredRequest[],
+    extras: [] as (StoredExtra & { verificationId: string })[],
     events: [] as WorkflowEvent[],
     told: [] as string[],
   };
@@ -57,7 +59,45 @@ function setup(profile: Partial<VerificationProfile> = {}) {
     profileById: async (_a: string, id: string) => (id === CLIENT ? state.profile : null),
     ownProfile: async (_a: string, account: string) =>
       account === state.profile.ownerAccountId ? state.profile : null,
-    latest: async () => state.requests.at(-1) ?? null,
+    latest: async () => {
+      const last = state.requests.at(-1);
+      if (!last) return null;
+      const mine = state.extras.filter((x) => x.verificationId === last.row.id);
+      return {
+        ...last,
+        row: {
+          ...last.row,
+          extras: mine.map((x) => ({
+            docType: x.docType,
+            submittedAt: x.submittedAt,
+            hasFile: last.row.status === 'pending' && !x.fileRemoved,
+          })),
+        },
+        extraKeys: mine.filter((x) => !x.fileRemoved).map((x) => x.fileKey),
+      };
+    },
+    extras: async (_a: string, id: string) => state.extras.filter((x) => x.verificationId === id),
+    insertExtra: async (
+      _a: string,
+      x: { verificationId: string; docType: never; key: string; mime: never },
+    ) => {
+      if (
+        state.extras.some((e) => e.verificationId === x.verificationId && e.docType === x.docType)
+      )
+        return false;
+      state.extras.push({
+        verificationId: x.verificationId,
+        docType: x.docType,
+        fileKey: x.key,
+        mime: x.mime,
+        fileRemoved: false,
+        submittedAt: '2026-10-20T10:01:00.000Z',
+      });
+      return true;
+    },
+    markExtrasRemoved: async (_a: string, id: string) => {
+      for (const x of state.extras) if (x.verificationId === id) x.fileRemoved = true;
+    },
     insert: async (
       _a: string,
       r: { id: string; docType: never; key: string; submittedBy: string },
@@ -71,11 +111,13 @@ function setup(profile: Partial<VerificationProfile> = {}) {
           decidedAt: null,
           note: null,
           hasFile: true,
+          extras: [],
         },
         fileKey: r.key,
         profileId: CLIENT,
         submittedBy: r.submittedBy,
         fileRemoved: false,
+        extraKeys: [],
       });
     },
     mimeOf: async () => 'image/png' as const,
@@ -181,7 +223,8 @@ await test('a member sends only an NID; staff may send another document for a cl
   for (const docType of ['passport', 'birth_certificate', 'driving_license'] as const) {
     const { service, files } = setup();
     await assert.rejects(
-      () => service.submit(actor('member', MEMBER), { kind: 'own' }, docType, pic, 'image/png', 'r'),
+      () =>
+        service.submit(actor('member', MEMBER), { kind: 'own' }, docType, pic, 'image/png', 'r'),
       code(422, 'NID_REQUIRED'),
     );
     assert.equal(files.size, 0);
@@ -209,8 +252,7 @@ await test('only one request waits at a time, and a verified profile cannot send
   const { service } = setup();
   await service.submit(actor('member', MEMBER), { kind: 'own' }, 'nid', pic, 'image/png', 'r');
   await assert.rejects(
-    () =>
-      service.submit(actor('member', MEMBER), { kind: 'own' }, 'nid', pic, 'image/png', 'r'),
+    () => service.submit(actor('member', MEMBER), { kind: 'own' }, 'nid', pic, 'image/png', 'r'),
     code(409, 'VERIFICATION_PENDING'),
   );
   const verified = setup({ verifiedAt: '2026-10-01T00:00:00.000Z' });
@@ -388,5 +430,65 @@ await test('staff can add a check to a verified profile later, and cannot on one
   await assert.rejects(
     () => verified.service.updateChecks(actor('member', MEMBER), CLIENT, ['photo'], 'r'),
     code(403, 'ROLE_FORBIDDEN'),
+  );
+});
+
+await test('extra documents: added to a waiting NID request, each kind once, never the NID or with nothing waiting', async () => {
+  const { service, state, files } = setup();
+  const member = actor('member', MEMBER);
+  await assert.rejects(
+    () => service.addExtra(member, { kind: 'own' }, 'passport', pic, 'image/png', 'r'),
+    code(409, 'VERIFICATION_NOT_PENDING'),
+  );
+  assert.equal(files.size, 0);
+  await service.submit(member, { kind: 'own' }, 'nid', pic, 'image/png', 'r');
+  const after = await service.addExtra(member, { kind: 'own' }, 'passport', pic, 'image/png', 'r');
+  assert.deepEqual(
+    after.request?.extras.map((x) => [x.docType, x.hasFile]),
+    [['passport', true]],
+  );
+  assert.equal(state.events.at(-1)?.type, 'verification.extra_added');
+  await assert.rejects(
+    () => service.addExtra(member, { kind: 'own' }, 'passport', pic, 'image/png', 'r'),
+    code(409, 'DOCUMENT_ALREADY_SENT'),
+  );
+  await assert.rejects(
+    () =>
+      service.addExtra(
+        member,
+        { kind: 'own' },
+        'birth_certificate',
+        Buffer.from('MZ'),
+        'image/png',
+        'r',
+      ),
+    code(422, 'DOCUMENT_INVALID'),
+  );
+  await service.addExtra(member, { kind: 'own' }, 'birth_certificate', pic, 'image/png', 'r');
+  await service.addExtra(member, { kind: 'own' }, 'driving_license', pic, 'image/png', 'r');
+  assert.equal(files.size, 4);
+});
+
+await test('extra documents: staff open them, and they are deleted with the request at the decision', async () => {
+  const { service, files } = setup();
+  const member = actor('member', MEMBER);
+  await service.submit(member, { kind: 'own' }, 'nid', pic, 'image/png', 'r');
+  await service.addExtra(member, { kind: 'own' }, 'passport', pic, 'image/png', 'r');
+  const opened = await service.extraFile(actor('agent', SALMA), CLIENT, 'passport', 'r');
+  assert.equal(opened.mime, 'image/png');
+  await assert.rejects(
+    () => service.extraFile(actor('agent', SALMA), CLIENT, 'driving_license', 'r'),
+    code(404, 'VERIFICATION_NOT_FOUND'),
+  );
+  await assert.rejects(
+    () => service.extraFile(actor('agent', KAMAL), CLIENT, 'passport', 'r'),
+    code(404, 'PROFILE_NOT_FOUND'),
+  );
+  await service.approve(actor('agent', SALMA), CLIENT, [], 'r');
+  assert.equal(files.size, 0);
+  const state = await service.state(member, { kind: 'own' });
+  assert.deepEqual(
+    state.request?.extras.map((x) => x.hasFile),
+    [false],
   );
 });

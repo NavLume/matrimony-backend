@@ -113,6 +113,7 @@ export const eventSchema = z
       'verification.revoked',
       'verification.checks_changed',
       'verification.file_viewed',
+      'verification.extra_added',
       'meeting.scheduled',
       'meeting.changed',
       'meeting.confirmed',

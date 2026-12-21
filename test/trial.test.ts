@@ -164,6 +164,7 @@ const facts = (more: Partial<JourneyStateFacts> = {}): JourneyStateFacts => ({
   paidBefore: 0,
   paidAfter: 0,
   pendingPayment: false,
+  openBefore: 0,
   hasPublishedFile: false,
   fileStatus: null,
   hasPublishedPhoto: true,

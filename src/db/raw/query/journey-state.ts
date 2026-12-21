@@ -35,6 +35,9 @@ export const journeyStateQuery = `WITH profile AS (${profileQueries.byId}),
            JOIN matrimony.payment_claims c ON (c.agency_id, c.request_id) = (r.agency_id, r.id)
            WHERE r.agency_id = $1 AND r.profile_id = $2 AND r.stage = 'registration'
              AND r.status = 'claimed' AND c.status = 'pending') AS pending_payment,
+         COALESCE((SELECT sum(r.amount) FROM matrimony.payment_requests r
+           WHERE r.agency_id = $1 AND r.profile_id = $2 AND r.stage = 'registration'
+             AND r.status = 'open'), 0) AS open_before,
          EXISTS (SELECT 1 FROM matrimony.profile_cvs c
            WHERE c.agency_id = $1 AND c.profile_id = $2 AND c.status = 'published') AS has_published_file,
          (SELECT c.status FROM matrimony.profile_cvs c

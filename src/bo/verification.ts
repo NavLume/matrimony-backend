@@ -21,6 +21,13 @@ export const documentTypeSchema = z.enum(DOCUMENT_TYPES, fail('invalidOption'));
  * for staff, who send one for a client who has no NID; sending it is the agent's or admin's waiver.
  */
 export const MEMBER_DOCUMENT_TYPES: readonly DocumentType[] = ['nid'];
+/**
+ * Documents that may be added beside the main one while a request waits (owner, 21 December 2026): the NID
+ * stays required, and a passport, birth certificate and driving licence may come with it, each once.
+ */
+export const EXTRA_DOCUMENT_TYPES = ['passport', 'birth_certificate', 'driving_license'] as const;
+export type ExtraDocumentType = (typeof EXTRA_DOCUMENT_TYPES)[number];
+export const extraDocumentTypeSchema = z.enum(EXTRA_DOCUMENT_TYPES, fail('invalidOption'));
 
 export const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 export const DOCUMENT_TYPES_MIME = ['application/pdf', 'image/jpeg', 'image/png'] as const;
@@ -63,6 +70,14 @@ export interface VerificationRequest {
   /** The reason given when it was rejected. */
   note: string | null;
   /** The document can still be opened (only while the request waits). */
+  hasFile: boolean;
+  /** Other documents sent with it, oldest first; their files go with the main one. */
+  extras: VerificationExtra[];
+}
+
+export interface VerificationExtra {
+  docType: ExtraDocumentType;
+  submittedAt: string;
   hasFile: boolean;
 }
 

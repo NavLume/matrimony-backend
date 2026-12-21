@@ -112,6 +112,8 @@ export interface JourneyStateFacts {
   paidBefore: number;
   paidAfter: number;
   pendingPayment: boolean;
+  /** What staff asked for before the match and the client can pay now (open `registration` payment windows). */
+  openBefore: number;
   hasPublishedFile: boolean;
   fileStatus: string | null;
   hasPublishedPhoto: boolean;

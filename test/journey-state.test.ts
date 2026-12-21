@@ -18,6 +18,7 @@ const registered: JourneyStateFacts = {
   paidBefore: 0,
   paidAfter: 0,
   pendingPayment: false,
+  openBefore: 0,
   hasPublishedFile: false,
   fileStatus: null,
   hasPublishedPhoto: false,
@@ -69,9 +70,18 @@ await test('identity and preferences open the three cards without activating an 
   assert.equal(verified.activated, false);
   assert.deepEqual(verified.tracks.fee, { status: 'not_set' });
   assert.deepEqual(verified.missing, ['fee', 'biodata']);
-  assert.deepEqual(journeyState({ ...feeAgreed, paidBefore: 1200 }).tracks.fee, {
+  assert.deepEqual(journeyState({ ...feeAgreed, paidBefore: 1200, openBefore: 2800 }).tracks.fee, {
     status: 'due',
     amount: 2800,
+  });
+  // Only what is asked is due: the open window's amount, never the rest of the agreement.
+  assert.deepEqual(journeyState({ ...feeAgreed, openBefore: 1500 }).tracks.fee, {
+    status: 'due',
+    amount: 1500,
+  });
+  // Part paid and nothing asked now: nothing to pay, so no Pay now (owner, 21 December 2026).
+  assert.deepEqual(journeyState({ ...feeAgreed, paidBefore: 1200 }).tracks.fee, {
+    status: 'not_set',
   });
   assert.equal(
     journeyState({ ...feeAgreed, verified: true, pendingPayment: true }).tracks.fee.status,

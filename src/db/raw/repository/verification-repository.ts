@@ -1,6 +1,7 @@
 import type {
   DocumentMime,
   DocumentType,
+  ExtraDocumentType,
   VerificationRequest,
   VerificationStatus,
   VerificationWaiting,
@@ -24,6 +25,17 @@ export interface StoredRequest {
   profileId: string;
   submittedBy: string;
   fileRemoved: boolean;
+  /** Storage keys of the extra documents whose files are still stored. */
+  extraKeys: string[];
+}
+
+/** One extra document of a request, with what is needed to send or delete its file. */
+export interface StoredExtra {
+  docType: ExtraDocumentType;
+  fileKey: string;
+  mime: DocumentMime;
+  fileRemoved: boolean;
+  submittedAt: string;
 }
 
 type Row = Record<string, unknown>;
@@ -57,11 +69,13 @@ const requestOf = (row: Row): StoredRequest => ({
     note: (row.decision_note as string | null) ?? null,
     // The file goes at the decision, a moment after the row changes, so a decided request has none.
     hasFile: row.status === 'pending' && row.file_removed_at === null,
+    extras: [],
   },
   fileKey: row.file_key as string,
   profileId: row.profile_id as string,
   submittedBy: row.submitted_by as string,
   fileRemoved: row.file_removed_at !== null,
+  extraKeys: [],
 });
 
 /** Identity-verification requests and the mark on a profile. Never deletes a row. */
@@ -90,7 +104,7 @@ export class VerificationRepository {
         WHERE agency_id = $1 AND profile_id = $2 ORDER BY submitted_at DESC LIMIT 1`,
       [agencyId, profileId],
     );
-    return result.rows[0] ? requestOf(result.rows[0]) : null;
+    return result.rows[0] ? this.withExtras(tx, agencyId, requestOf(result.rows[0])) : null;
   }
 
   async byId(tx: Transaction, agencyId: string, id: string) {
@@ -99,7 +113,88 @@ export class VerificationRepository {
         WHERE agency_id = $1 AND id = $2`,
       [agencyId, id],
     );
-    return result.rows[0] ? requestOf(result.rows[0]) : null;
+    return result.rows[0] ? this.withExtras(tx, agencyId, requestOf(result.rows[0])) : null;
+  }
+
+  /** The extra documents of a request, oldest first. */
+  async extras(tx: Transaction, agencyId: string, verificationId: string): Promise<StoredExtra[]> {
+    const result = await tx.query(
+      `SELECT doc_type, file_key, file_mime, submitted_at, file_removed_at
+         FROM matrimony.profile_verification_extras
+        WHERE agency_id = $1 AND verification_id = $2 ORDER BY submitted_at, doc_type`,
+      [agencyId, verificationId],
+    );
+    return result.rows.map((row: Row) => ({
+      docType: row.doc_type as ExtraDocumentType,
+      fileKey: row.file_key as string,
+      mime: row.file_mime as DocumentMime,
+      fileRemoved: row.file_removed_at !== null,
+      submittedAt: (row.submitted_at as Date).toISOString(),
+    }));
+  }
+
+  /** Adds an extra document. False when the request already has one of that kind. */
+  async insertExtra(
+    tx: Transaction,
+    agencyId: string,
+    extra: {
+      verificationId: string;
+      docType: ExtraDocumentType;
+      key: string;
+      mime: DocumentMime;
+      size: number;
+      submittedBy: string;
+    },
+  ): Promise<boolean> {
+    const result = await tx.query(
+      `INSERT INTO matrimony.profile_verification_extras
+         (agency_id, verification_id, doc_type, file_key, file_mime, file_size, submitted_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT DO NOTHING`,
+      [
+        agencyId,
+        extra.verificationId,
+        extra.docType,
+        extra.key,
+        extra.mime,
+        extra.size,
+        extra.submittedBy,
+      ],
+    );
+    return result.rowCount === 1;
+  }
+
+  async markExtrasRemoved(
+    tx: Transaction,
+    agencyId: string,
+    verificationId: string,
+  ): Promise<void> {
+    await tx.query(
+      `UPDATE matrimony.profile_verification_extras SET file_removed_at = now()
+        WHERE agency_id = $1 AND verification_id = $2 AND file_removed_at IS NULL`,
+      [agencyId, verificationId],
+    );
+  }
+
+  private async withExtras(
+    tx: Transaction,
+    agencyId: string,
+    request: StoredRequest,
+  ): Promise<StoredRequest> {
+    const extras = await this.extras(tx, agencyId, request.row.id);
+    const pending = request.row.status === 'pending';
+    return {
+      ...request,
+      row: {
+        ...request.row,
+        extras: extras.map((extra) => ({
+          docType: extra.docType,
+          submittedAt: extra.submittedAt,
+          hasFile: pending && !extra.fileRemoved,
+        })),
+      },
+      extraKeys: extras.filter((extra) => !extra.fileRemoved).map((extra) => extra.fileKey),
+    };
   }
 
   async insert(

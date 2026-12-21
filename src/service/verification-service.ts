@@ -8,6 +8,7 @@ import {
   MEMBER_DOCUMENT_TYPES,
   type DocumentMime,
   type DocumentType,
+  type ExtraDocumentType,
   type VerificationCheck,
   type VerificationState,
   type VerificationWaiting,
@@ -34,6 +35,7 @@ type EventType = Extract<
   | 'verification.revoked'
   | 'verification.checks_changed'
   | 'verification.file_viewed'
+  | 'verification.extra_added'
 >;
 
 /** Whose verification: the signed-in member's own, or a client's, for staff who look after them. */
@@ -117,6 +119,89 @@ export class VerificationService {
       await this.removeFile(key);
       throw error;
     }
+  }
+
+  /**
+   * Adds another document (passport, birth certificate or driving licence) to the waiting request, each
+   * kind once. The NID stays the request itself; this never replaces it. The person who may send the
+   * request may add them: the member for their own, staff for a client they look after.
+   */
+  async addExtra(
+    actor: ProfileActor,
+    target: VerificationTarget,
+    docType: ExtraDocumentType,
+    bytes: Buffer,
+    declaredType: string,
+    correlationId: string,
+  ): Promise<VerificationState> {
+    if (bytes.length === 0 || bytes.length > MAX_DOCUMENT_BYTES)
+      throw new AppError(413, 'PAYLOAD_TOO_LARGE');
+    const mime = invoiceTypeOf(bytes, declaredType) as DocumentMime | null;
+    if (!mime) throw new AppError(422, 'DOCUMENT_INVALID');
+    const waiting = await this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, target);
+      const request = await unit.latest(actor.agencyId, profile.id);
+      if (!request || request.row.status !== 'pending')
+        throw new AppError(409, 'VERIFICATION_NOT_PENDING');
+      if (
+        request.row.docType === docType ||
+        request.row.extras.some((extra) => extra.docType === docType)
+      )
+        throw new AppError(409, 'DOCUMENT_ALREADY_SENT');
+      return { profile, requestId: request.row.id };
+    });
+    const key = `${actor.agencyId}/${waiting.profile.id}/verification-${waiting.requestId}-${docType}-${this.newId()}.${DOCUMENT_EXTENSION[mime]}`;
+    await this.storage.put(key, bytes, mime);
+    try {
+      return await this.db.inTransaction(actor.agencyId, async (unit) => {
+        // Checked again: the request may have been decided or withdrawn while the file was stored.
+        const request = await unit.latest(actor.agencyId, waiting.profile.id);
+        if (!request || request.row.id !== waiting.requestId || request.row.status !== 'pending')
+          throw new AppError(409, 'VERIFICATION_NOT_PENDING');
+        const added = await unit.insertExtra(actor.agencyId, {
+          verificationId: waiting.requestId,
+          docType,
+          key,
+          mime,
+          size: bytes.length,
+          submittedBy: actor.accountId,
+        });
+        if (!added) throw new AppError(409, 'DOCUMENT_ALREADY_SENT');
+        await unit.appendEvent(
+          this.event('verification.extra_added', actor, waiting.requestId, correlationId),
+        );
+        return this.read(unit, actor, waiting.profile);
+      });
+    } catch (error) {
+      await this.removeFile(key);
+      throw error;
+    }
+  }
+
+  /** An extra document of the waiting request, for staff who look after the client. Opening it is recorded. */
+  async extraFile(
+    actor: ProfileActor,
+    profileId: string,
+    docType: ExtraDocumentType,
+    correlationId: string,
+  ): Promise<{ bytes: Buffer; mime: DocumentMime }> {
+    const found = await this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId });
+      const request = await unit.latest(actor.agencyId, profile.id);
+      if (!request || request.row.status !== 'pending')
+        throw new AppError(404, 'VERIFICATION_NOT_FOUND');
+      const extra = (await unit.extras(actor.agencyId, request.row.id)).find(
+        (item) => item.docType === docType && !item.fileRemoved,
+      );
+      if (!extra) throw new AppError(404, 'VERIFICATION_NOT_FOUND');
+      await unit.appendEvent(
+        this.event('verification.file_viewed', actor, request.row.id, correlationId),
+      );
+      return extra;
+    });
+    const bytes = await this.storage.get(found.fileKey);
+    if (!bytes) throw new AppError(404, 'VERIFICATION_NOT_FOUND');
+    return { bytes, mime: found.mime };
   }
 
   /** The person who sent it takes a waiting request back. */
@@ -288,11 +373,20 @@ export class VerificationService {
     return result.state;
   }
 
-  /** Deletes the document once its request is closed, and records that it is gone. */
+  /** Deletes the documents once their request is closed, and records that they are gone. */
   private async dispose(agencyId: string, request: StoredRequest): Promise<void> {
-    if (!(await this.removeFile(request.fileKey))) return;
+    const mainRemoved = await this.removeFile(request.fileKey);
+    let extrasRemoved = true;
+    for (const key of request.extraKeys)
+      extrasRemoved = (await this.removeFile(key)) && extrasRemoved;
+    if (!mainRemoved && !(extrasRemoved && request.extraKeys.length > 0)) return;
     await this.db
-      .inTransaction(agencyId, (unit) => unit.markFileRemoved(agencyId, request.row.id))
+      .inTransaction(agencyId, async (unit) => {
+        if (mainRemoved) await unit.markFileRemoved(agencyId, request.row.id);
+        // Only when every extra file went, so a failed one is still listed for a later clean-up.
+        if (extrasRemoved && request.extraKeys.length > 0)
+          await unit.markExtrasRemoved(agencyId, request.row.id);
+      })
       .catch(() => {
         this.logger.error({ code: 'VERIFICATION_MARK_FAILED' }, 'Could not note a removed file');
       });

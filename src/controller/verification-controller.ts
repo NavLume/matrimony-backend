@@ -5,6 +5,7 @@ import {
   approveInputSchema,
   checksInputSchema,
   documentTypeSchema,
+  extraDocumentTypeSchema,
   rejectInputSchema,
 } from '../bo/verification.js';
 import { AppError } from '../exception/app-error.js';
@@ -16,6 +17,7 @@ const memberOnly = { roles: ['member' as const] };
 const staffOnly = { roles: ['admin' as const, 'agent' as const] };
 const adminOnly = { roles: ['admin' as const] };
 const clientParams = z.object({ profileId: z.uuid() });
+const extraParams = z.object({ profileId: z.uuid(), docType: extraDocumentTypeSchema });
 
 /** A document goes out with headers that keep a browser from running or guessing at anything in it. */
 function sendDocument(reply: FastifyReply, file: { bytes: Buffer; mime: string }) {
@@ -40,6 +42,8 @@ export function registerVerificationController(
     VerificationService,
     | 'state'
     | 'submit'
+    | 'addExtra'
+    | 'extraFile'
     | 'withdraw'
     | 'approve'
     | 'updateChecks'
@@ -66,6 +70,16 @@ export function registerVerificationController(
       });
     return { bytes: req.body, docType: kind.data, mime: String(req.headers['content-type'] ?? '') };
   };
+  /** An extra document: a passport, birth certificate or driving licence, never the NID. */
+  const extraOf = (req: { body: unknown; headers: Record<string, unknown> }) => {
+    if (!Buffer.isBuffer(req.body)) throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE');
+    const kind = extraDocumentTypeSchema.safeParse(req.headers['x-document-type']);
+    if (!kind.success)
+      throw new AppError(400, 'INVALID_REQUEST', {
+        fields: [{ path: 'documentType', code: 'invalidOption' }],
+      });
+    return { bytes: req.body, docType: kind.data, mime: String(req.headers['content-type'] ?? '') };
+  };
 
   // ---- a member's own verification ---------------------------------------------------------
   app.get('/api/v1/me/verification', { config: memberOnly }, async (req) =>
@@ -77,6 +91,21 @@ export function registerVerificationController(
     async (req) => {
       const doc = documentOf(req);
       return verification.submit(
+        actor(req),
+        { kind: 'own' },
+        doc.docType,
+        doc.bytes,
+        doc.mime,
+        req.id,
+      );
+    },
+  );
+  app.put(
+    '/api/v1/me/verification/extras',
+    { config: { ...memberOnly, ...upload }, bodyLimit: MAX_DOCUMENT_BYTES },
+    async (req) => {
+      const doc = extraOf(req);
+      return verification.addExtra(
         actor(req),
         { kind: 'own' },
         doc.docType,
@@ -112,6 +141,32 @@ export function registerVerificationController(
         doc.bytes,
         doc.mime,
         req.id,
+      );
+    },
+  );
+  app.put(
+    '/api/v1/staff/clients/:profileId/verification/extras',
+    { config: { ...staffOnly, ...upload }, bodyLimit: MAX_DOCUMENT_BYTES },
+    async (req) => {
+      const doc = extraOf(req);
+      return verification.addExtra(
+        actor(req),
+        { kind: 'client', profileId: clientParams.parse(req.params).profileId },
+        doc.docType,
+        doc.bytes,
+        doc.mime,
+        req.id,
+      );
+    },
+  );
+  app.get(
+    '/api/v1/staff/clients/:profileId/verification/extras/:docType/document',
+    { config: staffOnly },
+    async (req, reply) => {
+      const params = extraParams.parse(req.params);
+      return sendDocument(
+        reply,
+        await verification.extraFile(actor(req), params.profileId, params.docType, req.id),
       );
     },
   );

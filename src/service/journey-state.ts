@@ -1,12 +1,18 @@
 import type { JourneyAnswers, JourneyFee, JourneyState, JourneyStateFacts } from '../bo/journey.js';
 import { missingRequired } from '../bo/profile.js';
 
+/**
+ * The before-match fee. It is `due` only while staff have asked for a payment the client can pay now (an open payment
+ * window), for that amount: with "ask as you go" an unpaid part of an agreement that nobody asked for yet is not a
+ * debt, so nothing asks the client to pay (owner, 21 December 2026). Until something is asked it reads as `not_set`
+ * (the adviser will tell them).
+ */
 function feeStatus(facts: JourneyStateFacts): JourneyFee {
   if (facts.beforeMatch === null) return { status: 'not_set' };
-  const due = facts.beforeMatch - facts.paidBefore;
-  if (due <= 0) return { status: 'paid' };
+  if (facts.beforeMatch - facts.paidBefore <= 0) return { status: 'paid' };
   if (facts.pendingPayment) return { status: 'checking' };
-  return { status: 'due', amount: due };
+  if (facts.openBefore > 0) return { status: 'due', amount: facts.openBefore };
+  return { status: 'not_set' };
 }
 
 const answered = (value: unknown) =>
