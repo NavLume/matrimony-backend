@@ -213,8 +213,12 @@ export class PaymentService {
       refuse(totalRefusal(state.summary, input.amount));
       if (state.summary.total !== input.amount) {
         await unit.setAgreement(actor.agencyId, profile.id, 'total', input.amount, actor.accountId);
+        // A membership package waiting for the fee starts today (docs/features/membership-packages.md).
+        await unit.startWaitingPackage(actor.agencyId, profile.id, this.now());
         await this.followAgreements(unit, actor, profile.id, false);
-        await unit.appendEvent(this.event('payment.agreement_set', actor, profile.id, correlationId));
+        await unit.appendEvent(
+          this.event('payment.agreement_set', actor, profile.id, correlationId),
+        );
       }
       return this.staffRead(unit, actor, profile);
     });
@@ -380,7 +384,8 @@ export class PaymentService {
     for (const stage of ['registration', 'success'] as const) {
       const amount = derived[stage];
       if (amount === null) {
-        if (dropped && agreements.has(stage)) await unit.deleteAgreement(agencyId, profileId, stage);
+        if (dropped && agreements.has(stage))
+          await unit.deleteAgreement(agencyId, profileId, stage);
       } else if (agreements.get(stage) !== amount) {
         await unit.setAgreement(agencyId, profileId, stage, amount, accountId);
       }

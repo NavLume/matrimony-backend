@@ -63,7 +63,7 @@ function fixture() {
     beforeMatch: boolean;
     removed: boolean;
   }[] = [];
-  const state = { matched: false };
+  const state = { matched: false, packageStarts: 0 };
   let details: ReceivingAccountDetails | null = null;
   let qrKey: string | null = null;
   let nextReference = 0;
@@ -129,6 +129,9 @@ function fixture() {
         .forEach((item, index) => (item.position = index + 1));
     },
     hasStandingMatch: async () => state.matched,
+    startWaitingPackage: async () => {
+      state.packageStarts++;
+    },
     deleteAgreement: async (_a: string, _id: string, stage: AgreementStage) => {
       agreements.delete(stage);
     },
@@ -676,8 +679,7 @@ await test('asks: the amount fits in what is not asked yet, counting a changed a
   await assert.rejects(
     service.createAsk(staff(), profile.id, { name: 'Second', amount: 15001 }, 'test'),
     (error: unknown) =>
-      code(409, 'ASK_OVER_REMAINING')(error) &&
-      (error as AppError).details?.remaining === 15000,
+      code(409, 'ASK_OVER_REMAINING')(error) && (error as AppError).details?.remaining === 15000,
   );
   const id = first.asks[0]!.id;
   assert.equal(
@@ -843,4 +845,16 @@ await test('asks: a client may have at most 20 live asks', async () => {
     service.createAsk(staff(), profile.id, { name: 'One more', amount: 1 }, 't'),
     code(409, 'PAYMENT_ASK_LIMIT'),
   );
+});
+
+await test('setting or changing the total fee starts a waiting membership package; the same total does not', async () => {
+  const f = fixture();
+  f.stored.length = 0;
+  f.agreements.clear();
+  await f.service.setTotalFee(staff(), profile.id, { amount: 30000 }, 't');
+  assert.equal(f.state.packageStarts, 1);
+  await f.service.setTotalFee(staff(), profile.id, { amount: 30000 }, 't');
+  assert.equal(f.state.packageStarts, 1);
+  await f.service.setTotalFee(staff(), profile.id, { amount: 32000 }, 't');
+  assert.equal(f.state.packageStarts, 2);
 });

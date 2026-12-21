@@ -14,11 +14,11 @@ export const ACTIVITY_GROUPS = {
   profiles: ['profile', 'cv', 'photo', 'verification', 'candidates', 'trial'],
   proposals: ['interest', 'match', 'story'],
   meetings: ['meeting', 'note', 'followup'],
-  payments: ['payment', 'service_terms'],
+  payments: ['payment', 'service_terms', 'client_package'],
   safety: ['concern', 'flag'],
   chats: ['chat'],
   guardians: ['guardian'],
-  site: ['site', 'legal', 'agreements', 'settings', 'blog'],
+  site: ['site', 'legal', 'agreements', 'settings', 'blog', 'package'],
 } as const;
 export type ActivityGroup = keyof typeof ACTIVITY_GROUPS;
 /** Everything except sign-ins, which are many and rarely what an admin looks for. */

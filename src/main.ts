@@ -32,6 +32,8 @@ async function main() {
       container.consultations,
       // Match requests whose two sides are ready are recorded.
       container.matchRequests,
+      // Membership packages near or past their end remind the agent and the client.
+      container.packages,
     );
     app.addHook('onClose', () => stopMessages());
     const stopErasure = startAccountErasure(

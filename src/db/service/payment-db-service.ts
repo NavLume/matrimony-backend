@@ -12,6 +12,7 @@ export interface PaymentUnit {
   ownProfile: PaymentRepositoryBound['ownProfile'];
   agreements: PaymentRepositoryBound['agreements'];
   setAgreement: PaymentRepositoryBound['setAgreement'];
+  startWaitingPackage: PaymentRepositoryBound['startWaitingPackage'];
   requests: PaymentRepositoryBound['requests'];
   claims: PaymentRepositoryBound['claims'];
   claimReceipt: PaymentRepositoryBound['claimReceipt'];
@@ -77,6 +78,7 @@ export class PaymentDbService {
       ownProfile: (...a) => repo.ownProfile(tx, ...a),
       agreements: (...a) => repo.agreements(tx, ...a),
       setAgreement: (...a) => repo.setAgreement(tx, ...a),
+      startWaitingPackage: (...a) => repo.startWaitingPackage(tx, ...a),
       requests: (...a) => repo.requests(tx, ...a),
       claims: (...a) => repo.claims(tx, ...a),
       claimReceipt: (...a) => repo.claimReceipt(tx, ...a),

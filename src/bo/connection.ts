@@ -119,6 +119,8 @@ export const NOTIFICATION_GROUP_KINDS: Record<
     'payment_reversed',
     'lead_callback',
     'lead_overdue',
+    'package_ending',
+    'package_expired',
     'match_requested',
     'match_later_requested',
     'match_later_decided',
@@ -291,6 +293,10 @@ export type NotificationKind =
   | 'lead_callback'
   /** Staff: an enquiry nobody has tried to call within the agency's time limit. `what` is the reference. */
   | 'lead_overdue'
+  /** Staff: a client's membership package ends in 14 days (`what` = member code). Nothing stops. */
+  | 'package_ending'
+  /** Staff: a client's membership package reached its end date (`what` = member code). Nothing stops. */
+  | 'package_expired'
   /** Staff: the other client's agent started a match request; this side is theirs to settle. */
   | 'match_requested'
   /** Admins: an agent asked to take a client's before-match money later; it waits for a decision. */

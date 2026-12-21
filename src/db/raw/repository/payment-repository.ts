@@ -16,6 +16,7 @@ import type {
 import type { AskRow } from '../../../bo/payment-ask.js';
 import { receivingAccountSchema } from '../../../bo/payment.js';
 import type { Transaction } from '../../config/database.js';
+import { startWaitingPackageSql } from '../query/client-package.js';
 
 export interface PaymentProfile {
   id: string;
@@ -176,6 +177,14 @@ export class PaymentRepository {
          SET amount = EXCLUDED.amount, set_by = EXCLUDED.set_by, updated_at = now()`,
       [agencyId, profileId, stage, amount, by],
     );
+  }
+
+  /**
+   * Starts the client's membership package when it is still waiting for a fee (migration 106): the period begins the
+   * day the total fee is set. A package already started is left alone.
+   */
+  async startWaitingPackage(tx: Transaction, agencyId: string, profileId: string, at: Date) {
+    await tx.query(startWaitingPackageSql, [agencyId, profileId, at]);
   }
 
   async requests(tx: Transaction, agencyId: string, profileId: string): Promise<PaymentRequest[]> {

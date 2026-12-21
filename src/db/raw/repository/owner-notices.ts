@@ -31,7 +31,10 @@ export type OwnerUpdate =
   | 'service_terms_recorded'
   | 'review_cancelled'
   | 'biodata_filled'
-  | 'agent_assigned';
+  | 'agent_assigned'
+  | 'package_assigned'
+  | 'package_ending'
+  | 'package_ended';
 
 type Row = Record<string, unknown>;
 
@@ -157,6 +160,13 @@ async function toldBy(tx: Transaction, event: WorkflowEvent): Promise<Told[]> {
           ]
         : [];
     }
+    // Membership packages (docs/features/membership-packages.md): given or changed, ending in 14 days, ended.
+    case 'client_package.assigned':
+      return [{ profileId: subjectId, what: 'package_assigned' }];
+    case 'client_package.ending_soon':
+      return [{ profileId: subjectId, what: 'package_ending' }];
+    case 'client_package.expired':
+      return [{ profileId: subjectId, what: 'package_ended' }];
     case 'service_terms.recorded':
       return [{ profileId: subjectId, what: 'service_terms_recorded' }];
     // The member's own upload tells nobody here: the person who did it is never told.

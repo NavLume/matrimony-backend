@@ -27,6 +27,9 @@ import { StaffInvitationProcess } from './process/staff-invitation-process.js';
 import { ClientLoginProcess } from './process/client-login-process.js';
 import { PaymentService } from './service/payment-service.js';
 import { ServiceTermsService } from './service/service-terms-service.js';
+import { PackageService } from './service/package-service.js';
+import { PackageDbService } from './db/service/package-db-service.js';
+import { PackageRepository } from './db/raw/repository/package-repository.js';
 import { JourneyService } from './service/journey-service.js';
 import { AttentionService } from './service/attention-service.js';
 import { PrivacyService } from './service/privacy-service.js';
@@ -538,6 +541,9 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
       blog: new BlogService(
         new BlogDbService(db, new BlogRepository(), new EventRepository()),
         storage,
+      ),
+      packages: new PackageService(
+        new PackageDbService(db, new PackageRepository(), new EventRepository()),
       ),
       legal,
       agreements,

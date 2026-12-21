@@ -3315,6 +3315,153 @@ paths:
                     oneOf:
                       - { $ref: '#/components/schemas/Achievements' }
                       - { type: 'null' }
+  /api/v1/public/packages:
+    get:
+      tags: [Packages]
+      summary: The agency's visible membership packages, in order (public)
+      security: []
+      responses:
+        '200':
+          description: The packages; an empty list means the site hides the section.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [packages]
+                properties:
+                  packages: { type: array, items: { $ref: '#/components/schemas/PublicPackage' } }
+
+  /api/v1/admin/packages:
+    get:
+      tags: [Packages]
+      summary: Every package, hidden ones too (admin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { $ref: '#/components/responses/PackageList' }
+    post:
+      tags: [Packages]
+      summary: Add a package at the end of the list (admin)
+      description: At most 12 packages; 409 `PACKAGE_LIMIT`. 400 with field codes (`required`, `tooLong`, `tooMany`, `outOfRange`, `invalidOption`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PackageInput' }
+      responses:
+        '201': { $ref: '#/components/responses/PackageList' }
+
+  /api/v1/admin/packages/order:
+    put:
+      tags: [Packages]
+      summary: Save the order of the packages (admin)
+      description: The list must name every package exactly once; 400 `ORDER_MISMATCH` otherwise.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: { type: array, maxItems: 12, items: { type: string, format: uuid } }
+      responses:
+        '200': { $ref: '#/components/responses/PackageList' }
+
+  /api/v1/admin/packages/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Packages]
+      summary: Change a package (admin)
+      description: Clients who already have it keep the copy they were given. 404 `PACKAGE_NOT_FOUND`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PackageInput' }
+      responses:
+        '200': { $ref: '#/components/responses/PackageList' }
+    delete:
+      tags: [Packages]
+      summary: Remove a package (admin)
+      description: Clients who have it keep it. 404 `PACKAGE_NOT_FOUND`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { $ref: '#/components/responses/PackageList' }
+
+  /api/v1/staff/clients/{profileId}/package:
+    parameters:
+      - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Packages]
+      summary: A client's package, earlier ones and the packages that may be given (admin or the client's agent)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The client's package view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientPackageView' }
+        '404': { description: '`PROFILE_NOT_FOUND`' }
+    put:
+      tags: [Packages]
+      summary: Give or change a client's package (admin or the client's agent)
+      description: The current package ends as changed. The period starts at once when the total fee is set, otherwise on the day it is set. 404 `PACKAGE_NOT_FOUND`, 409 `PACKAGE_ALREADY_GIVEN`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [packageId]
+              properties:
+                packageId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The client's package view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientPackageView' }
+    delete:
+      tags: [Packages]
+      summary: Take a client's package away (admin or the client's agent)
+      description: 409 `NO_PACKAGE`. Fees and matching do not change.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The client's package view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientPackageView' }
+
+  /api/v1/me/package:
+    get:
+      tags: [Packages]
+      summary: The member's own package (member)
+      description: Only `current`; `history` and `options` are empty.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The member's package view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientPackageView' }
+
   /api/v1/admin/hero-slides:
     put:
       tags: [Site content]
@@ -13464,6 +13611,8 @@ components:
                 payment_reversed,
                 lead_callback,
                 lead_overdue,
+                package_ending,
+                package_expired,
                 match_requested,
                 match_later_requested,
                 match_later_decided,
@@ -14090,6 +14239,86 @@ components:
               category: { $ref: '#/components/schemas/BlogCategory' }
               count: { type: integer }
 
+    PackageText:
+      type: object
+      required: [bn, en]
+      properties:
+        bn: { type: string }
+        en: { type: string }
+    PackageLook:
+      type: string
+      enum: [basic, standard, premium, elite]
+    PackageInput:
+      type: object
+      additionalProperties: false
+      required: [look, name, badge, summary, features, includesPrevious, durationMonths, visible]
+      properties:
+        look: { $ref: '#/components/schemas/PackageLook' }
+        name: { $ref: '#/components/schemas/PackageText' }
+        badge: { $ref: '#/components/schemas/PackageText' }
+        summary: { $ref: '#/components/schemas/PackageText' }
+        features: { type: array, maxItems: 12, items: { $ref: '#/components/schemas/PackageText' } }
+        includesPrevious: { type: boolean }
+        durationMonths: { type: [integer, 'null'], minimum: 1, maximum: 60 }
+        visible: { type: boolean }
+    PublicPackage:
+      type: object
+      required: [id, look, name, badge, summary, features, includesPrevious, durationMonths]
+      properties:
+        id: { type: string, format: uuid }
+        look: { $ref: '#/components/schemas/PackageLook' }
+        name: { $ref: '#/components/schemas/PackageText' }
+        badge: { $ref: '#/components/schemas/PackageText' }
+        summary: { $ref: '#/components/schemas/PackageText' }
+        features: { type: array, items: { $ref: '#/components/schemas/PackageText' } }
+        includesPrevious: { type: boolean }
+        durationMonths: { type: [integer, 'null'] }
+    MembershipPackage:
+      allOf:
+        - $ref: '#/components/schemas/PublicPackage'
+        - type: object
+          required: [position, visible]
+          properties:
+            position: { type: integer }
+            visible: { type: boolean }
+    ClientPackage:
+      type: object
+      required: [id, packageId, look, name, badge, summary, features, durationMonths, state, assignedAt, assignedBy, startsAt, endsAt, endedAt, endReason]
+      properties:
+        id: { type: string, format: uuid }
+        packageId: { type: string, format: uuid }
+        look: { $ref: '#/components/schemas/PackageLook' }
+        name: { $ref: '#/components/schemas/PackageText' }
+        badge: { $ref: '#/components/schemas/PackageText' }
+        summary: { $ref: '#/components/schemas/PackageText' }
+        features: { type: array, items: { $ref: '#/components/schemas/PackageText' } }
+        durationMonths: { type: [integer, 'null'] }
+        state: { type: string, enum: [waiting, active, expired, ended] }
+        assignedAt: { type: string, format: date-time }
+        assignedBy: { type: string, description: Name of the staff member who gave it. }
+        startsAt: { type: [string, 'null'], format: date-time, description: Null until the total fee is set. }
+        endsAt: { type: [string, 'null'], format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time }
+        endReason: { type: [string, 'null'], enum: [changed, removed, null] }
+    ClientPackageView:
+      type: object
+      required: [current, history, options]
+      properties:
+        current:
+          oneOf:
+            - $ref: '#/components/schemas/ClientPackage'
+            - type: 'null'
+        history: { type: array, items: { $ref: '#/components/schemas/ClientPackage' } }
+        options:
+          type: array
+          items:
+            type: object
+            required: [id, look, name, durationMonths]
+            properties:
+              id: { type: string, format: uuid }
+              look: { $ref: '#/components/schemas/PackageLook' }
+              name: { $ref: '#/components/schemas/PackageText' }
+              durationMonths: { type: [integer, 'null'] }
     Error:
       type: object
       required: [error]
@@ -14144,6 +14373,15 @@ components:
             requestId: { type: string, description: Quote this when reporting a problem. }
 
   responses:
+    PackageList:
+      description: Every package of the agency, in order.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [packages]
+            properties:
+              packages: { type: array, items: { $ref: '#/components/schemas/MembershipPackage' } }
     Error400:
       description: Invalid host or request (HOST_INVALID, INVALID_REQUEST).
       content:

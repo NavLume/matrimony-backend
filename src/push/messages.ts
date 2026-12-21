@@ -40,6 +40,14 @@ const BY_KIND: Record<string, Record<Locale, string>> = {
     bn: 'যাচাইয়ের জন্য একটি পেমেন্টের রসিদ এসেছে।',
     en: 'A payment receipt is ready for review.',
   },
+  'package.ending': {
+    bn: 'একজন ক্লায়েন্টের প্যাকেজের মেয়াদ শিগগিরই শেষ হচ্ছে।',
+    en: "A client's package ends soon.",
+  },
+  'package.expired': {
+    bn: 'একজন ক্লায়েন্টের প্যাকেজের মেয়াদ শেষ হয়েছে।',
+    en: "A client's package has ended.",
+  },
   'lead.overdue': {
     bn: 'একটি ওয়েবসাইট অনুসন্ধানে সময়মতো কল করা হয়নি।',
     en: 'A website enquiry has not been called in time.',
