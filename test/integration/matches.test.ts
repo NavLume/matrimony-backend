@@ -270,9 +270,10 @@ await test("a member's matches on real PostgreSQL", async (t) => {
       assert.equal(detail.profile.aboutMe, 'About Ayesha');
       assert.equal(detail.profile.age, 28);
       assert.equal(detail.profile.professionCode, 'doctor');
-      // Hobbies and education are not among the default fields: not even read.
-      assert.equal('hobbies' in detail.profile, false);
-      assert.equal('highestDegreeCode' in detail.profile, false);
+      // A released profile shows the full biodata even beyond the default fields (owner, 15 December 2026: release
+      // already needs the first payment); only the name and photo keep the staff's choice.
+      assert.equal(detail.profile.hobbies, 'Reading');
+      assert.equal(detail.profile.highestDegreeCode, 'masters');
       assert.equal(detail.connection, null);
       assert.equal(detail.contact, null);
       assert.deepEqual(detail.visibleFields.slice(0, 2), ['fullName', 'age']);

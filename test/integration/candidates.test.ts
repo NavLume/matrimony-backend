@@ -270,6 +270,7 @@ await test('candidate lists on real PostgreSQL', async (t) => {
         'currentDistrictCode',
         'forward',
         'fullName',
+        'handPicked',
         'maritalStatus',
         'memberCode',
         'met',
@@ -286,6 +287,8 @@ await test('candidate lists on real PostgreSQL', async (t) => {
       ].sort(),
     );
     assert.equal(first.fullName, 'Doctor');
+    // A proposal the system made is not one staff picked by hand.
+    assert.equal(first.handPicked, false);
   });
 
   await t.test(

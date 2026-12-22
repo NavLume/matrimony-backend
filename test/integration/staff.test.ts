@@ -159,8 +159,9 @@ await test('the approval queue and client management on real PostgreSQL', async 
   const versionOf = async (profileId: string) =>
     (await admin.query(`SELECT version FROM matrimony.member_profiles WHERE id=$1`, [profileId]))
       .rows[0].version as number;
-  const picture = () =>
-    sharp({ create: { width: 640, height: 480, channels: 3, background: '#aa7744' } })
+  // A different colour makes a different file: the same picture twice on one profile is refused (PHOTO_DUPLICATE).
+  const picture = (background = '#aa7744') =>
+    sharp({ create: { width: 640, height: 480, channels: 3, background } })
       .jpeg()
       .toBuffer();
 
@@ -406,13 +407,15 @@ await test('the approval queue and client management on real PostgreSQL', async 
   await t.test(
     'a photo is approved: it becomes visible and the main photo, and the reviewer can see it',
     async () => {
-      const member = await account('member', 'Photo Niha');
-      await profiles.save(member.actor, memberInput(undefined, { fullName: 'Photo Niha' }));
+      // A name of its own: the test database keeps earlier runs' rows, and the queue is found by name.
+      const name = `Photo Niha ${randomUUID().slice(0, 8)}`;
+      const member = await account('member', name);
+      await profiles.save(member.actor, memberInput(undefined, { fullName: name }));
       await photos.upload(member.actor, await picture(), 'c');
-      await photos.upload(member.actor, await picture(), 'c');
+      await photos.upload(member.actor, await picture('#4477aa'), 'c');
 
       const queue = (await waiting(boss.actor, { kind: 'photo_add' })).filter(
-        (i) => i.profile.fullName === 'Photo Niha',
+        (i) => i.profile.fullName === name,
       );
       assert.equal(queue.length, 2);
       const [first, second] = queue as [(typeof queue)[number], (typeof queue)[number]];
@@ -426,14 +429,12 @@ await test('the approval queue and client management on real PostgreSQL', async 
 
       await reviews.approve(boss.actor, first.id, {}, 'c');
       await reviews.reject(boss.actor, second.id, { note: 'Face not visible.' }, 'c');
+      // The queue is newest first (owner, 15 December 2026), so the order of the list is not the point here.
       const list = (await photos.list(member.actor)).photos;
-      assert.deepEqual(
-        list.map((p) => [p.state, p.isPrimary, p.reviewerNotes]),
-        [
-          ['approved', true, null],
-          ['rejected', false, 'Face not visible.'],
-        ],
-      );
+      assert.deepEqual(list.map((p) => [p.state, p.isPrimary, p.reviewerNotes]).sort(), [
+        ['approved', true, null],
+        ['rejected', false, 'Face not visible.'],
+      ]);
     },
   );
 
@@ -448,7 +449,8 @@ await test('the approval queue and client management on real PostgreSQL', async 
       seen.push(...page.items.map((i) => i.id));
       after = page.next ?? undefined;
       pages += 1;
-      assert.ok(pages < 100, 'it ends');
+      // A loop guard only: the test database keeps earlier runs' requests, so it allows many pages.
+      assert.ok(pages < 5000, 'it ends');
     } while (after);
     assert.equal(new Set(seen).size, seen.length, 'no request twice');
     for (const id of made) assert.ok(seen.includes(id), 'every request is there');

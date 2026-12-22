@@ -19,6 +19,7 @@ servers:
 tags:
   - name: Health
   - name: Blog
+  - name: Faq
   - name: Matches
   - name: Activity
   - name: Guardians
@@ -3397,6 +3398,143 @@ paths:
         - bearerAuth: []
       responses:
         '200': { $ref: '#/components/responses/PackageList' }
+
+  /api/v1/public/faq:
+    get:
+      tags: [Faq]
+      summary: The agency's frequently asked questions, visible ones only, by topic (public)
+      security: []
+      responses:
+        '200':
+          description: Topics in order, each with its visible questions in order; a topic with none is left out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [topics]
+                properties:
+                  topics: { type: array, items: { $ref: '#/components/schemas/PublicFaqTopic' } }
+
+  /api/v1/admin/faq:
+    get:
+      tags: [Faq]
+      summary: Every topic and question, hidden ones too (admin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { $ref: '#/components/responses/FaqList' }
+
+  /api/v1/admin/faq/topics:
+    post:
+      tags: [Faq]
+      summary: Add a topic at the end (admin)
+      description: At most 12 topics; 409 `FAQ_TOPIC_LIMIT`. 400 with field codes (`required`, `tooLong`, `invalidOption`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FaqTopicInput' }
+      responses:
+        '201': { $ref: '#/components/responses/FaqList' }
+
+  /api/v1/admin/faq/topics/order:
+    put:
+      tags: [Faq]
+      summary: Save the order of the topics (admin)
+      description: The list must name every topic exactly once; 400 `ORDER_MISMATCH` otherwise.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FaqOrder' }
+      responses:
+        '200': { $ref: '#/components/responses/FaqList' }
+
+  /api/v1/admin/faq/topics/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Faq]
+      summary: Change a topic's picture and name (admin)
+      description: 404 `FAQ_TOPIC_NOT_FOUND`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FaqTopicInput' }
+      responses:
+        '200': { $ref: '#/components/responses/FaqList' }
+    delete:
+      tags: [Faq]
+      summary: Remove an empty topic (admin)
+      description: 409 `FAQ_TOPIC_NOT_EMPTY` while questions are in it; 404 `FAQ_TOPIC_NOT_FOUND`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { $ref: '#/components/responses/FaqList' }
+
+  /api/v1/admin/faq/topics/{id}/order:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Faq]
+      summary: Save the order of one topic's questions (admin)
+      description: The list must name every question of the topic exactly once; 400 `ORDER_MISMATCH` otherwise. 404 `FAQ_TOPIC_NOT_FOUND`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FaqOrder' }
+      responses:
+        '200': { $ref: '#/components/responses/FaqList' }
+
+  /api/v1/admin/faq/items:
+    post:
+      tags: [Faq]
+      summary: Add a question at the end of its topic (admin)
+      description: At most 100 questions; 409 `FAQ_ITEM_LIMIT`. 404 `FAQ_TOPIC_NOT_FOUND`. The question and the answer need one language in common (400 `sameLanguage` on answer).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FaqItemInput' }
+      responses:
+        '201': { $ref: '#/components/responses/FaqList' }
+
+  /api/v1/admin/faq/items/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Faq]
+      summary: Change a question, or move it to another topic (admin)
+      description: A question moved to another topic goes to its end. 404 `FAQ_ITEM_NOT_FOUND` or `FAQ_TOPIC_NOT_FOUND`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FaqItemInput' }
+      responses:
+        '200': { $ref: '#/components/responses/FaqList' }
+    delete:
+      tags: [Faq]
+      summary: Remove a question (admin)
+      description: 404 `FAQ_ITEM_NOT_FOUND`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { $ref: '#/components/responses/FaqList' }
 
   /api/v1/staff/clients/{profileId}/package:
     parameters:
@@ -14281,6 +14419,61 @@ components:
           properties:
             position: { type: integer }
             visible: { type: boolean }
+    FaqIcon:
+      type: string
+      enum: [building, route, file, receipt, heart, shield, users, calendar, wallet, help]
+    FaqTopicInput:
+      type: object
+      additionalProperties: false
+      required: [icon, title]
+      properties:
+        icon: { $ref: '#/components/schemas/FaqIcon' }
+        title: { $ref: '#/components/schemas/PackageText' }
+    FaqItemInput:
+      type: object
+      additionalProperties: false
+      required: [topicId, question, answer, visible]
+      properties:
+        topicId: { type: string, format: uuid }
+        question: { $ref: '#/components/schemas/PackageText' }
+        answer: { $ref: '#/components/schemas/PackageText' }
+        visible: { type: boolean }
+    FaqOrder:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+    PublicFaqItem:
+      type: object
+      required: [id, question, answer]
+      properties:
+        id: { type: string, format: uuid }
+        question: { $ref: '#/components/schemas/PackageText' }
+        answer: { $ref: '#/components/schemas/PackageText', description: Plain text; a blank line starts a new paragraph. }
+    PublicFaqTopic:
+      type: object
+      required: [id, icon, title, items]
+      properties:
+        id: { type: string, format: uuid }
+        icon: { $ref: '#/components/schemas/FaqIcon' }
+        title: { $ref: '#/components/schemas/PackageText' }
+        items: { type: array, items: { $ref: '#/components/schemas/PublicFaqItem' } }
+    FaqItem:
+      allOf:
+        - $ref: '#/components/schemas/PublicFaqItem'
+        - type: object
+          required: [visible]
+          properties:
+            visible: { type: boolean }
+    FaqTopic:
+      type: object
+      required: [id, icon, title, items]
+      properties:
+        id: { type: string, format: uuid }
+        icon: { $ref: '#/components/schemas/FaqIcon' }
+        title: { $ref: '#/components/schemas/PackageText' }
+        items: { type: array, items: { $ref: '#/components/schemas/FaqItem' } }
     ClientPackage:
       type: object
       required: [id, packageId, look, name, badge, summary, features, durationMonths, state, assignedAt, assignedBy, startsAt, endsAt, endedAt, endReason]
@@ -14373,6 +14566,15 @@ components:
             requestId: { type: string, description: Quote this when reporting a problem. }
 
   responses:
+    FaqList:
+      description: Every FAQ topic of the agency with its questions, in order.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [topics]
+            properties:
+              topics: { type: array, items: { $ref: '#/components/schemas/FaqTopic' } }
     PackageList:
       description: Every package of the agency, in order.
       content:

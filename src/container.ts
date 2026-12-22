@@ -28,6 +28,9 @@ import { ClientLoginProcess } from './process/client-login-process.js';
 import { PaymentService } from './service/payment-service.js';
 import { ServiceTermsService } from './service/service-terms-service.js';
 import { PackageService } from './service/package-service.js';
+import { FaqService } from './service/faq-service.js';
+import { FaqDbService } from './db/service/faq-db-service.js';
+import { FaqRepository } from './db/raw/repository/faq-repository.js';
 import { PackageDbService } from './db/service/package-db-service.js';
 import { PackageRepository } from './db/raw/repository/package-repository.js';
 import { JourneyService } from './service/journey-service.js';
@@ -545,6 +548,7 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
       packages: new PackageService(
         new PackageDbService(db, new PackageRepository(), new EventRepository()),
       ),
+      faq: new FaqService(new FaqDbService(db, new FaqRepository(), new EventRepository())),
       legal,
       agreements,
       coupleMatches: new CoupleMatchService(
