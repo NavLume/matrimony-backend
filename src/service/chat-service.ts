@@ -11,7 +11,6 @@ import {
   type StaffMessagePage,
 } from '../bo/chat.js';
 import type { WorkflowEvent } from '../bo/event.js';
-import { DEFAULT_VISIBLE_FIELDS } from '../bo/release.js';
 import { decodeCursor, encodeCursor } from '../bo/review.js';
 import type {
   ChatProfile,
@@ -66,9 +65,8 @@ export class ChatService {
       const own = await unit.ownProfile(actor.agencyId, actor.accountId);
       if (!own) return { enabled, items: [] };
       const rows = await unit.listFor(actor.agencyId, own.id);
-      const showNames = await this.showNames(unit, actor.agencyId, own.id);
       const items: ChatSummary[] = [];
-      for (const row of rows) items.push(this.summary(own, row, enabled, showNames));
+      for (const row of rows) items.push(this.summary(own, row, enabled));
       return { enabled, items };
     });
   }
@@ -470,25 +468,18 @@ export class ChatService {
     return { conversation, a, b };
   }
 
-  /** Whether the reader may see the other person's name: staff let them see names unless they chose otherwise. */
-  private async showNames(unit: ChatUnit, agencyId: string, profileId: string) {
-    const fields = (await unit.visibleFields(agencyId, profileId)) ?? DEFAULT_VISIBLE_FIELDS;
-    return fields.includes('fullName');
-  }
-
   private async summaryOf(unit: ChatUnit, actor: ProfileActor, own: ChatProfile, chatId: string) {
     const enabled = await unit.chatEnabled(actor.agencyId);
-    const showNames = await this.showNames(unit, actor.agencyId, own.id);
     const listed = (await unit.listFor(actor.agencyId, own.id)).find((row) => row.id === chatId)!;
-    return this.summary(own, listed, enabled, showNames);
+    return this.summary(own, listed, enabled);
   }
 
-  private summary(
-    own: ChatProfile,
-    row: ListedConversation,
-    enabled: boolean,
-    showNames: boolean,
-  ): ChatSummary {
+  /**
+   * One conversation as the member sees it. The other person's name is always given: a chat only exists between two
+   * people whose proposal was accepted, and an accepted proposal shows the name on the person page too, whatever
+   * fields staff released before (owner, 22 December 2026: the chat showed a member code where the page had a name).
+   */
+  private summary(own: ChatProfile, row: ListedConversation, enabled: boolean): ChatSummary {
     return {
       id: row.id,
       status: row.status,
@@ -497,7 +488,7 @@ export class ChatService {
       other: {
         profileId: row.other.profileId,
         memberCode: row.other.memberCode,
-        fullName: showNames ? row.other.fullName : null,
+        fullName: row.other.fullName,
       },
       requestedAt: row.requestedAt,
       acceptedAt: row.acceptedAt,

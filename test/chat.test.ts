@@ -116,7 +116,6 @@ function fixture(
         unread: 0,
         preview: null,
       })),
-    visibleFields: async () => null,
     unreadFrom: async () => 0,
     insertMessage: async (_a: string, m: { body: string }) => {
       sent.push(m.body);
@@ -144,6 +143,13 @@ await test('connected clients chat at once: nobody asks and nobody answers', asy
   // The other person opening the same chat changes nothing.
   assert.equal((await f.service.request(nusrat, 'i1', 'c')).status, 'active');
   assert.equal((await f.service.send(nusrat, 'c1', 'hello')).mine, true);
+});
+
+await test('a chat names the other person, as their page does once connected', async () => {
+  const f = fixture();
+  await f.service.request(rahim, 'i1', 'c');
+  const { items } = await f.service.list(rahim);
+  assert.equal(items[0]!.other.fullName, 'Nusrat');
 });
 
 await test('a message is stored with contacts hidden, and refused when the chat is not usable', async () => {

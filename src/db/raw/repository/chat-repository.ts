@@ -107,17 +107,6 @@ export class ChatRepository {
     return profile(result.rows[0] as Row | undefined);
   }
 
-  /** The visible fields staff chose for a member, null when none were set. */
-  async visibleFields(tx: Transaction, agencyId: string, profileId: string) {
-    const result = await tx.query(
-      `SELECT visible_fields FROM matrimony.client_release_settings
-        WHERE agency_id = $1 AND client_profile_id = $2`,
-      [agencyId, profileId],
-    );
-    const row = result.rows[0] as Row | undefined;
-    return row ? (row.visible_fields as string[]) : null;
-  }
-
   async interest(tx: Transaction, agencyId: string, id: string) {
     const result = await tx.query(
       `SELECT id, status, sender_profile_id, recipient_profile_id FROM matrimony.interests
