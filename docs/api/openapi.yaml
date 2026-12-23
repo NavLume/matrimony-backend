@@ -11447,6 +11447,7 @@ components:
             phone: { type: string, maxLength: 40 }
             email: { type: string, maxLength: 200 }
             hours: { $ref: '#/components/schemas/LocalizedText' }
+        social: { $ref: '#/components/schemas/SocialLinks' }
         home:
           type: object
           description: Optional homepage copy that replaces the platform's default wording, and the order and visibility of the parts below the first screen.
@@ -11583,6 +11584,18 @@ components:
               title: { $ref: '#/components/schemas/LocalizedText' }
               text: { $ref: '#/components/schemas/LocalizedText' }
 
+    SocialLinks:
+      type: object
+      additionalProperties: false
+      description: >-
+        The agency's own pages, shown as icons in the site's footer. Each is an https address of a page on that
+        network; a bare front page or another site is refused. Missing from the config until the admin first saves it;
+        in a save, left out means kept and an empty text removes the link.
+      properties:
+        facebook: { type: string, maxLength: 300 }
+        instagram: { type: string, maxLength: 300 }
+        youtube: { type: string, maxLength: 300 }
+
     SiteContentInput:
       type: object
       additionalProperties: false
@@ -11594,6 +11607,7 @@ components:
             phone: { type: string, maxLength: 40 }
             email: { type: string, maxLength: 200 }
             hours: { $ref: '#/components/schemas/LocalizedText' }
+        social: { $ref: '#/components/schemas/SocialLinks' }
         home:
           type: object
           additionalProperties: false
@@ -11748,6 +11762,7 @@ components:
             phone: { type: string }
             email: { type: string }
             hours: { $ref: '#/components/schemas/LocalizedText' }
+        social: { $ref: '#/components/schemas/SocialLinks' }
         home:
           type: object
           properties:

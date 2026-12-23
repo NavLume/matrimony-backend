@@ -9,6 +9,7 @@ import {
   SITE_IMAGE_SLOTS,
   THEME_IDS,
 } from './public-config.js';
+import { MAX_SOCIAL_URL, isSocialUrl, type SocialNetwork } from './social-links.js';
 
 /** The address of a picture the platform stored for the agency (always one random id, always WebP). */
 export const SITE_IMAGE_URL = /^\/api\/v1\/public\/branding\/img-[0-9a-f-]{36}\.webp$/;
@@ -55,6 +56,12 @@ const httpsUrl = z
     }
   }, fail('invalid'))
   .optional();
+
+const socialUrl = (network: SocialNetwork) =>
+  clean(MAX_SOCIAL_URL).refine(
+    (value) => value === undefined || isSocialUrl(network, value),
+    fail('invalid'),
+  );
 
 const email = z
   .string(fail('invalid'))
@@ -130,6 +137,15 @@ export const siteContentSchema = z
       .object({ phone: clean(40), email, hours: localized(160) })
       .strict()
       .optional(),
+    /** The footer's social links. Left out: kept as stored; an empty one is removed. */
+    social: z
+      .object({
+        facebook: socialUrl('facebook'),
+        instagram: socialUrl('instagram'),
+        youtube: socialUrl('youtube'),
+      })
+      .strict()
+      .optional(),
     home: z
       .object({
         title: localized(120),
@@ -182,6 +198,8 @@ export type SiteContentInput = z.output<typeof siteContentSchema>;
 /** What the dashboard edits: the same four parts, as stored. */
 export interface SiteContent {
   contact: { phone?: string; email?: string; hours?: { bn?: string; en?: string } };
+  /** Missing until the admin saves the social links for the first time. */
+  social?: { facebook?: string; instagram?: string; youtube?: string };
   home: {
     title?: { bn?: string; en?: string };
     subtitle?: { bn?: string; en?: string };

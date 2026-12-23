@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_BRANCHES, MAX_SLUG_LENGTH, assignSlugs, isBranchSlug } from './branch-slug.js';
+import { MAX_SOCIAL_URL, isSocialUrl, type SocialNetwork } from './social-links.js';
 
 /**
  * An agency's `public_config`: the non-secret content of its public site. See PublicConfig
@@ -134,6 +135,14 @@ const homeSection = z.object({
   items: lenientList(sectionItem, 8),
 });
 
+const socialUrl = (network: SocialNetwork) =>
+  z
+    .string()
+    .max(MAX_SOCIAL_URL)
+    .refine((value) => isSocialUrl(network, value))
+    .optional()
+    .catch(undefined);
+
 const publicConfigSchema = z
   .object({
     name: z.string().max(200).optional().catch(undefined),
@@ -152,6 +161,15 @@ const publicConfigSchema = z
         email: z.string().max(200).optional().catch(undefined),
         /** When the agency answers the phone, as the admin writes it; shown in a member's Call sheet. */
         hours: localizedText.optional(),
+      })
+      .optional()
+      .catch(undefined),
+    /** The agency's social pages. Missing: never set by the admin; empty: the admin wants none. */
+    social: z
+      .object({
+        facebook: socialUrl('facebook'),
+        instagram: socialUrl('instagram'),
+        youtube: socialUrl('youtube'),
       })
       .optional()
       .catch(undefined),

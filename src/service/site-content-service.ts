@@ -94,6 +94,7 @@ export class SiteContentService {
         logoUrl: parsed.branding?.logoUrl,
       },
       contact: parsed.contact ?? {},
+      social: parsed.social,
       home: parsed.home ?? {},
       auth: parsed.auth ?? {},
       about: parsed.about,
@@ -625,6 +626,8 @@ function mergeContent(
     else next[key] = value;
   };
   set('contact', pruned(input.contact));
+  // Kept even when empty: it says the admin wants no icons, not that nobody has chosen yet.
+  if (input.social) next.social = pruned(input.social) ?? {};
   set('home', pruned(input.home));
   set('auth', pruned(input.auth));
   set('about', pruned(input.about));

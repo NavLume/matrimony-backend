@@ -126,6 +126,34 @@ await test('an admin saves the words, empty fields are removed and other setting
   assert.equal(state.events[0]?.actorId, admin.accountId);
 });
 
+await test('social links: saved, kept when left out, emptied on request, only pages of that network', async () => {
+  const { service, state } = setup({});
+  const facebook = 'https://www.facebook.com/msbd';
+  assert.equal((await service.get(admin)).social, undefined);
+  await service.update(
+    admin,
+    siteContentSchema.parse({ social: { facebook: ` ${facebook} `, instagram: '', youtube: '' } }),
+    'req-1',
+  );
+  assert.deepEqual(state.config.social, { facebook });
+  assert.equal((await service.get(admin)).social?.facebook, facebook);
+  await service.update(admin, siteContentSchema.parse({ about: { en: 'Hi' } }), 'req-2');
+  assert.deepEqual(state.config.social, { facebook });
+  await service.update(admin, siteContentSchema.parse({ social: { facebook: '' } }), 'req-3');
+  assert.deepEqual(state.config.social, {});
+  assert.deepEqual(parsePublicConfig(state.config).social, {});
+  for (const bad of [
+    'https://facebook.com/',
+    'http://facebook.com/msbd',
+    'https://notfacebook.com/msbd',
+    'https://instagram.com/msbd',
+    'javascript:alert(1)',
+  ]) {
+    assert.equal(siteContentSchema.safeParse({ social: { facebook: bad } }).success, false, bad);
+    assert.equal(parsePublicConfig({ social: { facebook: bad } }).social?.facebook, undefined, bad);
+  }
+});
+
 await test('where the subject of a picture is: kept beside the pictures, centre not stored, left out kept', async () => {
   const hero = '/api/v1/public/branding/img-00000000-0000-4000-8000-000000000001.webp';
   const { service, state } = setup({ images: { hero } });
