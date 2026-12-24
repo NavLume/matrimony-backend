@@ -7,7 +7,8 @@ import { LEAD_SOURCES, type LeadSource } from './consultation.js';
  * - The funnel by source: visits (counted, no person stored) → enquiries → number proved → called → became a client →
  *   paid, and the money paid, for enquiries made in a period. A source with no visits recorded still shows its
  *   enquiries (visits were only counted from this date).
- * - The platform's share of a payment. The agency's admin never sees it.
+ * - The platform's share. Only the platform owners' panel shows it, never the agency's admin; the rule is in
+ *   db/raw/query/client-origin.ts.
  */
 const fail = (key: string) => ({ error: key });
 

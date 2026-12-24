@@ -58,6 +58,12 @@ const schema = z
     IO_TIMEOUT_MS: integer(5000),
     REDIS_URL: url,
     TENANT_HOSTS: tenantMap,
+    // The address of the platform owners' own panel (for example `console.example.com`). It must not be an agency's
+    // address. Left out, the panel does not exist on this server.
+    PLATFORM_HOST: z
+      .string()
+      .regex(/^[a-z0-9.-]+$/)
+      .optional(),
     // The key that signs access tokens: an elliptic-curve P-256 private key in PKCS#8 PEM form.
     // Generate one with `npm run auth:keygen`. Keep it out of the repository.
     AUTH_JWT_PRIVATE_KEY: z.string().min(1),
@@ -192,6 +198,12 @@ const schema = z
       if (!allowed.includes(new URL(value).protocol))
         ctx.addIssue({ code: 'custom', path: [field], message: 'Unsupported protocol' });
     }
+    if (c.PLATFORM_HOST && c.TENANT_HOSTS[c.PLATFORM_HOST])
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PLATFORM_HOST'],
+        message: "The platform's panel needs an address of its own, not an agency's",
+      });
     if (Boolean(c.TURNSTILE_SITE_KEY) !== Boolean(c.TURNSTILE_SECRET_KEY))
       ctx.addIssue({
         code: 'custom',

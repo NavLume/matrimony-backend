@@ -38,6 +38,7 @@ tags:
   - name: Matches
   - name: Connections
   - name: Staff
+  - name: Platform
 
 paths:
   /health/live:
@@ -9314,8 +9315,518 @@ paths:
             image/webp: { schema: { type: string, format: binary } }
         '404': { description: No such picture. }
 
+  /api/v1/platform/auth/login:
+    post:
+      tags: [Platform]
+      summary: Sign in to the platform owners' panel
+      description: Only on PLATFORM_HOST; on any other host every platform route answers 404 TENANT_NOT_FOUND. A change must come from the panel's own origin (403 ORIGIN_INVALID). 401 INVALID_CREDENTIALS, 429 TOO_MANY_ATTEMPTS after five wrong tries. Sets the session cookie.
+      security:
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformLoginInput' }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformOperator' }
+
+  /api/v1/platform/auth/session:
+    get:
+      tags: [Platform]
+      summary: Who is signed in
+      description: 401 SESSION_INVALID when there is none.
+      security:
+        - platformSession: []
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformOperator' }
+
+  /api/v1/platform/auth/logout:
+    post:
+      tags: [Platform]
+      summary: Sign out
+      description: Always 204.
+      security:
+        - platformSession: []
+      responses:
+        '204':
+          description: Done.
+
+  /api/v1/platform/auth/password:
+    put:
+      tags: [Platform]
+      summary: Change the own password
+      description: Ends every other session. 400 CURRENT_PASSWORD_WRONG.
+      security:
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformPasswordInput' }
+      responses:
+        '204':
+          description: Done.
+
+  /api/v1/platform/overview:
+    get:
+      tags: [Platform]
+      summary: Every hosted agency in a month
+      description: Business figures only.
+      security:
+        - platformSession: []
+      parameters:
+        - {
+            name: month,
+            in: query,
+            description: 'Default this month (Bangladesh).',
+            schema: { type: string, pattern: '^20\d{2}-(0[1-9]|1[0-2])$' },
+          }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformOverview' }
+
+  /api/v1/platform/agencies/{id}:
+    get:
+      tags: [Platform]
+      summary: One agency in a month
+      description: 404 AGENCY_NOT_FOUND.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - {
+            name: month,
+            in: query,
+            description: 'Default this month (Bangladesh).',
+            schema: { type: string, pattern: '^20\d{2}-(0[1-9]|1[0-2])$' },
+          }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformAgencyDetail' }
+
+  /api/v1/platform/agencies/{id}/leads:
+    get:
+      tags: [Platform]
+      summary: The enquiries of a month, and the funnel by source
+      description: Each enquiry with the name and number the visitor left; a client it became with their name, phone number and email. The search and the filters narrow the list, not the funnel. `remaining` is an open enquiry that has brought no payment yet, a client already or not.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - {
+            name: month,
+            in: query,
+            description: 'Default this month (Bangladesh); `all` for everything since the start.',
+            schema: { type: string, pattern: '^(all|20\d{2}-(0[1-9]|1[0-2]))$' },
+          }
+        - {
+            name: filter,
+            in: query,
+            schema:
+              { type: string, enum: [all, paid, remaining, not_called, no_client], default: all },
+          }
+        - {
+            name: source,
+            in: query,
+            schema:
+              {
+                type: string,
+                enum: [qr, google, facebook, whatsapp, old_site, other_site, direct],
+              },
+          }
+        - {
+            name: q,
+            in: query,
+            description: 'Part of a name, a reference with or without its dash, or a phone number.',
+            schema: { type: string, maxLength: 80 },
+          }
+        - {
+            name: page,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 1000, default: 1 },
+          }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformLeads' }
+
+  /api/v1/platform/agencies/{id}/clients:
+    get:
+      tags: [Platform]
+      summary: The clients who joined in a month, with the biodata they were given and what they paid
+      description: Each client with their name, phone number and email address (from the biodata's contact, else the account they sign in with); no other list of the panel names a client. `given` counts the other people's profiles the agency released to the client, whatever they answered.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - {
+            name: month,
+            in: query,
+            description: 'When they joined. Default this month (Bangladesh); `all` for everybody.',
+            schema: { type: string, pattern: '^(all|20\d{2}-(0[1-9]|1[0-2]))$' },
+          }
+        - {
+            name: filter,
+            in: query,
+            schema:
+              {
+                type: string,
+                enum:
+                  [
+                    all,
+                    waiting,
+                    no_fee,
+                    fee_set,
+                    unpaid,
+                    paid,
+                    part_paid,
+                    paid_up,
+                    given,
+                    not_given,
+                    matched,
+                  ],
+                default: all,
+              },
+          }
+        - {
+            name: came,
+            in: query,
+            description: 'Registered themselves, written down by the office, or (either way) after a website enquiry.',
+            schema: { type: string, enum: [self, office, enquiry] },
+          }
+        - {
+            name: agent,
+            in: query,
+            description: "One staff member's clients (their id), or `none` for those nobody looks after.",
+            schema: { type: string, pattern: '^(none|[0-9a-fA-F-]{36})$' },
+          }
+        - { name: step, in: query, schema: { $ref: '#/components/schemas/ClientStepName' } }
+        - {
+            name: q,
+            in: query,
+            description: 'Part of a name, an email address, a member ID or a phone number.',
+            schema: { type: string, maxLength: 80 },
+          }
+        - {
+            name: page,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 1000, default: 1 },
+          }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformClients' }
+
+  /api/v1/platform/agencies/{id}/payments/{paymentId}/file:
+    get:
+      tags: [Platform]
+      summary: The receipt kept with a payment
+      description: What the client sent as proof, or the agency's invoice. Every opening is written in the panel's log. PAYMENT_FILE_NOT_FOUND when the payment has no file (cash in the office).
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+
+  /api/v1/platform/agencies/{id}/money:
+    get:
+      tags: [Platform]
+      summary: The payments of a month and the platform's share
+      description: Every payment of the month; a cancelled one is listed but in no total. The share is `percent` of every payment that is not cancelled, however the client came (`origin`). The agency's admin has no such report.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - {
+            name: month,
+            in: query,
+            description: 'Default this month (Bangladesh); `all` for everything since the start.',
+            schema: { type: string, pattern: '^(all|20\d{2}-(0[1-9]|1[0-2]))$' },
+          }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformMoney' }
+
+  /api/v1/platform/agencies/{id}/dues:
+    get:
+      tags: [Platform]
+      summary: Our share since the start, what the agency paid of it and what is left
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The account as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformDues' }
+
+  /api/v1/platform/agencies/{id}/settlements:
+    post:
+      tags: [Platform]
+      summary: Write down a payment the agency made to us
+      description: Logged. Never changed afterwards; a mistake is cancelled and written again.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformSettlementInput' }
+      responses:
+        '200':
+          description: The account as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformDues' }
+
+  /api/v1/platform/agencies/{id}/settlements/{settlementId}/cancel:
+    post:
+      tags: [Platform]
+      summary: Take a wrongly written payment out of the account
+      description: Logged; the line stays, marked cancelled. SETTLEMENT_NOT_FOUND when there is none or it was cancelled before.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: settlementId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 5, maxLength: 300 }
+      responses:
+        '200':
+          description: The account as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformDues' }
+
+  /api/v1/platform/agencies/{id}/staff:
+    get:
+      tags: [Platform]
+      summary: The agency's team and their work
+      description: Admins and agents.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformStaffList' }
+
+  /api/v1/platform/agencies/{id}/activity:
+    get:
+      tags: [Platform]
+      summary: What happened in the agency
+      description: Newest first, 25 to a page. `clients` are the clients it was about; `subject` an enquiry's reference or a staff member's name.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - {
+            name: who,
+            in: query,
+            description: "Whose work: the agency's staff, one kind of them, or everybody and the system.",
+            schema: { type: string, enum: [staff, admin, agent, everyone], default: staff },
+          }
+        - {
+            name: staffId,
+            in: query,
+            description: 'One staff member, whatever `who` says.',
+            schema: { type: string, format: uuid },
+          }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - {
+            name: group,
+            in: query,
+            schema:
+              {
+                type: string,
+                enum:
+                  [
+                    signins,
+                    people,
+                    profiles,
+                    proposals,
+                    meetings,
+                    payments,
+                    safety,
+                    chats,
+                    guardians,
+                    site,
+                  ],
+              },
+          }
+        - {
+            name: page,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 1000, default: 1 },
+          }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformActivity' }
+
+  /api/v1/platform/agencies/{id}/status:
+    put:
+      tags: [Platform]
+      summary: Turn an agency off or on
+      description: Off closes its website and apps for everybody and stops its reminders; nothing is deleted. Turning off needs its hostname in confirm. Logged.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformStatusInput' }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformAgency' }
+
+  /api/v1/platform/agencies/{id}/chat:
+    put:
+      tags: [Platform]
+      summary: Turn chat between members off or on
+      description: Logged.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformChatInput' }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformAgency' }
+
+  /api/v1/platform/audit:
+    get:
+      tags: [Platform]
+      summary: The panel's own log
+      description: Newest first, 25 to a page. `done` is everything but opening a list that names people; `seen` is who looked at whose details (`clients`, `leads` and `receipts` are parts of it) and when they signed in (`signins`). What was typed in a search is never kept.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: agencyId, in: query, schema: { type: string, format: uuid } }
+        - {
+            name: kind,
+            in: query,
+            schema:
+              {
+                type: string,
+                enum: [done, seen, clients, leads, receipts, signins],
+                default: done,
+              },
+          }
+        - { name: operatorId, in: query, schema: { type: string, format: uuid } }
+        - {
+            name: page,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 1000, default: 1 },
+          }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformAudit' }
+
+  /api/v1/platform/checks:
+    get:
+      tags: [Platform]
+      summary: What about the money is worth a question, over every agency
+      description: A match without a fee, a total fee or a payment made smaller, a payment cancelled or deleted, and an agent whose clients still owe but paid nothing for `idleDays` days. Newest first. Changes of a total fee are kept since migration 111.
+      security:
+        - platformSession: []
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformChecks' }
+
+  /api/v1/platform/agencies/{id}/statement:
+    get:
+      tags: [Platform]
+      summary: One month of the account between an agency and the platform
+      description: As the books stand now, so a payment cancelled or added later changes the month it belongs to. `closing` is `opening + share - received`. A month to come is refused.
+      security:
+        - platformSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - {
+            name: month,
+            in: query,
+            description: 'Default this month (Bangladesh).',
+            schema: { type: string, pattern: '^20\d{2}-(0[1-9]|1[0-2])$' },
+          }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformStatement' }
+
 components:
   securitySchemes:
+    platformSession:
+      type: apiKey
+      in: cookie
+      name: __Host-matrimony-platform
+      description: The platform owners' panel only (HttpOnly, SameSite=Strict). It has nothing to do with an agency's tokens.
     bearerAuth:
       type: http
       scheme: bearer
@@ -12018,6 +12529,735 @@ components:
         callAgainAt: { type: [string, 'null'], format: date-time }
         calledBy: { type: [string, 'null'] }
         calledAt: { type: string, format: date-time }
+    PlatformLoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, maxLength: 254 }
+        password: { type: string, maxLength: 256 }
+    PlatformPasswordInput:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string }
+        newPassword: { type: string, minLength: 10, maxLength: 128 }
+    PlatformStatusInput:
+      type: object
+      required: [status, reason]
+      properties:
+        status: { type: string, enum: [active, suspended] }
+        reason: { type: string, minLength: 5, maxLength: 300 }
+        confirm: { type: string, description: "The agency's hostname, needed to turn it off." }
+    PlatformChatInput:
+      type: object
+      required: [enabled, reason]
+      properties:
+        enabled: { type: boolean }
+        reason: { type: string, minLength: 5, maxLength: 300 }
+    PlatformOperator:
+      type: object
+      required: [id, email, displayName]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        displayName: { type: string }
+    PlatformAgency:
+      type: object
+      required: [id, name, hostname, status, appCode, chatEnabled, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        hostname: { type: string }
+        status: { type: string, enum: [active, suspended] }
+        appCode: { type: [string, 'null'] }
+        chatEnabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    PlatformMonth:
+      type: object
+      required: [month, visits, leads, newClients, collected, share, received, matches, given]
+      properties:
+        month: { type: string }
+        visits: { type: integer }
+        leads: { type: integer }
+        newClients: { type: integer }
+        collected: { type: integer, description: Whole taka. }
+        share: { type: integer }
+        received: { type: integer, description: 'What the agency paid us in the month.' }
+        matches: { type: integer }
+        given: { type: integer, description: 'Biodata given to clients.' }
+    PlatformStanding:
+      type: object
+      required:
+        [
+          clients,
+          fromLead,
+          online,
+          office,
+          withLogin,
+          live,
+          verified,
+          suggested,
+          introduced,
+          met,
+          matched,
+          agreed,
+          collected,
+          officePaid,
+          share,
+          toCome,
+          received,
+          outstanding,
+          given,
+          leads,
+          leadsClient,
+          leadsPaid,
+          leadsRemaining,
+          leadsMatched,
+          admins,
+          agents,
+          leadsLate,
+          leadsUnlinked,
+          claimsWaiting,
+          oldestClaimAt,
+          lastStaffAt,
+        ]
+      properties:
+        clients: { type: integer }
+        fromLead: { type: integer }
+        online: { type: integer }
+        office: { type: integer }
+        withLogin: { type: integer }
+        live: { type: integer }
+        verified: { type: integer }
+        suggested: { type: integer }
+        introduced: { type: integer }
+        met: { type: integer }
+        matched: { type: integer }
+        agreed:
+          {
+            type: integer,
+            description: 'What share and toCome are reckoned from: collected plus what open clients still have to pay.',
+          }
+        collected: { type: integer }
+        officePaid:
+          {
+            type: integer,
+            description: 'The part of collected from clients the office added itself.',
+          }
+        share: { type: integer, description: 'Our share of collected.' }
+        toCome:
+          {
+            type: integer,
+            description: 'Our share of what open clients still have to pay of their agreed fee.',
+          }
+        received: { type: integer, description: 'What the agency has paid us.' }
+        outstanding:
+          { type: integer, description: 'Share less received; below zero when paid ahead.' }
+        given: { type: integer }
+        leads: { type: integer }
+        leadsClient: { type: integer }
+        leadsPaid: { type: integer }
+        leadsRemaining: { type: integer }
+        leadsMatched: { type: integer }
+        admins: { type: integer }
+        agents: { type: integer }
+        leadsLate: { type: integer }
+        leadsUnlinked: { type: integer }
+        claimsWaiting: { type: integer }
+        oldestClaimAt: { type: [string, 'null'], format: date-time }
+        lastStaffAt: { type: [string, 'null'], format: date-time }
+    PlatformAttention:
+      type: object
+      required: [kind, agencyId, value]
+      properties:
+        kind:
+          {
+            type: string,
+            enum: [suspended, staff_quiet, leads_late, leads_unlinked, claims_waiting],
+          }
+        agencyId: { type: string, format: uuid }
+        value: { type: integer, description: 'Items, or days (staff_quiet).' }
+    PlatformAgencyRow:
+      type: object
+      required: [agency, month, before, standing]
+      properties:
+        agency: { $ref: '#/components/schemas/PlatformAgency' }
+        month: { $ref: '#/components/schemas/PlatformMonth' }
+        before: { $ref: '#/components/schemas/PlatformMonth' }
+        standing: { $ref: '#/components/schemas/PlatformStanding' }
+    PlatformOverview:
+      type: object
+      required: [month, percent, agencies, months, attention]
+      properties:
+        month: { type: string }
+        percent: { type: integer }
+        agencies: { type: array, items: { $ref: '#/components/schemas/PlatformAgencyRow' } }
+        months: { type: array, items: { $ref: '#/components/schemas/PlatformMonth' } }
+        attention: { type: array, items: { $ref: '#/components/schemas/PlatformAttention' } }
+    PlatformAgencyDetail:
+      type: object
+      required: [agency, month, before, standing, latest, percent, months, attention]
+      properties:
+        agency: { $ref: '#/components/schemas/PlatformAgency' }
+        month: { $ref: '#/components/schemas/PlatformMonth' }
+        before: { $ref: '#/components/schemas/PlatformMonth' }
+        standing: { $ref: '#/components/schemas/PlatformStanding' }
+        latest: { type: array, items: { $ref: '#/components/schemas/PlatformPayment' } }
+        percent: { type: integer }
+        months: { type: array, items: { $ref: '#/components/schemas/PlatformMonth' } }
+        attention: { type: array, items: { $ref: '#/components/schemas/PlatformAttention' } }
+    PlatformPerson:
+      description: Who a client is. The phone number and email come from the biodata's contact, else from the account they sign in with.
+      type: object
+      required: [memberCode, name, phone, email]
+      properties:
+        memberCode: { type: string }
+        name: { type: [string, 'null'], description: Null once the client was erased. }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+    PlatformLead:
+      type: object
+      required:
+        [
+          id,
+          reference,
+          createdAt,
+          source,
+          campaign,
+          name,
+          phone,
+          verified,
+          calledAt,
+          late,
+          status,
+          client,
+          paid,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        reference: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        source:
+          { type: string, enum: [qr, google, facebook, whatsapp, old_site, other_site, direct] }
+        campaign: { type: [string, 'null'] }
+        name: { type: string }
+        phone: { type: string }
+        verified: { type: boolean }
+        calledAt: { type: [string, 'null'], format: date-time }
+        late: { type: boolean }
+        status: { type: string, enum: [new, contacted, closed] }
+        client:
+          description: Who the enquiry became, once it is a client.
+          anyOf:
+            - { $ref: '#/components/schemas/PlatformPerson' }
+            - { type: 'null' }
+        paid: { type: integer }
+    PlatformLeads:
+      type: object
+      required: [month, funnel, items, total, page, pageSize]
+      properties:
+        month: { type: string }
+        funnel:
+          {
+            type: object,
+            required: [total, bySource],
+            properties:
+              {
+                total: { $ref: '#/components/schemas/FunnelCounts' },
+                bySource:
+                  {
+                    type: array,
+                    items:
+                      {
+                        allOf:
+                          [
+                            { $ref: '#/components/schemas/FunnelCounts' },
+                            {
+                              type: object,
+                              required: [source],
+                              properties:
+                                {
+                                  source:
+                                    {
+                                      type: string,
+                                      enum:
+                                        [
+                                          qr,
+                                          google,
+                                          facebook,
+                                          whatsapp,
+                                          old_site,
+                                          other_site,
+                                          direct,
+                                        ],
+                                    },
+                                },
+                            },
+                          ],
+                      },
+                  },
+              },
+          }
+        items: { type: array, items: { $ref: '#/components/schemas/PlatformLead' } }
+        total: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+    PlatformClient:
+      type: object
+      required:
+        [
+          id,
+          memberCode,
+          name,
+          phone,
+          email,
+          joinedAt,
+          origin,
+          selfRegistered,
+          leadSource,
+          status,
+          agent,
+          step,
+          matchedOn,
+          given,
+          lastGivenAt,
+          fee,
+          paid,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        memberCode: { type: string }
+        name: { type: [string, 'null'], description: Null once the client was erased. }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        joinedAt: { type: string, format: date-time }
+        origin: { type: string, enum: [enquiry, online, office] }
+        selfRegistered:
+          { type: boolean, description: Made the account themselves; an enquiry may have come first. }
+        leadSource:
+          description: Where their first website enquiry came from; null without one.
+          anyOf:
+            - { type: string, enum: [qr, google, facebook, whatsapp, old_site, other_site, direct] }
+            - { type: 'null' }
+        status: { type: string }
+        agent:
+          description: Who looks after the client now; null while nobody does.
+          anyOf:
+            - type: object
+              required: [id, name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+            - { type: 'null' }
+        step: { $ref: '#/components/schemas/ClientStep' }
+        matchedOn: { type: [string, 'null'], format: date }
+        given: { type: integer }
+        lastGivenAt: { type: [string, 'null'], format: date-time }
+        fee: { type: [integer, 'null'], description: 'The total fee agreed with the client.' }
+        paid: { type: integer }
+    PlatformClientsSummary:
+      type: object
+      description: How far the clients who joined in the month have come, whatever the list is narrowed to. `leads` are the enquiries of that month. Fees and payments as they stand today.
+      required: [leads, clients, self, enquiry, feeSet, paid, paidUp, matched]
+      properties:
+        leads: { type: integer }
+        clients: { type: integer }
+        self: { type: integer, description: Registered themselves. }
+        enquiry: { type: integer, description: Came after a website enquiry. }
+        feeSet: { type: integer }
+        paid: { type: integer, description: Made a first payment. }
+        paidUp: { type: integer, description: Paid the whole agreed fee. }
+        matched: { type: integer }
+    PlatformClients:
+      type: object
+      required: [month, percent, summary, items, total, page, pageSize]
+      properties:
+        month: { type: string }
+        percent: { type: integer }
+        summary: { $ref: '#/components/schemas/PlatformClientsSummary' }
+        items: { type: array, items: { $ref: '#/components/schemas/PlatformClient' } }
+        total: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+    PlatformPayment:
+      type: object
+      required:
+        [
+          id,
+          paidOn,
+          amount,
+          stage,
+          method,
+          memberCode,
+          name,
+          phone,
+          email,
+          cancelled,
+          origin,
+          recordedAt,
+          recordedBy,
+          receiptNo,
+          file,
+          leadReference,
+          leadSource,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        paidOn: { type: string, format: date }
+        amount: { type: integer }
+        stage: { type: string }
+        method: { type: [string, 'null'] }
+        memberCode: { type: string }
+        name: { type: [string, 'null'], description: Null once the client was erased. }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        cancelled: { type: boolean }
+        origin: { type: string, enum: [enquiry, online, office] }
+        recordedAt: { type: string, format: date-time }
+        recordedBy: { type: string }
+        receiptNo: { type: [string, 'null'] }
+        file: { type: [string, 'null'], enum: [proof, invoice, null] }
+        leadReference: { type: [string, 'null'] }
+        leadSource:
+          {
+            anyOf:
+              [
+                {
+                  type: string,
+                  enum: [qr, google, facebook, whatsapp, old_site, other_site, direct],
+                },
+                { type: 'null' },
+              ],
+          }
+    PlatformMoney:
+      type: object
+      required: [month, percent, collected, share, claimsWaiting, oldestClaimAt, payments, fees]
+      properties:
+        month: { type: string }
+        percent: { type: integer }
+        collected: { type: integer }
+        share: { type: integer }
+        claimsWaiting: { type: integer }
+        oldestClaimAt: { type: [string, 'null'], format: date-time }
+        payments: { type: array, items: { $ref: '#/components/schemas/PlatformPayment' } }
+        fees:
+          description: >-
+            Each client with what was agreed and asked for. A month lists those who paid in it; `all` also those who
+            have only agreed a fee, unless their file was closed.
+          type: array
+          items: { $ref: '#/components/schemas/PlatformClientFees' }
+    PlatformClientFees:
+      type: object
+      required:
+        [memberCode, name, phone, email, origin, leadReference, leadSource, agent, fee, paid, parts]
+      properties:
+        memberCode: { type: string }
+        name: { type: [string, 'null'], description: Null once the client was erased. }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        origin: { type: string, enum: [enquiry, online, office] }
+        leadReference: { type: [string, 'null'] }
+        leadSource:
+          type: [string, 'null']
+          enum: [qr, google, facebook, whatsapp, old_site, other_site, direct, null]
+        agent: { type: [string, 'null'], description: Who looks after the client now. }
+        fee: { type: [integer, 'null'], description: 'The total fee agreed with the client.' }
+        paid: { type: integer, description: 'Paid in all, whatever the month.' }
+        parts:
+          description: In the order they were asked for; cancelled payments last.
+          type: array
+          items: { $ref: '#/components/schemas/PlatformFeePart' }
+    PlatformFeePart:
+      type: object
+      required: [name, stage, amount, state, payment]
+      properties:
+        name:
+          type: [string, 'null']
+          description: As the agent named it; null for a payment that belongs to no named fee.
+        stage: { type: string }
+        amount: { type: integer }
+        state: { type: string, enum: [paid, checking, unpaid, cancelled] }
+        payment:
+          type: [object, 'null']
+          required: [id, amount, paidOn, recordedAt, recordedBy, receiptNo, file]
+          properties:
+            id: { type: string, format: uuid }
+            amount: { type: integer }
+            paidOn: { type: string, format: date }
+            recordedAt: { type: string, format: date-time }
+            recordedBy: { type: string }
+            receiptNo: { type: [string, 'null'] }
+            file: { type: [string, 'null'], enum: [proof, invoice, null] }
+    PlatformSettlementInput:
+      type: object
+      additionalProperties: false
+      required: [amount, paidOn, method]
+      properties:
+        amount: { type: integer, minimum: 1, maximum: 100000000, description: Whole taka. }
+        paidOn: { type: string, format: date, description: Today at the latest. }
+        method: { type: string, enum: [bank, bkash, cash, other] }
+        reference: { type: [string, 'null'], maxLength: 60 }
+        note: { type: [string, 'null'], maxLength: 300 }
+    PlatformSettlement:
+      type: object
+      required: [id, amount, paidOn, method, reference, note, recordedBy, recordedAt, cancelled]
+      properties:
+        id: { type: string, format: uuid }
+        amount: { type: integer }
+        paidOn: { type: string, format: date }
+        method: { type: string, enum: [bank, bkash, cash, other] }
+        reference: { type: [string, 'null'] }
+        note: { type: [string, 'null'] }
+        recordedBy: { type: string }
+        recordedAt: { type: string, format: date-time }
+        cancelled:
+          type: [object, 'null']
+          required: [at, by, reason]
+          properties:
+            at: { type: string, format: date-time }
+            by: { type: string }
+            reason: { type: string }
+    PlatformDues:
+      type: object
+      required:
+        [percent, agreed, collected, share, officeShare, toCome, received, outstanding, settlements]
+      properties:
+        percent: { type: integer }
+        agreed: { type: integer }
+        collected: { type: integer }
+        share: { type: integer }
+        officeShare: { type: integer }
+        toCome: { type: integer }
+        received: { type: integer }
+        outstanding: { type: integer }
+        settlements: { type: array, items: { $ref: '#/components/schemas/PlatformSettlement' } }
+    PlatformStepCount:
+      type: object
+      required: [step, total, waiting]
+      properties:
+        step: { $ref: '#/components/schemas/ClientStepName' }
+        total: { type: integer }
+        waiting: { type: integer, description: 'For how many of them the agent has to act next.' }
+    PlatformStaff:
+      type: object
+      required:
+        [
+          id,
+          name,
+          role,
+          status,
+          clients,
+          steps,
+          leads,
+          leadsCalled,
+          matches,
+          lastSignInAt,
+          lastWorkAt,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        role: { type: string, enum: [admin, agent] }
+        status: { type: string, enum: [invited, active, disabled] }
+        clients: { type: integer }
+        steps:
+          description: Their clients by step, in the order of the path; steps with nobody are left out.
+          type: array
+          items: { $ref: '#/components/schemas/PlatformStepCount' }
+        leads: { type: integer }
+        leadsCalled: { type: integer }
+        matches: { type: integer }
+        lastSignInAt: { type: [string, 'null'], format: date-time }
+        lastWorkAt: { type: [string, 'null'], format: date-time }
+    PlatformStaffList:
+      type: object
+      required: [staff, unassigned]
+      properties:
+        staff: { type: array, items: { $ref: '#/components/schemas/PlatformStaff' } }
+        unassigned:
+          description: The clients nobody looks after yet.
+          type: object
+          required: [clients, steps]
+          properties:
+            clients: { type: integer }
+            steps: { type: array, items: { $ref: '#/components/schemas/PlatformStepCount' } }
+    PlatformActivity:
+      type: object
+      required: [items, page, more]
+      properties:
+        items:
+          {
+            type: array,
+            items:
+              {
+                type: object,
+                required: [id, type, at, actor, clients, subject],
+                properties:
+                  {
+                    id: { type: string },
+                    type: { type: string },
+                    at: { type: string, format: date-time },
+                    actor:
+                      {
+                        anyOf:
+                          [
+                            {
+                              type: object,
+                              required: [id, name, role],
+                              properties:
+                                {
+                                  id: { type: string, format: uuid },
+                                  name: { type: [string, 'null'] },
+                                  role: { type: string },
+                                },
+                            },
+                            { type: 'null' },
+                          ],
+                      },
+                    clients:
+                      { type: array, items: { $ref: '#/components/schemas/PlatformPerson' } },
+                    subject: { type: [string, 'null'] },
+                  },
+              },
+          }
+        page: { type: integer }
+        more: { type: boolean }
+    PlatformCheck:
+      type: object
+      required: [id, agencyId, kind, day, client, staff, before, after, reason, clients]
+      properties:
+        id: { type: string }
+        agencyId: { type: string, format: uuid }
+        kind:
+          type: string
+          enum:
+            [
+              matched_no_fee,
+              fee_lowered,
+              payment_cancelled,
+              payment_lowered,
+              payment_deleted,
+              agent_no_money,
+            ]
+        day:
+          type: [string, 'null']
+          format: date
+          description: Of the match or the change; for an agent, of the last payment.
+        client:
+          description: Null when it is about an agent.
+          anyOf:
+            - { $ref: '#/components/schemas/PlatformPerson' }
+            - { type: 'null' }
+        staff: { type: [string, 'null'] }
+        before: { type: [integer, 'null'] }
+        after: { type: [integer, 'null'] }
+        reason: { type: [string, 'null'] }
+        clients: { type: [integer, 'null'] }
+    PlatformChecks:
+      type: object
+      required: [percent, idleDays, agencies, items]
+      properties:
+        percent: { type: integer }
+        idleDays: { type: integer }
+        agencies: { type: array, items: { $ref: '#/components/schemas/PlatformNamed' } }
+        items: { type: array, items: { $ref: '#/components/schemas/PlatformCheck' } }
+    PlatformNamed:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    PlatformStatement:
+      type: object
+      required:
+        [
+          agency,
+          month,
+          percent,
+          madeAt,
+          running,
+          opening,
+          collected,
+          share,
+          received,
+          closing,
+          payments,
+          settlements,
+        ]
+      properties:
+        agency:
+          type: object
+          required: [id, name, hostname]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            hostname: { type: string }
+        month: { type: string }
+        percent: { type: integer }
+        madeAt: { type: string, format: date-time }
+        running: { type: boolean, description: The month was not over yet. }
+        opening: { type: integer }
+        collected: { type: integer }
+        share: { type: integer }
+        received: { type: integer }
+        closing: { type: integer }
+        payments:
+          type: array
+          items:
+            type: object
+            required: [id, paidOn, memberCode, name, phone, email, stage, receiptNo, amount]
+            properties:
+              id: { type: string }
+              paidOn: { type: string, format: date }
+              memberCode: { type: string }
+              name: { type: [string, 'null'] }
+              phone: { type: [string, 'null'] }
+              email: { type: [string, 'null'] }
+              stage: { type: string }
+              receiptNo: { type: [string, 'null'] }
+              amount: { type: integer }
+        settlements:
+          type: array
+          items:
+            type: object
+            required: [id, paidOn, method, reference, amount]
+            properties:
+              id: { type: string }
+              paidOn: { type: string, format: date }
+              method: { type: string, enum: [bank, bkash, cash, other] }
+              reference: { type: [string, 'null'] }
+              amount: { type: integer }
+    PlatformAudit:
+      type: object
+      required: [items, operators, page, more]
+      properties:
+        operators: { type: array, items: { $ref: '#/components/schemas/PlatformNamed' } }
+        items:
+          {
+            type: array,
+            items:
+              {
+                type: object,
+                required: [id, at, operator, action, agency, reason, client, searched],
+                properties:
+                  {
+                    id: { type: string },
+                    at: { type: string, format: date-time },
+                    operator: { type: string },
+                    action: { type: string },
+                    agency: { type: [string, 'null'] },
+                    reason: { type: [string, 'null'] },
+                    client:
+                      {
+                        description: Whose receipt was opened.,
+                        anyOf: [{ $ref: '#/components/schemas/PlatformPerson' }, { type: 'null' }],
+                      },
+                    searched: { type: boolean },
+                  },
+              },
+          }
+        page: { type: integer }
+        more: { type: boolean }
     FunnelCounts:
       type: object
       required: [visits, leads, verified, contacted, clients, paying, paid]

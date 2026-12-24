@@ -16,11 +16,32 @@ export class Database {
   }
   async transaction<T>(agencyId: string, operation: (tx: Transaction) => Promise<T>): Promise<T> {
     z.uuid().parse(agencyId);
+    return this.run(operation, { agencyId });
+  }
+  /** Reads one agency for the platform owners' panel, inside that agency's own isolation. It cannot write. */
+  async readOnly<T>(agencyId: string, operation: (tx: Transaction) => Promise<T>): Promise<T> {
+    z.uuid().parse(agencyId);
+    return this.run(operation, { agencyId, readOnly: true });
+  }
+  /**
+   * A transaction of the platform owners' panel: it may use the platform's own tables, and with an agency also that
+   * agency's row (its status and features). Only PlatformDbService calls it.
+   */
+  async platform<T>(operation: (tx: Transaction) => Promise<T>, agencyId?: string): Promise<T> {
+    if (agencyId !== undefined) z.uuid().parse(agencyId);
+    return this.run(operation, { ...(agencyId && { agencyId }), platform: true });
+  }
+  private async run<T>(
+    operation: (tx: Transaction) => Promise<T>,
+    context: { agencyId?: string; readOnly?: boolean; platform?: boolean },
+  ): Promise<T> {
     const client = await this.pool.connect();
     let broken: Error | undefined;
     try {
-      await client.query('BEGIN');
-      await client.query("SELECT set_config('app.agency_id', $1, true)", [agencyId]);
+      await client.query(context.readOnly ? 'BEGIN READ ONLY' : 'BEGIN');
+      if (context.agencyId)
+        await client.query("SELECT set_config('app.agency_id', $1, true)", [context.agencyId]);
+      if (context.platform) await client.query("SELECT set_config('app.platform', 'on', true)");
       const result = await operation(client);
       await client.query('COMMIT');
       return result;

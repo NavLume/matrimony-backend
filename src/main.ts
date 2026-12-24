@@ -11,29 +11,32 @@ async function main() {
   const config = loadConfig();
   const logger = createLogger(config);
   const container = await createApiContainer(config, logger);
+  // While the platform has an agency turned off, nothing is sent to its people and no new work is made for them. Erasing
+  // accounts and old chats goes on: those are promises to people, not a service of the agency.
+  const { whenOn } = container;
   try {
     const app = await buildApp(container);
     app.addHook('onClose', () => container.close());
     // Requests waiting for an agent's review are reminded about on a timer (after 2 days, then every 3).
     const stopReminders = startReviewReminders(
-      container.connections,
+      { remindStale: whenOn((id, c) => container.connections.remindStale(id, c), 0) },
       [...new Set(Object.values(config.TENANT_HOSTS))],
       logger,
     );
     app.addHook('onClose', () => stopReminders());
     // The meeting reminder (the day before) and the texts held back at night are handled on a timer.
     const stopMessages = startMessageRounds(
-      container.meetings,
-      container.outside,
+      { remindUpcoming: whenOn((id) => container.meetings.remindUpcoming(id), 0) },
+      { sweep: whenOn((id) => container.outside.sweep(id), 0) },
       [...new Set(Object.values(config.TENANT_HOSTS))],
       logger,
       undefined,
       // Website enquiries nobody called within the agency's time limit remind the agent, then the admins.
-      container.consultations,
+      { remindOverdue: whenOn((id, c) => container.consultations.remindOverdue(id, c), 0) },
       // Match requests whose two sides are ready are recorded.
-      container.matchRequests,
+      { settleAll: whenOn((id, c) => container.matchRequests.settleAll(id, c), 0) },
       // Membership packages near or past their end remind the agent and the client.
-      container.packages,
+      { remindDue: whenOn((id, c) => container.packages.remindDue(id, c), 0) },
     );
     app.addHook('onClose', () => stopMessages());
     const stopErasure = startAccountErasure(
@@ -50,7 +53,7 @@ async function main() {
     app.addHook('onClose', () => stopChats());
     // Candidate lists are refreshed once a night, from 2 am Bangladesh time.
     const stopNightly = startNightlyRefresh(
-      container.candidates,
+      { refreshNightly: whenOn((id) => container.candidates.refreshNightly(id), null) },
       [...new Set(Object.values(config.TENANT_HOSTS))],
       logger,
     );

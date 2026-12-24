@@ -20,3 +20,15 @@ www.msbdmatrimony.com {
 	tls /etc/caddy/origin/cert.pem /etc/caddy/origin/key.pem
 	redir https://msbdmatrimony.com{uri} permanent
 }
+
+# The platform owners' panel. It exists only while PLATFORM_HOST in backend.env and frontend.env holds this address.
+# After a change to this file: docker compose up -d --force-recreate caddy
+console.msbdmatrimony.com {
+	tls /etc/caddy/origin/cert.pem /etc/caddy/origin/key.pem
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy frontend:3000
+}

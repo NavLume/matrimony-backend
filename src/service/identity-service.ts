@@ -35,6 +35,10 @@ export class IdentityService {
     if (!tenant) throw new AppError(404, 'AGENCY_CODE_NOT_FOUND');
     return tenant;
   }
+  /** Whether the agency is on; the platform can turn one off. */
+  async isOn(agencyId: string) {
+    return (await this.db.tenant(agencyId)) !== null;
+  }
   /** An agency by its id, for what runs without a request (the name in a push). */
   async tenantById(agencyId: string) {
     const tenant = await this.db.tenant(agencyId);

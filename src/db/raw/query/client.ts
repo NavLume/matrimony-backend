@@ -80,6 +80,15 @@ export const clientListQuery = `SELECT ${ITEM}
  ORDER BY p.updated_at DESC, p.id DESC
  LIMIT $10`;
 
+/**
+ * Where clients stand, for the platform's own panel: no name is read. $1 agency; $2 only these profiles, or null for
+ * every client the agency has.
+ */
+export const clientStepsQuery = `SELECT p.id, p.assigned_agent_id, p.status, p.verified_at IS NOT NULL AS verified,
+ ${STEP_FACTS}
+ FROM matrimony.member_profiles p
+ WHERE p.agency_id = $1 AND p.erased_at IS NULL AND ($2::uuid[] IS NULL OR p.id = ANY($2::uuid[]))`;
+
 /** One client in the list's shape, for the step on the client page. $1 agency, $2 profile. */
 export const clientItemQuery = `SELECT ${ITEM}
  FROM matrimony.member_profiles p

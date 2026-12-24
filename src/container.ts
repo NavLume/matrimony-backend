@@ -1,6 +1,11 @@
 import type { AppConfig } from './config/env.js';
 import type { Logger } from 'pino';
 import { createDatabase } from './db/config/database.js';
+import { PlatformRepository } from './super-admin/db/repository/platform-repository.js';
+import { PlatformDbService } from './super-admin/db/platform-db-service.js';
+import { PlatformSessionRepository } from './super-admin/cache/platform-session-repository.js';
+import { PlatformAuthProcess } from './super-admin/process/platform-auth-process.js';
+import { PlatformService } from './super-admin/service/platform-service.js';
 import { TrialRepository } from './db/raw/repository/trial-repository.js';
 import { TrialDbService } from './db/service/trial-db-service.js';
 import { TrialProcess } from './process/trial-process.js';
@@ -222,6 +227,12 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
       config.TENANT_HOSTS,
     );
     const box = new SecretBox(config.SESSION_ENCRYPTION_KEY);
+    // The platform owners' panel: the one place that reads more than one agency.
+    const platformDb = new PlatformDbService(
+      db,
+      new PlatformRepository(),
+      new LeadReportRepository(),
+    );
     const sessions = new SessionRepository(redis);
     const throttle = new ThrottleRepository(redis);
     const credentials = new CredentialService(
@@ -609,6 +620,27 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
         new ClientDbService(db, new ClientRepository(), new EventRepository()),
         profiles,
       ),
+      /** The same job, skipped (with `off` as its answer) for an agency the platform has turned off. */
+      whenOn:
+        <R>(job: (agencyId: string, correlationId: string) => Promise<R>, off: R) =>
+        async (agencyId: string, correlationId = ''): Promise<R> =>
+          (await identities.isOn(agencyId)) ? job(agencyId, correlationId) : off,
+      platform: config.PLATFORM_HOST
+        ? {
+            auth: new PlatformAuthProcess(
+              platformDb,
+              new PlatformSessionRepository(redis),
+              throttle,
+              new PasswordHasher(),
+              config.SESSION_TTL_SECONDS,
+            ),
+            service: new PlatformService(
+              platformDb,
+              [...new Set(Object.values(config.TENANT_HOSTS))],
+              storage,
+            ),
+          }
+        : undefined,
       ready: async () => {
         await db.ping();
         await redis.ping();

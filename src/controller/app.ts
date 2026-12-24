@@ -63,6 +63,11 @@ import { registerMeetingController } from './meeting-controller.js';
 import { registerVerificationController } from './verification-controller.js';
 import { registerReportController } from './report-controller.js';
 import { registerChatController } from './chat-controller.js';
+import {
+  guardPlatform,
+  registerPlatformController,
+  type PlatformRoutes,
+} from '../super-admin/controller/platform-controller.js';
 import { registerTrialController } from './trial-controller.js';
 import { registerMobileController } from './mobile-controller.js';
 import { registerDeviceAuthController } from './device-auth-controller.js';
@@ -233,6 +238,8 @@ export interface AppDependencies {
   /** Undefined in tests that do not need it. */
   chats?: Parameters<typeof registerChatController>[1];
   trials?: Parameters<typeof registerTrialController>[1];
+  /** The platform owners' panel; its routes exist only when it is given and PLATFORM_HOST is set. */
+  platform?: PlatformRoutes;
   /** Undefined in tests that do not need it. */
   mobile?: Pick<MobileService, 'agencyByCode' | 'versionStatus'>;
   identities: Pick<IdentityService, 'tenant'>;
@@ -295,15 +302,22 @@ export async function buildApp(deps: AppDependencies) {
     timeWindow: 60000,
     skipOnError: false,
     keyGenerator: (req) =>
-      req.principal ? `u:${req.principal.agencyId}:${req.principal.id}` : req.ip,
+      req.principal
+        ? `u:${req.principal.agencyId}:${req.principal.id}`
+        : req.operator
+          ? `platform:${req.operator.id}`
+          : req.ip,
     nameSpace: 'matrimony:rate:',
   });
   app.decorateRequest('tenant', null);
   app.decorateRequest('principal', null);
+  app.decorateRequest('operator', null);
   app.decorateRequest('canonicalOrigin', '');
   app.addHook('onRequest', async (req, reply) => {
     reply.header('x-request-id', req.id).header('cache-control', 'no-store');
     if (req.routeOptions.config.tenantRequired === false) return;
+    if (req.routeOptions.config.platform && deps.platform)
+      return void (await guardPlatform(req, config, deps.platform.auth));
     const host = req.headers.host?.toLowerCase();
     if (!host || !/^[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(host))
       throw new AppError(400, 'HOST_INVALID');
@@ -472,6 +486,7 @@ export async function buildApp(deps: AppDependencies) {
   if (deps.reports) registerReportController(app, deps.reports);
   if (deps.chats) registerChatController(app, deps.chats);
   if (deps.trials) registerTrialController(app, deps.trials);
+  if (deps.platform && config.PLATFORM_HOST) registerPlatformController(app, deps.platform, config);
   const pushDevices = deps.push;
   if (pushDevices) {
     const registration = z
