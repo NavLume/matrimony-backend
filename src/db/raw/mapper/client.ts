@@ -5,8 +5,32 @@ import type {
   ClientMeta,
   StaffMember,
 } from '../../../bo/client.js';
-import { clientStep } from '../../../bo/client-step.js';
-import { clientListRow, clientMetaRow, staffRow } from '../../entity/client.js';
+import { clientStep, type ClientStep } from '../../../bo/client-step.js';
+import { clientListRow, clientMetaRow, clientStepRow, staffRow } from '../../entity/client.js';
+
+/** Where a client stands, from the facts read with them. */
+export function mapClientStep(row: z.infer<typeof clientStepRow>): ClientStep {
+  return clientStep({
+    status: row.status,
+    assisted: row.assisted,
+    verified: row.verified,
+    override: row.override,
+    verificationPending: row.verification_pending,
+    beforeMatch: row.before_match,
+    afterMatch: row.after_match,
+    paidBefore: row.paid_before,
+    paidAfter: row.paid_after,
+    claimPending: row.claim_pending,
+    askOpen: row.ask_open,
+    hasReleased: row.has_released,
+    proposalInReview: row.proposal_in_review,
+    answerWaiting: row.answer_waiting,
+    hasConnection: row.has_connection,
+    meetingUpcoming: row.meeting_upcoming,
+    meetingOverdue: row.meeting_overdue,
+    meetingDone: row.meeting_done,
+  });
+}
 
 export function mapClientItem(value: unknown): ClientListItem {
   const row = clientListRow.parse(value);
@@ -26,25 +50,7 @@ export function mapClientItem(value: unknown): ClientListItem {
     districtCode: row.current_district_code,
     hasPendingReview: row.has_pending_review,
     verified: row.verified,
-    step: clientStep({
-      status: row.status,
-      assisted: row.assisted,
-      verified: row.verified,
-      override: row.override,
-      verificationPending: row.verification_pending,
-      beforeMatch: row.before_match,
-      afterMatch: row.after_match,
-      paidBefore: row.paid_before,
-      paidAfter: row.paid_after,
-      claimPending: row.claim_pending,
-      hasReleased: row.has_released,
-      proposalInReview: row.proposal_in_review,
-      answerWaiting: row.answer_waiting,
-      hasConnection: row.has_connection,
-      meetingUpcoming: row.meeting_upcoming,
-      meetingOverdue: row.meeting_overdue,
-      meetingDone: row.meeting_done,
-    }),
+    step: mapClientStep(row),
   };
 }
 

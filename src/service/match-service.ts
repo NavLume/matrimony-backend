@@ -1,6 +1,7 @@
 import { DEFAULT_VISIBLE_FIELDS, VISIBLE_FIELDS, type VisibleField } from '../bo/release.js';
 import {
   PREVIEW_FIELDS,
+  cardFields,
   hiddenFilters,
   type MatchPage,
   type MatchQuery,
@@ -78,7 +79,7 @@ export class MatchService {
           fields: hidden.map((path) => ({ path, code: 'notAvailable' })),
         });
       }
-      const preview = visible.filter((field) => PREVIEW_FIELDS.includes(field));
+      const preview = cardFields(visible.filter((field) => PREVIEW_FIELDS.includes(field)));
       const rows = await unit.page(
         actor.agencyId,
         own.id,

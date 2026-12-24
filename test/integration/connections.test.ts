@@ -333,8 +333,16 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       second.items.map((n) => n.kind),
       ['connection_accepted', 'connection_request'],
     );
-    assert.equal((await connections.list(m1.actor, box('connected'))).items.length, 1);
-    assert.equal((await connections.list(m2.actor, box('connected'))).items.length, 1);
+    // Both said yes, so each sees the other's name on the card.
+    for (const [viewer, other] of [
+      [m1, m2],
+      [m2, m1],
+    ] as const) {
+      const { items } = await connections.list(viewer.actor, box('connected'));
+      assert.equal(items.length, 1);
+      assert.equal(items[0]!.profile.candidateId, other.profileId);
+      assert.ok(items[0]!.profile.fullName);
+    }
   });
 
   await t.test(
@@ -564,6 +572,17 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       const waiting = queue.items.find((r) => r.connectionId === sent.connectionId)!;
       assert.equal(waiting.note, 'Our families know each other');
       assert.equal(waiting.client.profileId, b.profileId);
+      // Today's work names it for the agent of the person asked, never on the asker's side, who cannot approve it.
+      const approvals = (await clients.steps(boss.actor)).tasks.find(
+        (task) => task.action === 'approve_proposal',
+      )!;
+      assert.deepEqual(
+        approvals.clients.map((c) => c.id),
+        [b.profileId],
+      );
+      assert.ok(
+        (await clients.steps(abir.actor)).tasks.some((task) => task.action === 'approve_proposal'),
+      );
       // Another agent sees none of it; an admin sees it.
       assert.equal(
         (await connections.reviewQueue(rival.actor, { limit: 20 })).items.some(

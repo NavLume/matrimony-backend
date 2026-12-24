@@ -233,6 +233,8 @@ await test("a member's matches on real PostgreSQL", async (t) => {
         'hasPhoto',
         'managedBy',
         'memberCode',
+        'occupationCode',
+        'occupationDetail',
         'photoBlurred',
         'position',
         'professionCode',

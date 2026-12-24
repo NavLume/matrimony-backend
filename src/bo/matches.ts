@@ -9,7 +9,7 @@ import {
   RELIGIONS,
 } from './dictionaries.js';
 import { MAX_AGE, MIN_AGE } from './profile.js';
-import type { VisibleField } from './release.js';
+import { VISIBLE_FIELDS, type VisibleField } from './release.js';
 
 /**
  * A client's own matches (slices 3.D and 3.E, docs/features/discovery-loop.md): the profiles staff
@@ -56,6 +56,20 @@ export const PREVIEW_FIELDS: readonly VisibleField[] = [
   'currentDistrictCode',
   'religionCode',
 ];
+
+/**
+ * The fields a card in a list carries. Where the work may be shown, the type of work goes with the profession: many
+ * families give only that, and without it their card has no name to go by. Once both families said yes (`connected`)
+ * the person's name is on the card too, as it already is on their page.
+ */
+export function cardFields(visible: readonly VisibleField[], connected = false): VisibleField[] {
+  return VISIBLE_FIELDS.filter(
+    (field) =>
+      visible.includes(field) ||
+      (field === 'occupationCode' && visible.includes('professionCode')) ||
+      (field === 'fullName' && connected),
+  );
+}
 
 export const matchQuerySchema = z
   .object({

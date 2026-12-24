@@ -1,3 +1,4 @@
+import { cardFields } from '../bo/matches.js';
 import { randomUUID } from 'node:crypto';
 import { canManage, isStaff } from '../bo/access.js';
 import {
@@ -267,7 +268,7 @@ export class ConnectionService {
         actor.agencyId,
         own.id,
         query.box,
-        visible,
+        cardFields(visible, query.box === 'connected'),
         { limit: query.limit, after },
         this.now(),
       );

@@ -22,10 +22,12 @@ const STEP_FACTS = `p.owner_account_id IS NULL AS assisted,
    JOIN matrimony.payment_claims c ON (c.agency_id, c.request_id) = (r.agency_id, r.id)
    WHERE r.agency_id = p.agency_id AND r.profile_id = p.id AND r.status = 'claimed'
      AND c.status = 'pending') AS claim_pending,
+ EXISTS (SELECT 1 FROM matrimony.payment_requests r
+   WHERE r.agency_id = p.agency_id AND r.profile_id = p.id AND r.status = 'open') AS ask_open,
  EXISTS (SELECT 1 FROM matrimony.client_candidates c
    WHERE c.agency_id = p.agency_id AND c.client_profile_id = p.id AND c.state = 'released') AS has_released,
  EXISTS (SELECT 1 FROM matrimony.interests i
-   WHERE i.agency_id = p.agency_id AND i.sender_profile_id = p.id AND i.status = 'in_review') AS proposal_in_review,
+   WHERE i.agency_id = p.agency_id AND i.recipient_profile_id = p.id AND i.status = 'in_review') AS proposal_in_review,
  EXISTS (SELECT 1 FROM matrimony.interests i
    WHERE i.agency_id = p.agency_id AND i.recipient_profile_id = p.id AND i.status = 'pending') AS answer_waiting,
  EXISTS (SELECT 1 FROM matrimony.interests i

@@ -215,6 +215,7 @@ function setup(
     setDueOfOwedBefore: async (_a: string, profileId: string, dueOn: string) =>
       void due.push([profileId, dueOn]),
     sideInstalments: async (_a: string, profileId: string) => plans[profileId] ?? [],
+    feeNotAskedYet: async (_a: string, profileId: string) => (profileId === A ? 12000 : null),
     agentName: async (_a: string, id: string) => (id === SALMA ? 'Salma' : 'Kamal'),
     adminIds: async () => [ADMIN],
     notifyStaff: async (
@@ -284,6 +285,11 @@ await test('start: both sides ready records the match at once; nothing is planne
   assert.equal(view.request?.status, 'matched');
   assert.equal(view.matchedAt, '2026-12-16T10:00:00.000Z');
   assert.equal(view.sides[0].profileId, B, '?for= puts that side first');
+  // A part of the fee nobody asked for yet, or no total fee at all, is shown but never stops the match.
+  assert.deepEqual(
+    view.sides.map((side) => side.notAskedYet),
+    [null, 12000],
+  );
   // "Ask as you go": staff ask for the after-match money themselves, so the match opens no payment window.
   assert.deepEqual(
     s.events.map((event) => event.type),

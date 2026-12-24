@@ -123,6 +123,11 @@ export interface MatchSide {
   readyBy: ReadyBy | null;
   owedBefore: number;
   owedAfter: number;
+  /**
+   * The part of the total fee nobody has asked for yet, null while no total fee is set. The dialog warns about it
+   * before the match is recorded; it never blocks the match.
+   */
+  notAskedYet: number | null;
   later: LaterState | null;
 }
 

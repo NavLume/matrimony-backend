@@ -812,6 +812,30 @@ export class CoupleMatchRepository {
     }));
   }
 
+  /**
+   * The client's total fee less everything asked for, counted as `feeSummary` in bo/payment-ask.ts does: live payment
+   * requests, plus older payments recorded without a receipt. Null while no total fee is set.
+   */
+  async feeNotAskedYet(
+    tx: Transaction,
+    agencyId: string,
+    profileId: string,
+  ): Promise<number | null> {
+    const result = await tx.query(
+      `SELECT a.amount::bigint
+              - COALESCE((SELECT sum(q.amount) FROM matrimony.payment_requests q
+                   WHERE q.agency_id = $1 AND q.profile_id = $2 AND q.status <> 'cancelled'), 0)
+              - COALESCE((SELECT sum(p.amount) FROM matrimony.client_payments p
+                   WHERE p.agency_id = $1 AND p.profile_id = $2 AND p.voided_at IS NULL
+                     AND p.receipt_no IS NULL), 0) AS not_asked
+         FROM matrimony.client_agreements a
+        WHERE a.agency_id = $1 AND a.profile_id = $2 AND a.stage = 'total'`,
+      [agencyId, profileId],
+    );
+    const row = result.rows[0] as Row | undefined;
+    return row ? Number(row.not_asked) : null;
+  }
+
   /** The name of the agent who looks after a client. */
   async agentName(tx: Transaction, agencyId: string, accountId: string): Promise<string | null> {
     const result = await tx.query(

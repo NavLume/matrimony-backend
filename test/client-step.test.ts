@@ -15,6 +15,7 @@ const base: ClientStepFacts = {
   claimPending: false,
   hasReleased: false,
   proposalInReview: false,
+  askOpen: false,
   answerWaiting: false,
   hasConnection: false,
   meetingUpcoming: false,
@@ -62,6 +63,12 @@ await test('matching, proposals and the meeting', () => {
   assert.equal(step({ hasReleased: true }).action, 'client_chooses');
   assert.equal(step({ hasReleased: true, answerWaiting: true }).owner, 'client');
   assert.equal(step({ hasReleased: true, proposalInReview: true }).action, 'approve_proposal');
+  // Also when this client has no matches of their own yet: another family is waiting for the agent.
+  assert.deepEqual(step({ proposalInReview: true }), {
+    step: 'proposals',
+    owner: 'you',
+    action: 'approve_proposal',
+  });
   assert.equal(step({ hasConnection: true }).action, 'arrange_meeting');
   assert.deepEqual(step({ hasConnection: true, meetingUpcoming: true }), {
     step: 'meeting',
@@ -73,7 +80,14 @@ await test('matching, proposals and the meeting', () => {
 });
 
 await test('matched, paused and closed', () => {
-  assert.equal(step({ status: 'matched' }).action, 'after_match_fee');
+  // Nobody asked for the rest of the fee yet: the agent has to; once asked, the client pays, then the agent confirms.
+  assert.deepEqual(step({ status: 'matched' }), {
+    step: 'matched',
+    owner: 'you',
+    action: 'after_match_fee',
+  });
+  assert.equal(step({ status: 'matched', askOpen: true }).owner, 'client');
+  assert.equal(step({ status: 'matched', claimPending: true }).action, 'confirm_payment');
   assert.equal(step({ status: 'matched', paidAfter: 20000 }).action, 'done');
   assert.equal(step({ status: 'matched', afterMatch: null }).action, 'done');
   assert.equal(step({ status: 'paused' }).owner, 'none');

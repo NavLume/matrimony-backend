@@ -169,6 +169,8 @@ await test('match requests on real PostgreSQL: two sides, later, payment settles
       assert.equal(view.sides[1].state, 'waiting_payment');
       assert.equal(view.sides[1].owedBefore, 7000);
       assert.equal(view.sides[1].owedAfter, 0, 'nothing is asked for after the match yet');
+      assert.equal(view.sides[0].notAskedYet, 15000, '20,000 less the 5,000 asked for');
+      assert.equal(view.sides[1].notAskedYet, 20000, '32,000 less 5,000 and 7,000');
       assert.equal(view.sides[1].canAct, false);
       await assert.rejects(
         requests.start(salma, interestId, {}, 'r2'),
@@ -321,6 +323,8 @@ await test('match requests on real PostgreSQL: two sides, later, payment settles
         ],
       );
       assert.equal(after.fee.notAskedYet, 0);
+      const asked = await requests.view(salma, interestId, rahim);
+      assert.equal(asked.sides[0].notAskedYet, 0, 'the same figure as the Payments tab');
       assert.ok(await openRequestOf(rahim, 3), "Rahim's after-match ask is open");
       const match = await operator.query(
         `SELECT id FROM matrimony.couple_matches WHERE interest_id = $1 AND undone_at IS NULL`,

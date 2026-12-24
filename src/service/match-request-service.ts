@@ -365,6 +365,7 @@ export class MatchRequestService {
         canAct: this.mayAct(actor, profile),
         instalments,
         ...sideState(instalments, laterState),
+        notAskedYet: await unit.feeNotAskedYet(actor.agencyId, profile.id),
         later: laterState,
       };
     };

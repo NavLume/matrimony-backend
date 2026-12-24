@@ -64,7 +64,10 @@ export interface ClientStepFacts {
   paidBefore: number;
   paidAfter: number;
   claimPending: boolean;
+  /** A payment has been asked for and the client has not reported it yet. */
+  askOpen: boolean;
   hasReleased: boolean;
+  /** Another family's proposal to this client waits for this client's own agent. */
   proposalInReview: boolean;
   answerWaiting: boolean;
   hasConnection: boolean;
@@ -83,9 +86,11 @@ export function clientStep(f: ClientStepFacts): ClientStep {
   if (f.status === 'closed') return at('closed', 'none', 'closed');
   if (f.status === 'matched') {
     const afterPaid = f.afterMatch === null || f.paidAfter >= f.afterMatch;
-    return afterPaid
-      ? at('matched', 'none', 'done')
-      : at('matched', f.assisted ? 'you' : 'client', 'after_match_fee');
+    if (afterPaid) return at('matched', 'none', 'done');
+    if (f.claimPending) return at('matched', 'you', 'confirm_payment');
+    // The client can only pay what was asked for: until the agent asks for the rest, it is the agent's move.
+    const clientPays = f.askOpen && !f.assisted;
+    return at('matched', clientPays ? 'client' : 'you', 'after_match_fee');
   }
   if (f.status === 'paused') return at('paused', 'none', 'paused');
 
@@ -114,12 +119,15 @@ export function clientStep(f: ClientStepFacts): ClientStep {
     return at('payment', f.assisted ? 'you' : 'client', 'client_pays');
   }
 
+  // A proposal another family sent waits for this agent before the client may see it. It comes first, even when the
+  // agent has released nobody yet, because a family is waiting and only the agent can move it.
+  if (!f.hasConnection && f.proposalInReview) return at('proposals', 'you', 'approve_proposal');
+
   // 4. Matching: nobody released yet.
   if (!f.hasReleased && !f.hasConnection) return at('matching', 'you', 'release_matches');
 
   // 5. Proposals, until one is accepted.
   if (!f.hasConnection) {
-    if (f.proposalInReview) return at('proposals', 'you', 'approve_proposal');
     if (f.answerWaiting) return at('proposals', f.assisted ? 'you' : 'client', 'client_answers');
     return at('proposals', f.assisted ? 'you' : 'client', 'client_chooses');
   }

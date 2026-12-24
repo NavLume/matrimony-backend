@@ -1,10 +1,31 @@
 import { z } from 'zod';
 
-export const clientListRow = z.object({
+/** What `clientStep` reads, for every client of a page or of the agency. */
+export const clientStepRow = z.object({
+  status: z.string(),
+  assisted: z.boolean(),
+  verified: z.boolean(),
+  override: z.boolean(),
+  verification_pending: z.boolean(),
+  before_match: z.coerce.number().nullable(),
+  after_match: z.coerce.number().nullable(),
+  paid_before: z.coerce.number(),
+  paid_after: z.coerce.number(),
+  claim_pending: z.boolean(),
+  ask_open: z.boolean(),
+  has_released: z.boolean(),
+  proposal_in_review: z.boolean(),
+  answer_waiting: z.boolean(),
+  has_connection: z.boolean(),
+  meeting_upcoming: z.boolean(),
+  meeting_overdue: z.boolean(),
+  meeting_done: z.boolean(),
+});
+
+export const clientListRow = clientStepRow.extend({
   id: z.uuid(),
   member_code: z.string(),
   full_name: z.string(),
-  status: z.string(),
   service_mode: z.enum(['self_service', 'assisted']),
   version: z.number().int(),
   updated_at: z.date(),
@@ -13,22 +34,6 @@ export const clientListRow = z.object({
   agent_name: z.string().nullable(),
   current_district_code: z.string().nullable(),
   has_pending_review: z.boolean(),
-  verified: z.boolean(),
-  assisted: z.boolean(),
-  override: z.boolean(),
-  verification_pending: z.boolean(),
-  before_match: z.coerce.number().nullable(),
-  after_match: z.coerce.number().nullable(),
-  paid_before: z.coerce.number(),
-  paid_after: z.coerce.number(),
-  claim_pending: z.boolean(),
-  has_released: z.boolean(),
-  proposal_in_review: z.boolean(),
-  answer_waiting: z.boolean(),
-  has_connection: z.boolean(),
-  meeting_upcoming: z.boolean(),
-  meeting_overdue: z.boolean(),
-  meeting_done: z.boolean(),
 });
 
 export const clientMetaRow = z.object({

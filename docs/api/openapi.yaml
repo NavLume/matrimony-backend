@@ -10307,7 +10307,7 @@ components:
     MatchSide:
       type: object
       additionalProperties: false
-      required: [profileId, memberCode, fullName, agentName, canAct, instalments, state, readyBy, owedBefore, owedAfter, later]
+      required: [profileId, memberCode, fullName, agentName, canAct, instalments, state, readyBy, owedBefore, owedAfter, notAskedYet, later]
       properties:
         profileId: { type: string, format: uuid }
         memberCode: { type: string }
@@ -10319,6 +10319,7 @@ components:
         readyBy: { type: [string, 'null'], enum: [nothing_owed, paid, later, null] }
         owedBefore: { type: integer }
         owedAfter: { type: integer }
+        notAskedYet: { type: [integer, 'null'], description: The total fee less everything asked for; null while no total fee is set. A warning before the match, never a block. }
         later:
           anyOf: [{ $ref: '#/components/schemas/MatchLaterState' }, { type: 'null' }]
     MatchRequestView:
