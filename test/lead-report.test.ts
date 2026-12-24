@@ -1,11 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  bySourceOf,
-  leadFunnelQuerySchema,
-  revenueShareQuerySchema,
-  splitShare,
-} from '../src/bo/lead-report.js';
+import { bySourceOf, leadFunnelQuerySchema, splitShare } from '../src/bo/lead-report.js';
 import type { LeadReportUnit } from '../src/db/service/lead-report-db-service.js';
 import { AppError } from '../src/exception/app-error.js';
 import { LeadReportService } from '../src/service/lead-report-service.js';
@@ -47,8 +42,6 @@ void test('the share is 30 per cent of the total in whole taka, the rest stays w
 void test('the report periods are read strictly', () => {
   assert.throws(() => leadFunnelQuerySchema.parse({ from: '2026-11-21', to: '2026-11-01' }));
   assert.throws(() => leadFunnelQuerySchema.parse({ from: 'yesterday' }));
-  assert.throws(() => revenueShareQuerySchema.parse({ month: '2026-13' }));
-  assert.equal(revenueShareQuerySchema.parse({ month: '2026-11' }).month, '2026-11');
 });
 
 function setup(now = new Date('2026-11-21T20:00:00Z')) {
@@ -78,13 +71,6 @@ function setup(now = new Date('2026-11-21T20:00:00Z')) {
         paid: 8000,
       },
     ],
-    sharedPayments: async (...args: unknown[]) => {
-      calls.push(['payments', ...args]);
-      return [
-        { id: 'p1', amount: 10000, clientBeforeLead: false },
-        { id: 'p2', amount: 5000, clientBeforeLead: true },
-      ];
-    },
   } as unknown as LeadReportUnit;
   const service = new LeadReportService(
     { inTransaction: async (_a, work) => work(unit) },
@@ -117,17 +103,4 @@ void test('the funnel reads the last 30 days by default, adds the visits, and on
   assert.equal(funnel.total.visits, 42);
   assert.equal(funnel.byCampaign[0]!.visits, 12);
   await assert.rejects(service.funnel(agent, {}), (e: AppError) => e.status === 403);
-});
-
-void test('the revenue share of a month: total, 30 per cent, and what came from clients there before', async () => {
-  const { calls, service } = setup();
-  const share = await service.revenueShare(admin, { month: '2026-11' });
-  assert.deepEqual(calls[0], ['payments', AGENCY, '2026-11-01']);
-  assert.deepEqual(
-    [share.total, share.share, share.agency, share.percent],
-    [15000, 4500, 10500, 30],
-  );
-  assert.equal(share.clientBeforeLeadTotal, 5000);
-  assert.equal((await service.revenueShare(admin, {})).month, '2026-11');
-  await assert.rejects(service.revenueShare(agent, {}), (e: AppError) => e.status === 403);
 });

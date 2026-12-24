@@ -7,11 +7,7 @@ import { LEAD_SOURCES, type LeadSource } from './consultation.js';
  * - The funnel by source: visits (counted, no person stored) → enquiries → number proved → called → became a client →
  *   paid, and the money paid, for enquiries made in a period. A source with no visits recorded still shows its
  *   enquiries (visits were only counted from this date).
- * - The monthly revenue share (the deal with the agency's CEO, told by the owner on 21 November 2026): every payment
- *   recorded in the month by a client who came through a website enquiry made before the payment, and the platform's
- *   share of the total. Open questions are not decided here, only shown: a client who was there before the enquiry is
- *   flagged, refunds are not handled (a cancelled payment is never counted), and the share is taken from the full
- *   amount recorded.
+ * - The platform's share of a payment. The agency's admin never sees it.
  */
 const fail = (key: string) => ({ error: key });
 
@@ -24,15 +20,6 @@ export const leadFunnelQuerySchema = z
   .object({ from: day.optional(), to: day.optional() })
   .strict()
   .refine((value) => !value.from || !value.to || value.from <= value.to, fail('invalid'));
-
-export const revenueShareQuerySchema = z
-  .object({
-    month: z
-      .string()
-      .regex(/^\d{4}-(0[1-9]|1[0-2])$/, fail('invalid'))
-      .optional(),
-  })
-  .strict();
 
 /** A visit the browser reports: the same origin fields an enquiry carries. */
 export const visitInputSchema = z.object({ origin: z.unknown() }).strict();
@@ -55,36 +42,6 @@ export interface LeadFunnel {
   bySource: (FunnelCounts & { source: LeadSource })[];
   /** Staff-made links (and any tagged campaign), most enquiries first, at most 30. */
   byCampaign: (FunnelCounts & { campaign: string; source: LeadSource | null })[];
-}
-
-export interface SharedPayment {
-  id: string;
-  paidOn: string;
-  amount: number;
-  stage: string;
-  method: string | null;
-  client: { profileId: string; memberCode: string; name: string | null };
-  lead: {
-    reference: string | null;
-    source: LeadSource | null;
-    campaign: string | null;
-    createdAt: string;
-  };
-  /** The client's profile existed before the enquiry (an open question with the agency). */
-  clientBeforeLead: boolean;
-}
-
-export interface RevenueShare {
-  month: string;
-  percent: number;
-  payments: SharedPayment[];
-  total: number;
-  /** The platform's share, rounded to whole taka. */
-  share: number;
-  /** What stays with the agency. */
-  agency: number;
-  /** Payments by clients who were there before their enquiry (included above, listed for the talk with the agency). */
-  clientBeforeLeadTotal: number;
 }
 
 export const emptyCounts = (): FunnelCounts => ({

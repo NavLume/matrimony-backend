@@ -4268,20 +4268,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LeadFunnel' }
 
-  /api/v1/admin/reports/revenue-share:
-    get:
-      tags: [Consultations]
-      summary: The payments of a month counted for the revenue share, and the platform's share
-      description: Admin only. Payments recorded in the month (default this month), not cancelled, by clients linked to a website enquiry made on or before the payment's day. percent is the agreed platform share (30). clientBeforeLead marks a client whose profile existed before the enquiry (an open question with the agency); such payments are included and also totalled apart.
-      parameters:
-        - { name: month, in: query, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
-      responses:
-        '200':
-          description: The month.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RevenueShare' }
-
   /api/v1/staff/leads:
     get:
       tags: [Consultations]
@@ -12071,46 +12057,6 @@ components:
                     anyOf:
                       - { type: string, enum: [qr, google, facebook, whatsapp, old_site, other_site, direct] }
                       - type: 'null'
-    RevenueShare:
-      type: object
-      required: [month, percent, payments, total, share, agency, clientBeforeLeadTotal]
-      properties:
-        month: { type: string }
-        percent: { type: integer }
-        total: { type: integer }
-        share: { type: integer }
-        agency: { type: integer }
-        clientBeforeLeadTotal: { type: integer }
-        payments:
-          type: array
-          items:
-            type: object
-            required: [id, paidOn, amount, stage, method, client, lead, clientBeforeLead]
-            properties:
-              id: { type: string, format: uuid }
-              paidOn: { type: string, format: date }
-              amount: { type: integer }
-              stage: { type: string }
-              method: { type: [string, 'null'] }
-              clientBeforeLead: { type: boolean }
-              client:
-                type: object
-                required: [profileId, memberCode, name]
-                properties:
-                  profileId: { type: string, format: uuid }
-                  memberCode: { type: string }
-                  name: { type: [string, 'null'] }
-              lead:
-                type: object
-                required: [reference, source, campaign, createdAt]
-                properties:
-                  reference: { type: [string, 'null'] }
-                  source:
-                    anyOf:
-                      - { type: string, enum: [qr, google, facebook, whatsapp, old_site, other_site, direct] }
-                      - type: 'null'
-                  campaign: { type: [string, 'null'] }
-                  createdAt: { type: string, format: date-time }
     StaffLead:
       type: object
       required:

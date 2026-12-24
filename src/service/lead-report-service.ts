@@ -1,13 +1,6 @@
 import { parseSettings } from '../bo/agency-settings.js';
 import { originSchema, sourceOf } from '../bo/consultation.js';
-import {
-  bySourceOf,
-  emptyCounts,
-  PLATFORM_SHARE_PERCENT,
-  splitShare,
-  type LeadFunnel,
-  type RevenueShare,
-} from '../bo/lead-report.js';
+import { bySourceOf, emptyCounts, type LeadFunnel } from '../bo/lead-report.js';
 import type { LeadReportDbService } from '../db/service/lead-report-db-service.js';
 import { AppError } from '../exception/app-error.js';
 import type { ProfileActor } from './profile-service.js';
@@ -70,28 +63,6 @@ export class LeadReportService {
         visits: campaignVisits.get(row.campaign) ?? 0,
       }));
       return { from, to, total, bySource, byCampaign };
-    });
-  }
-
-  /** The payments of one month (default: this month) counted for the revenue share, and the share. */
-  async revenueShare(actor: ProfileActor, query: { month?: string }): Promise<RevenueShare> {
-    this.adminOnly(actor);
-    const month = query.month ?? bdDay(this.now()).slice(0, 7);
-    return this.db.inTransaction(actor.agencyId, async (unit) => {
-      const payments = await unit.sharedPayments(actor.agencyId, `${month}-01`);
-      const total = payments.reduce((sum, p) => sum + p.amount, 0);
-      const { share, agency } = splitShare(total);
-      return {
-        month,
-        percent: PLATFORM_SHARE_PERCENT,
-        payments,
-        total,
-        share,
-        agency,
-        clientBeforeLeadTotal: payments
-          .filter((p) => p.clientBeforeLead)
-          .reduce((sum, p) => sum + p.amount, 0),
-      };
     });
   }
 

@@ -1,9 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import {
-  leadFunnelQuerySchema,
-  revenueShareQuerySchema,
-  visitInputSchema,
-} from '../bo/lead-report.js';
+import { leadFunnelQuerySchema, visitInputSchema } from '../bo/lead-report.js';
 import { AppError } from '../exception/app-error.js';
 import type { LeadReportService } from '../service/lead-report-service.js';
 import type { ProfileActor } from '../service/profile-service.js';
@@ -11,10 +7,10 @@ import './context.js';
 
 const adminOnly = { roles: ['admin' as const] };
 
-/** The lead funnel and the monthly revenue share (admin), and the public visit counter (bo/lead-report.ts). */
+/** The lead funnel (admin), and the public visit counter (bo/lead-report.ts). */
 export function registerLeadReportController(
   app: FastifyInstance,
-  reports: Pick<LeadReportService, 'recordVisit' | 'funnel' | 'revenueShare'>,
+  reports: Pick<LeadReportService, 'recordVisit' | 'funnel'>,
 ) {
   const actor = (req: {
     principal: { agencyId: string; id: string; role: ProfileActor['role'] } | null;
@@ -48,9 +44,5 @@ export function registerLeadReportController(
 
   app.get('/api/v1/admin/reports/leads', { config: adminOnly }, async (req) =>
     reports.funnel(actor(req), leadFunnelQuerySchema.parse(req.query)),
-  );
-
-  app.get('/api/v1/admin/reports/revenue-share', { config: adminOnly }, async (req) =>
-    reports.revenueShare(actor(req), revenueShareQuerySchema.parse(req.query)),
   );
 }

@@ -1,6 +1,6 @@
 import type { Transaction } from '../../config/database.js';
 import type { LeadSource } from '../../../bo/consultation.js';
-import type { FunnelCounts, SharedPayment } from '../../../bo/lead-report.js';
+import type { FunnelCounts } from '../../../bo/lead-report.js';
 
 type Row = Record<string, unknown>;
 
@@ -130,55 +130,6 @@ export class LeadReportRepository {
       campaign: row.campaign as string,
       source: (row.source as LeadSource | null) ?? null,
       ...toCounts(row),
-    }));
-  }
-
-  /**
-   * The payments made in a month ($2 = its first day) by clients who came through an enquiry made on or before the
-   * payment's day (the first enquiry linked to the client). Cancelled payments never count.
-   */
-  async sharedPayments(
-    tx: Transaction,
-    agencyId: string,
-    monthStart: string,
-  ): Promise<SharedPayment[]> {
-    const result = await tx.query(
-      `WITH first_lead AS (
-         SELECT DISTINCT ON (client_profile_id) client_profile_id, reference, source, utm_campaign, created_at
-           FROM matrimony.website_leads
-          WHERE agency_id = $1 AND client_profile_id IS NOT NULL
-          ORDER BY client_profile_id, created_at, id)
-       SELECT p.id, p.paid_on::text AS paid_on, p.amount, p.stage, p.method, m.id AS profile_id, m.member_code,
-              m.full_name, m.created_at AS profile_created_at, f.reference, f.source, f.utm_campaign,
-              f.created_at AS lead_created_at
-         FROM matrimony.client_payments p
-         JOIN first_lead f ON f.client_profile_id = p.profile_id
-         JOIN matrimony.member_profiles m ON m.agency_id = p.agency_id AND m.id = p.profile_id
-        WHERE p.agency_id = $1 AND p.voided_at IS NULL
-          AND p.paid_on >= $2::date AND p.paid_on < ($2::date + interval '1 month')
-          AND p.paid_on >= ${BD_DAY('f.created_at')}
-        ORDER BY p.paid_on, p.created_at, p.id
-        LIMIT 2000`,
-      [agencyId, monthStart],
-    );
-    return (result.rows as Row[]).map((row) => ({
-      id: row.id as string,
-      paidOn: row.paid_on as string,
-      amount: num(row.amount),
-      stage: row.stage as string,
-      method: (row.method as string | null) ?? null,
-      client: {
-        profileId: row.profile_id as string,
-        memberCode: row.member_code as string,
-        name: (row.full_name as string | null) ?? null,
-      },
-      lead: {
-        reference: (row.reference as string | null) ?? null,
-        source: (row.source as LeadSource | null) ?? null,
-        campaign: (row.utm_campaign as string | null) ?? null,
-        createdAt: (row.lead_created_at as Date).toISOString(),
-      },
-      clientBeforeLead: (row.profile_created_at as Date) < (row.lead_created_at as Date),
     }));
   }
 }
