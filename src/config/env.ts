@@ -83,6 +83,9 @@ const schema = z
     SMTP_TLS: z.enum(['starttls', 'implicit', 'none']).default('starttls'),
     SMTP_USER: z.string().min(1).optional(),
     SMTP_PASSWORD: z.string().min(1).optional(),
+    // The most emails about inbox lines (matches, proposals, payments; enquiries and reviews for staff) an agency sends
+    // in a day. Registration and password links are not counted and share the mail account: leave room. 0 sends none.
+    NOTICE_EMAILS_PER_DAY: integer(150, 0, 100000),
     // How the codes for phone sign-in are sent. `console` prints each text, with its code, in the
     // backend's terminal, for development only. Left out, phone sign-in is not offered. A real gateway
     // plugs into the SmsSender boundary; production refuses `console`.

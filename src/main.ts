@@ -6,6 +6,7 @@ import { startNightlyRefresh } from './scheduler/nightly-refresh-scheduler.js';
 import { startReviewReminders } from './scheduler/review-reminder-scheduler.js';
 import { startAccountErasure } from './scheduler/account-erasure-scheduler.js';
 import { startMessageRounds } from './scheduler/message-scheduler.js';
+import { startNoticeEmails } from './scheduler/notice-email-scheduler.js';
 import { startChatMaintenance } from './scheduler/chat-maintenance-scheduler.js';
 async function main() {
   const config = loadConfig();
@@ -39,6 +40,13 @@ async function main() {
       { remindDue: whenOn((id, c) => container.packages.remindDue(id, c), 0) },
     );
     app.addHook('onClose', () => stopMessages());
+    // Matches, proposals, payments, enquiries and reviews waiting in an inbox are emailed.
+    const stopNotices = startNoticeEmails(
+      { round: whenOn((id) => container.noticeEmails.round(id), 0) },
+      [...new Set(Object.values(config.TENANT_HOSTS))],
+      logger,
+    );
+    app.addHook('onClose', () => stopNotices());
     const stopErasure = startAccountErasure(
       container.deletions,
       [...new Set(Object.values(config.TENANT_HOSTS))],

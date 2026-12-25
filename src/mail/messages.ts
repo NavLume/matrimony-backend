@@ -26,10 +26,10 @@ const standardFooter = (locale: MailLocale, agency: string) =>
     ? `${agency} এই স্বয়ংক্রিয় বার্তাটি পাঠিয়েছে। অনুগ্রহ করে এর উত্তর দেবেন না।`
     : `${agency} sent this automatic message. Please do not reply.`;
 
-type Frame = Omit<EmailContent, 'locale' | 'linkHint' | 'footer'> & { footer?: string };
+export type Frame = Omit<EmailContent, 'locale' | 'linkHint' | 'footer'> & { footer?: string };
 
 /** The HTML part, in the agency's name, with the shared link hint and footer. */
-function html(locale: MailLocale, agencyName: string, frame: Frame): string {
+export function accountEmailHtml(locale: MailLocale, agencyName: string, frame: Frame): string {
   const { footer, ...content } = frame;
   return renderEmail(
     { name: agencyName },
@@ -57,7 +57,7 @@ export function verificationEmail(context: Context & { name: string; link: strin
           '',
           'আপনি এটির অনুরোধ না করে থাকলে এই ইমেইলটি উপেক্ষা করুন। কোনো অ্যাকাউন্ট তৈরি হবে না।',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'আপনার অ্যাকাউন্ট তৈরি শেষ করতে লিংকটি খুলুন। লিংকটি ২৪ ঘণ্টা কাজ করবে।',
           heading: 'আপনার ইমেইল নিশ্চিত করুন',
           greeting: `প্রিয় ${name},`,
@@ -84,7 +84,7 @@ export function verificationEmail(context: Context & { name: string; link: strin
           '',
           'If you did not ask for this, ignore this email. No account will be created.',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'Open the link to finish creating your account. It works for 24 hours.',
           heading: 'Confirm your email',
           greeting: `Dear ${name},`,
@@ -117,7 +117,7 @@ export function addEmailEmail(context: Context & { link: string }): MailMessage 
           '',
           'আপনি অনুরোধ না করে থাকলে এই ইমেইলটি উপেক্ষা করুন। কোনো ইমেইল যোগ হবে না।',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'আপনার অ্যাকাউন্টে এই ইমেইল যোগ করতে লিংকটি খুলুন।',
           heading: 'আপনার ইমেইল যোগ করুন',
           greeting: 'প্রিয় ব্যবহারকারী,',
@@ -141,7 +141,7 @@ export function addEmailEmail(context: Context & { link: string }): MailMessage 
           '',
           'If you did not ask for this, ignore this email. Nothing will be added.',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'Open the link to add this email to your account.',
           heading: 'Add your email',
           greeting: 'Hello,',
@@ -183,7 +183,7 @@ export function emailCodeEmail(
         'কোডটি ১০ মিনিট কাজ করবে। কাউকে বলবেন না।',
         'আপনি অনুরোধ না করে থাকলে এই ইমেইলটি উপেক্ষা করুন। কিছুই বদলাবে না।',
       ].join('\n'),
-      html: html(locale, agencyName, {
+      html: accountEmailHtml(locale, agencyName, {
         preheader: 'কোডটি ১০ মিনিট কাজ করবে। কাউকে বলবেন না।',
         heading: 'আপনার কোড',
         greeting: 'প্রিয় ব্যবহারকারী,',
@@ -215,7 +215,7 @@ export function emailCodeEmail(
       'It works for 10 minutes. Do not share it.',
       'If you did not ask for this, ignore this email. Nothing will change.',
     ].join('\n'),
-    html: html(locale, agencyName, {
+    html: accountEmailHtml(locale, agencyName, {
       preheader: 'It works for 10 minutes. Do not share it.',
       heading: 'Your code',
       greeting: 'Hello,',
@@ -245,7 +245,7 @@ export function emailInUseNotice(context: Context & { signInLink: string }): Mai
           '',
           'আপনি না করে থাকলে কিছু করতে হবে না।',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'এই ইমেইলে আগে থেকেই একটি অ্যাকাউন্ট আছে।',
           heading: 'এই ইমেইল আগে থেকেই ব্যবহার হচ্ছে',
           greeting: 'প্রিয় ব্যবহারকারী,',
@@ -268,7 +268,7 @@ export function emailInUseNotice(context: Context & { signInLink: string }): Mai
           '',
           'If it was not you, you do not need to do anything.',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'This email already belongs to an account.',
           heading: 'This email is already in use',
           greeting: 'Hello,',
@@ -296,7 +296,7 @@ export function passwordResetEmail(context: Context & { link: string }): MailMes
           '',
           'আপনি অনুরোধ না করে থাকলে এই ইমেইলটি উপেক্ষা করুন। আপনার পাসওয়ার্ড বদলাবে না।',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'নতুন পাসওয়ার্ড দিতে লিংকটি খুলুন। লিংকটি ১ ঘণ্টা কাজ করবে।',
           heading: 'পাসওয়ার্ড রিসেট করুন',
           greeting: 'প্রিয় ব্যবহারকারী,',
@@ -320,7 +320,7 @@ export function passwordResetEmail(context: Context & { link: string }): MailMes
           '',
           'If you did not ask for this, ignore this email. Your password will not change.',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'Open the link to choose a new password. It works for 1 hour.',
           heading: 'Reset your password',
           greeting: 'Hello,',
@@ -348,7 +348,7 @@ export function passwordChangedEmail(context: Context & { resetLink: string }): 
           `আপনি এটি না করে থাকলে এখনই পাসওয়ার্ড রিসেট করুন: ${resetLink}`,
           'এবং এজেন্সির সঙ্গে যোগাযোগ করুন।',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'আপনার পাসওয়ার্ড এইমাত্র বদলানো হয়েছে।',
           heading: 'আপনার পাসওয়ার্ড বদলানো হয়েছে',
           greeting: 'প্রিয় ব্যবহারকারী,',
@@ -370,7 +370,7 @@ export function passwordChangedEmail(context: Context & { resetLink: string }): 
           `If this was not you, reset your password now: ${resetLink}`,
           'and contact the agency.',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'Your password was just changed.',
           heading: 'Your password was changed',
           greeting: 'Hello,',
@@ -406,7 +406,7 @@ export function staffInvitationEmail(
           '',
           'আপনি এটি আশা না করে থাকলে এই ইমেইলটি উপেক্ষা করুন। কোনো অ্যাকাউন্ট তৈরি হবে না।',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'পাসওয়ার্ড ঠিক করে অ্যাকাউন্ট চালু করুন। লিংকটি ৭ দিন কাজ করবে।',
           heading: 'আপনাকে আমন্ত্রণ জানানো হয়েছে',
           greeting: `প্রিয় ${name},`,
@@ -432,7 +432,7 @@ export function staffInvitationEmail(
           '',
           'If you did not expect this, ignore this email. No account will be created.',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'Choose a password and start your account. The link works for 7 days.',
           heading: 'You have been invited',
           greeting: `Dear ${name},`,
@@ -464,7 +464,7 @@ export function clientLoginEmail(context: Context & { name: string; link: string
           '',
           'আপনি এটি আশা না করে থাকলে এই ইমেইলটি উপেক্ষা করুন। কোনো অ্যাকাউন্ট তৈরি হবে না।',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'পাসওয়ার্ড ঠিক করতে লিংকটি খুলুন। লিংকটি ৭ দিন কাজ করবে।',
           heading: 'আপনার নিজের লগইন',
           greeting: `প্রিয় ${name},`,
@@ -490,7 +490,7 @@ export function clientLoginEmail(context: Context & { name: string; link: string
           '',
           'If you did not expect this, ignore this email. No account will be created.',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'Open the link to choose your password. It works for 7 days.',
           heading: 'Your own login',
           greeting: `Dear ${name},`,
@@ -524,7 +524,7 @@ export function guardianInviteEmail(
           '',
           'আপনি এটি আশা না করে থাকলে এই ইমেইলটি উপেক্ষা করুন। কোনো অ্যাকাউন্ট তৈরি হবে না।',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'পাসওয়ার্ড ঠিক করতে লিংকটি খুলুন। লিংকটি ৭ দিন কাজ করবে।',
           heading: 'অভিভাবক হিসেবে আপনার লগইন',
           greeting: `প্রিয় ${name},`,
@@ -550,7 +550,7 @@ export function guardianInviteEmail(
           '',
           'If you did not expect this, ignore this email. No account will be created.',
         ].join('\n'),
-        html: html(locale, agencyName, {
+        html: accountEmailHtml(locale, agencyName, {
           preheader: 'Open the link to choose your password. It works for 7 days.',
           heading: 'Your login as a guardian',
           greeting: `Dear ${name},`,

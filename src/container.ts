@@ -110,7 +110,10 @@ import { ReportRepository } from './db/raw/repository/report-repository.js';
 import { PaymentDbService } from './db/service/payment-db-service.js';
 import { PaymentRepository } from './db/raw/repository/payment-repository.js';
 import { PushProcess } from './process/push-process.js';
+import { NoticeEmailProcess } from './process/notice-email-process.js';
 import { OutsideMessageProcess } from './process/outside-message-process.js';
+import { NoticeEmailRepository } from './db/raw/repository/notice-email-repository.js';
+import { NoticeEmailDbService } from './db/service/notice-email-db-service.js';
 import { MessagingService } from './service/messaging-service.js';
 import { FunnelService } from './service/funnel-service.js';
 import { FunnelDbService } from './db/service/funnel-db-service.js';
@@ -433,6 +436,16 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
       logger,
     );
     hub.onAny((signal) => void outside.dispatch(signal.agencyId, signal.accountId));
+    // Emails about inbox lines (bo/notice-email.ts), sent on a timer in main.ts.
+    const noticeEmails = new NoticeEmailProcess(
+      new NoticeEmailDbService(db, new NoticeEmailRepository()),
+      mailer,
+      (agencyId) => identities.tenantById(agencyId),
+      (hostname) =>
+        config.NODE_ENV === 'production' ? `https://${hostname}` : `http://${hostname}:3000`,
+      logger,
+      config.NOTICE_EMAILS_PER_DAY,
+    );
     const siteContent = new SiteContentService(
       new SiteContentDbService(db, new SiteContentRepository(), new EventRepository()),
       storage,
@@ -512,6 +525,7 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
         () => outside.available(),
       ),
       outside,
+      noticeEmails,
       declines: new DeclineService(new DeclineDbService(db, new DeclineRepository())),
       privacy: new PrivacyService(
         new PrivacyDbService(db, new PrivacyRepository(), new EventRepository()),
