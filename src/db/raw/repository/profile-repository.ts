@@ -21,7 +21,11 @@ import {
 
 /** The values for a table's columns, in column order. A field the content lacks is stored empty. */
 const valuesFor = (specs: readonly ColumnSpec[], content: object) =>
-  specs.map((spec) => (content as Record<string, unknown>)[spec.key] ?? emptyValue(spec));
+  specs.map((spec) => {
+    const value = (content as Record<string, unknown>)[spec.key] ?? emptyValue(spec);
+    // The driver would write a list as a PostgreSQL array; this column is JSON.
+    return spec.kind === 'siblings' ? JSON.stringify(value) : value;
+  });
 
 const divisionFor = (data: ProfileData) => divisionOf(data.profile.currentDistrictCode);
 

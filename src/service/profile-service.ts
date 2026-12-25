@@ -34,9 +34,22 @@ type EventType = Extract<
 
 const MEMBER_CODE_ATTEMPTS = 5;
 
-const dataOf = (input: ProfileInput): ProfileData => ({
-  profile: input.profile,
-  contact: input.contact,
+/**
+ * The content a request asks for. Brothers and sisters and the contact person's number are newer than the apps on some
+ * phones: a request that leaves them out keeps what is saved, and does not empty it.
+ */
+const dataOf = (input: ProfileInput, current?: ProfileData): ProfileData => ({
+  profile: {
+    ...input.profile,
+    siblings: input.profile.siblings ?? current?.profile.siblings ?? [],
+  },
+  contact: {
+    ...input.contact,
+    contactPhone:
+      input.contact.contactPhone === undefined
+        ? (current?.contact.contactPhone ?? null)
+        : input.contact.contactPhone,
+  },
   preferences: input.preferences,
 });
 
@@ -324,7 +337,7 @@ export class ProfileService {
       throw new AppError(409, 'PROFILE_EDIT_REQUIRES_REVIEW');
     }
     // Saving a rejected profile makes it a draft again, ready to be resubmitted.
-    await unit.saveContent(actor.agencyId, current.id, 'draft', dataOf(input));
+    await unit.saveContent(actor.agencyId, current.id, 'draft', dataOf(input, current.data));
   }
 
   private async applySubmit(
@@ -398,7 +411,7 @@ export class ProfileService {
     input: ProfileInput,
     correlationId: string,
   ) {
-    const proposed = dataOf(input);
+    const proposed = dataOf(input, current.data);
     this.requireVersion(current, input.version);
     if (current.status === 'pending_review') throw new AppError(409, 'PROFILE_LOCKED');
     if (current.status !== 'active') throw new AppError(409, 'PROFILE_STATE_INVALID');
@@ -432,7 +445,7 @@ export class ProfileService {
     input: ProfileInput,
     correlationId: string,
   ) {
-    const proposed = dataOf(input);
+    const proposed = dataOf(input, current.data);
     this.requireVersion(current, input.version);
     if (current.status === 'pending_review') throw new AppError(409, 'PROFILE_LOCKED');
     if (current.status !== 'active') throw new AppError(409, 'PROFILE_STATE_INVALID');

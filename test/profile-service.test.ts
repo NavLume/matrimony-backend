@@ -392,8 +392,45 @@ await test('each member sees only their own profile, and agencies are kept apart
   assert.equal(store.profiles.size, 2);
 });
 
+await test('a request without the siblings or the contact number keeps the saved ones, and an empty one clears them', async () => {
+  const { service, member } = setup();
+  const siblings = [
+    { name: 'Rafi', kind: 'brother', occupation: 'Banker', maritalStatus: 'married' },
+    { name: ' ', kind: null, occupation: '', maritalStatus: null },
+  ];
+  const first = await service.save(
+    member,
+    parse({ profile: { fullName: 'A', siblings }, contact: { contactPhone: '+8801712345678' } }),
+  );
+  assert.deepEqual(first.profile?.data.profile.siblings, [siblings[0]]);
+
+  // An older app sends the whole form without the two.
+  const older = await service.save(
+    member,
+    parse({ version: first.profile?.version, profile: { fullName: 'B' } }),
+  );
+  assert.equal(older.profile?.data.profile.fullName, 'B');
+  assert.deepEqual(older.profile?.data.profile.siblings, [siblings[0]]);
+  assert.equal(older.profile?.data.contact.contactPhone, '+8801712345678');
+
+  const cleared = await service.save(
+    member,
+    parse({
+      version: older.profile?.version,
+      profile: { fullName: 'B', siblings: [] },
+      contact: { contactPhone: null },
+    }),
+  );
+  assert.deepEqual(cleared.profile?.data.profile.siblings, []);
+  assert.equal(cleared.profile?.data.contact.contactPhone, null);
+});
+
 await test('the validation schema and the database column list describe exactly the same fields', () => {
-  const parsed = parse({ profile: { fullName: 'A' } });
+  // These two are left out when a request leaves them out, so they are named here.
+  const parsed = parse({
+    profile: { fullName: 'A', siblings: [] },
+    contact: { contactPhone: null },
+  });
   const keys = (specs: readonly { key: string }[]) => specs.map((s) => s.key).sort();
   assert.deepEqual(Object.keys(parsed.profile).sort(), keys(PROFILE_COLUMNS));
   assert.deepEqual(Object.keys(parsed.contact).sort(), keys(CONTACT_COLUMNS));

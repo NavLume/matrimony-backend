@@ -13702,6 +13702,14 @@ components:
         motherName: { type: [string, 'null'], maxLength: 100 }
         motherOccupation: { type: [string, 'null'], maxLength: 100 }
         siblingCount: { type: [integer, 'null'], minimum: 0, maximum: 30 }
+        siblings:
+          description: |
+            Brothers and sisters one by one. The names are for the agency only: another family reads the
+            rest (see `details.siblings` of a match). An entry with nothing in it is dropped. Left out of a
+            request, the saved ones are kept (older apps do not know the field); an empty list clears them.
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/Sibling' }
         familyStatusCode:
           { anyOf: [{ $ref: '#/components/schemas/FamilyStatus' }, { type: 'null' }] }
         religiousPracticeCode:
@@ -13717,6 +13725,15 @@ components:
         hobbies: { type: [string, 'null'], maxLength: 500 }
         aboutMe: { type: [string, 'null'], maxLength: 2000 }
 
+    Sibling:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: [string, 'null'], maxLength: 100 }
+        kind: { type: [string, 'null'], enum: [brother, sister, null] }
+        occupation: { type: [string, 'null'], maxLength: 100 }
+        maritalStatus: { type: [string, 'null'], enum: [married, unmarried, null] }
+
     ContactDetails:
       type: object
       additionalProperties: false
@@ -13724,6 +13741,12 @@ components:
       properties:
         contactName: { type: [string, 'null'], maxLength: 100 }
         contactRelationship: { type: [string, 'null'], maxLength: 50 }
+        contactPhone:
+          {
+            type: [string, 'null'],
+            pattern: "^\\+[1-9][0-9]{7,14}$",
+            description: 'The number of the contact person, E.164. Left out of a request, the saved one is kept; null clears it.',
+          }
         phone:
           {
             type: [string, 'null'],
@@ -14716,7 +14739,7 @@ components:
           anyOf:
             - type: object
               additionalProperties: false
-              required: [weightKg, complexionCode, bloodGroup, sectCode, countryCode, currentCity, institutionName, fieldOfStudy, graduationYear, jobTitle, employerName, fatherName, fatherOccupation, motherName, motherOccupation, siblingCount, religiousPracticeCode, dietaryPreferenceCode, smokingCode, childrenCode, relocationCode, preferences]
+              required: [weightKg, complexionCode, bloodGroup, sectCode, countryCode, currentCity, institutionName, fieldOfStudy, graduationYear, jobTitle, employerName, fatherName, fatherOccupation, motherName, motherOccupation, siblingCount, siblings, religiousPracticeCode, dietaryPreferenceCode, smokingCode, childrenCode, relocationCode, preferences]
               properties:
                 weightKg: { type: [integer, 'null'] }
                 complexionCode: { type: [string, 'null'] }
@@ -14734,6 +14757,17 @@ components:
                 motherName: { type: [string, 'null'] }
                 motherOccupation: { type: [string, 'null'] }
                 siblingCount: { type: [integer, 'null'] }
+                siblings:
+                  type: array
+                  description: Brothers and sisters one by one, without their names.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [kind, occupation, maritalStatus]
+                    properties:
+                      kind: { type: [string, 'null'], enum: [brother, sister, null] }
+                      occupation: { type: [string, 'null'] }
+                      maritalStatus: { type: [string, 'null'], enum: [married, unmarried, null] }
                 religiousPracticeCode: { type: [string, 'null'] }
                 dietaryPreferenceCode: { type: [string, 'null'] }
                 smokingCode: { type: [string, 'null'] }

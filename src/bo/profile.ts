@@ -124,6 +124,39 @@ const E164 = /^\+[1-9][0-9]{7,14}$/;
 /** The longest "what exactly do you do?" answer, for a type of work of "other". The database holds the same limit. */
 export const OCCUPATION_DETAIL_MAX = 80;
 
+export const SIBLING_KINDS = ['brother', 'sister'] as const;
+export const SIBLING_MARITAL = ['married', 'unmarried'] as const;
+/** The most brothers and sisters written down one by one. The database holds the same limit. */
+export const SIBLINGS_MAX = 20;
+
+/** One brother or sister. The name is for the agency only: another family never reads it. */
+export interface Sibling {
+  name: string | null;
+  kind: (typeof SIBLING_KINDS)[number] | null;
+  occupation: string | null;
+  maritalStatus: (typeof SIBLING_MARITAL)[number] | null;
+}
+
+/** Brothers and sisters one by one. An entry with nothing in it is dropped. Left out: the saved ones are kept. */
+const siblings = z
+  .array(
+    z
+      .object({
+        name: text(100),
+        kind: optionalCode(SIBLING_KINDS),
+        occupation: text(100),
+        maritalStatus: optionalCode(SIBLING_MARITAL),
+      })
+      .strict(),
+    fail('invalid'),
+  )
+  .max(SIBLINGS_MAX, fail('tooLong'))
+  .transform((list): Sibling[] =>
+    list.filter((one) => one.name || one.kind || one.occupation || one.maritalStatus),
+  )
+  .nullish()
+  .transform((list) => (list === null ? [] : list));
+
 /** Built per request because the age limits depend on today's date. */
 export function profileInputSchema(now: Date = new Date()) {
   const dateOfBirth = z.preprocess(
@@ -183,6 +216,7 @@ export function profileInputSchema(now: Date = new Date()) {
       motherName: text(100),
       motherOccupation: text(100),
       siblingCount: wholeNumber(0, 30),
+      siblings,
       familyStatusCode: optionalCode(FAMILY_STATUSES),
       religiousPracticeCode: optionalCode(RELIGIOUS_PRACTICES),
       dietaryPreferenceCode: optionalCode(DIETARY_PREFERENCES),
@@ -216,6 +250,11 @@ export function profileInputSchema(now: Date = new Date()) {
       .object({
         contactName: text(100),
         contactRelationship: text(50),
+        /** The number of the contact person. Left out (an older app does not know it): the saved one is kept. */
+        contactPhone: z.preprocess(
+          (value) => (value === undefined ? undefined : blankToNull(value)),
+          z.string().regex(E164, fail('invalidPhone')).nullable().optional(),
+        ),
         phone: z.preprocess(
           blankToNull,
           z.string().regex(E164, fail('invalidPhone')).nullable().default(null),
@@ -296,7 +335,8 @@ export function profileInputSchema(now: Date = new Date()) {
  * list is given too (the list wins). Anything that is not a known status is left for the schema to refuse.
  */
 export function familyStatusFromMinimum(value: unknown): unknown {
-  if (typeof value !== 'object' || value === null || !('familyStatusMinCode' in value)) return value;
+  if (typeof value !== 'object' || value === null || !('familyStatusMinCode' in value))
+    return value;
   const { familyStatusMinCode: minimum, ...rest } = value as Record<string, unknown>;
   const given = rest.familyStatusCodes;
   if (Array.isArray(given) && given.length > 0) return rest;

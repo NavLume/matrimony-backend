@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SIBLING_KINDS, SIBLING_MARITAL } from '../../bo/profile.js';
 import { PROFILE_STATUSES } from '../../bo/profile-state.js';
 import {
   CONTACT_COLUMNS,
@@ -6,6 +7,17 @@ import {
   PROFILE_COLUMNS,
   type ColumnSpec,
 } from '../raw/query/profile-columns.js';
+
+/**
+ * One brother or sister, as stored. The database gives an object's keys back in an order of its own; reading them
+ * through this list puts them in the order the application writes, so equal content compares equal.
+ */
+const siblingRow = z.object({
+  name: z.string().nullable(),
+  kind: z.enum(SIBLING_KINDS).nullable(),
+  occupation: z.string().nullable(),
+  maritalStatus: z.enum(SIBLING_MARITAL).nullable(),
+});
 
 /** A validator for one table's rows, generated from its column list. */
 function columns(specs: readonly ColumnSpec[]) {
@@ -16,7 +28,9 @@ function columns(specs: readonly ColumnSpec[]) {
         ? z.number().int()
         : spec.kind === 'list'
           ? z.array(z.string())
-          : z.string();
+          : spec.kind === 'siblings'
+            ? z.array(siblingRow)
+            : z.string();
     shape[spec.column] = spec.required ? base : base.nullable();
   }
   return shape;

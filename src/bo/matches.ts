@@ -216,6 +216,8 @@ export interface FullDetails {
   motherName: string | null;
   motherOccupation: string | null;
   siblingCount: number | null;
+  /** Brothers and sisters one by one, without their names: those are for the agency. */
+  siblings: Omit<Sibling, 'name'>[];
   religiousPracticeCode: string | null;
   dietaryPreferenceCode: string | null;
   smokingCode: string | null;
@@ -248,6 +250,7 @@ export interface FullDetails {
 
 /** One released profile. Only the fields staff allowed are present; contact details never are. */
 import type { Operator } from './operator.js';
+import type { Sibling } from './profile.js';
 
 export interface MatchItem {
   candidateId: string;

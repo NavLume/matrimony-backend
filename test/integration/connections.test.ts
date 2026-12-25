@@ -132,11 +132,24 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
     const saved = await profiles.save(
       me.actor,
       profileInputSchema(NOW).parse({
-        profile: { fullName: name, ...BASE, gender },
+        profile: {
+          fullName: name,
+          ...BASE,
+          gender,
+          siblings: [
+            {
+              name: 'SECRET SIBLING',
+              kind: 'brother',
+              occupation: 'Teacher',
+              maritalStatus: 'married',
+            },
+          ],
+        },
         contact: {
           contactName: `${name} contact`,
           contactRelationship: 'self',
           phone: '+8801711111111',
+          contactPhone: '+8801722222222',
           email: `${name.toLowerCase().replace(/\W/g, '')}@example.com`,
           permanentAddress: `SECRET ADDRESS of ${name}`,
         },
@@ -401,7 +414,7 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       assert.deepEqual(seenByM2.contact, {
         name: 'Mahir One contact',
         relationship: 'self',
-        phone: '+8801711111111',
+        phone: '+8801722222222',
         email: 'mahirone@example.com',
       });
       assert.equal(seenByM2.connection?.theyShared, true);
@@ -411,7 +424,7 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
 
       await connections.shareContact(m2.actor, connectionId, 'c');
       const seenByM1 = await matches.detail(m1.actor, m2.profileId);
-      assert.equal(seenByM1.contact?.phone, '+8801711111111');
+      assert.equal(seenByM1.contact?.phone, '+8801722222222');
       assert.equal(JSON.stringify(seenByM1).includes('SECRET'), false);
     },
   );
@@ -425,12 +438,17 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       // Released, not connected: the full biodata is there, contact is not.
       const before = await matches.detail(a.actor, b.profileId);
       assert.notEqual(before.details, null);
+      // Brothers and sisters are read without their names (owner, 25 December 2026).
+      assert.deepEqual(before.details!.siblings, [
+        { kind: 'brother', occupation: 'Teacher', maritalStatus: 'married' },
+      ]);
       assert.equal(before.contact, null);
       const sent = await ask(a.actor, b.profileId);
       await connections.respond(b.actor, sent.connectionId, true, 'c');
       const seenByA = await matches.detail(a.actor, b.profileId);
       const seenByB = await matches.detail(b.actor, a.profileId);
-      assert.notEqual(seenByA.contact, null);
+      // The number is the contact person's when there is one.
+      assert.equal(seenByA.contact?.phone, '+8801722222222');
       assert.notEqual(seenByB.contact, null);
       assert.deepEqual([seenByA.connection?.iShared, seenByA.connection?.theyShared], [true, true]);
 

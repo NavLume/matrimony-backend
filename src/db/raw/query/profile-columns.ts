@@ -3,7 +3,7 @@
  * camelCase names are all generated from it, so a field cannot be added to one and forgotten
  * in another. Every name here is a fixed identifier written in code, never user input.
  */
-export type ColumnKind = 'text' | 'int' | 'date' | 'list';
+export type ColumnKind = 'text' | 'int' | 'date' | 'list' | 'siblings';
 
 export interface ColumnSpec {
   /** The field name in the API and in the review request's stored changes. */
@@ -58,6 +58,7 @@ export const PROFILE_COLUMNS: readonly ColumnSpec[] = [
   text('motherName', 'mother_name'),
   text('motherOccupation', 'mother_occupation'),
   int('siblingCount', 'sibling_count'),
+  { key: 'siblings', column: 'siblings', kind: 'siblings', required: true },
   text('familyStatusCode', 'family_status_code'),
   text('religiousPracticeCode', 'religious_practice_code'),
   text('dietaryPreferenceCode', 'dietary_preference_code'),
@@ -73,6 +74,7 @@ export const PROFILE_COLUMNS: readonly ColumnSpec[] = [
 export const CONTACT_COLUMNS: readonly ColumnSpec[] = [
   text('contactName', 'contact_name'),
   text('contactRelationship', 'contact_relationship'),
+  text('contactPhone', 'contact_phone_e164'),
   text('phone', 'phone_e164'),
   text('email', 'email'),
   text('permanentAddress', 'permanent_address'),
@@ -102,4 +104,5 @@ export const PREFERENCE_COLUMNS: readonly ColumnSpec[] = [
 ];
 
 /** The value to store for a field the client left out: an empty list or nothing. */
-export const emptyValue = (spec: ColumnSpec): null | never[] => (spec.kind === 'list' ? [] : null);
+export const emptyValue = (spec: ColumnSpec): null | never[] =>
+  spec.kind === 'list' || spec.kind === 'siblings' ? [] : null;

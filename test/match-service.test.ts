@@ -90,6 +90,7 @@ function fake(start: Start = {}) {
       motherName: 'M',
       motherOccupation: null,
       siblingCount: 2,
+      siblings: [],
       religiousPracticeCode: 'practicing',
       dietaryPreferenceCode: null,
       smokingCode: 'never',

@@ -7,7 +7,7 @@ import type {
   SharedContact,
 } from '../../../bo/matches.js';
 import { operatorOf } from '../../../bo/operator.js';
-import { ageOn } from '../../../bo/profile.js';
+import { ageOn, type Sibling } from '../../../bo/profile.js';
 import type { Cursor } from '../../../bo/review.js';
 import type { VisibleField } from '../../../bo/release.js';
 import type { Transaction } from '../../config/database.js';
@@ -173,6 +173,9 @@ export class MatchRepository {
       motherName: text('mother_name'),
       motherOccupation: text('mother_occupation'),
       siblingCount: num('sibling_count'),
+      siblings: ((r.siblings as Sibling[] | null) ?? []).map(
+        ({ kind, occupation, maritalStatus }) => ({ kind, occupation, maritalStatus }),
+      ),
       religiousPracticeCode: text('religious_practice_code'),
       dietaryPreferenceCode: text('dietary_preference_code'),
       smokingCode: text('smoking_code'),

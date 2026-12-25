@@ -140,7 +140,7 @@ export const matchQueries = {
   // a released profile shows the full biodata, since release already needs the client's first payment).
   fullDetails: `SELECT m.weight_kg, m.complexion_code, m.blood_group, m.sect_code, m.country_code, m.current_city,
        m.institution_name, m.field_of_study, m.graduation_year, m.job_title, m.employer_name,
-       m.father_name, m.father_occupation, m.mother_name, m.mother_occupation, m.sibling_count,
+       m.father_name, m.father_occupation, m.mother_name, m.mother_occupation, m.sibling_count, m.siblings,
        m.religious_practice_code, m.dietary_preference_code, m.smoking_code, m.children_code, m.relocation_code,
        (p.profile_id IS NOT NULL) AS has_preferences, p.age_min, p.age_max, p.height_min_cm, p.height_max_cm,
        p.religion_codes, p.sect_codes, p.marital_status_codes, p.education_min_code, p.occupation_codes,
@@ -156,7 +156,9 @@ export const matchQueries = {
 
   // $1 agency, $2 the client, $3 the other person. The contact details the other person chose to share
   // with the client, only while the connection is accepted. Never the permanent address.
-  sharedContact: `SELECT pc.contact_name, pc.contact_relationship, pc.phone_e164, pc.email
+  // The number is the contact person's own when they gave one, since it stands beside that person's name.
+  sharedContact: `SELECT pc.contact_name, pc.contact_relationship,
+          COALESCE(pc.contact_phone_e164, pc.phone_e164) AS phone_e164, pc.email
    FROM matrimony.interests x
    JOIN matrimony.profile_contacts pc ON pc.agency_id = x.agency_id AND pc.profile_id = $3
   WHERE x.agency_id = $1 AND x.status = 'accepted'

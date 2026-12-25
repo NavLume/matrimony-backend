@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pino } from 'pino';
@@ -208,7 +209,7 @@ await test('the PDF check refuses what is not a PDF and what carries active cont
     Buffer.from('hello'),
     Buffer.from('%PDF-1.4\nno end marker here at all, only text'),
     Buffer.from('%PDF-1.7\n<< /JS (x) >>\n%%EOF'),
-    Buffer.from('%PDF-1.7\n<< /OpenAction 1 0 R >>\n%%EOF'),
+    Buffer.from('%PDF-1.7\n<< /OpenAction << /S /JavaScript /JS 1 0 R >> >>\n%%EOF'),
     Buffer.from('%PDF-1.7\n<< /Launch << >> >>\n%%EOF'),
     Buffer.from('%PDF-1.7\n<< /Jav#61Script (x) >>\n%%EOF'),
     Buffer.from('%PDF-1.7\n<< /EmbeddedFile 1 0 R >>\n%%EOF'),
@@ -218,6 +219,49 @@ await test('the PDF check refuses what is not a PDF and what carries active cont
   // Ordinary words are not active content.
   assert.doesNotThrow(() =>
     assertPdf(Buffer.from('%PDF-1.4\n(Java and JavaScript skills)\n%%EOF\n')),
+  );
+});
+
+await test('an ordinary PDF is not taken for one with a script', () => {
+  const page =
+    '%PDF-1.7\n1 0 obj << /Type /Catalog /OpenAction [3 0 R /XYZ null null 0] >> endobj\n';
+  // The page to open at, and an empty list of attached files, as Word and Acrobat write them.
+  assert.doesNotThrow(() => assertPdf(Buffer.from(`${page}%%EOF\n`)));
+  assert.doesNotThrow(() =>
+    assertPdf(Buffer.from('%PDF-1.7\n<< /Names << /EmbeddedFiles << /Names [] >> >> >>\n%%EOF\n')),
+  );
+  // A title that names the skill.
+  assert.doesNotThrow(() =>
+    assertPdf(Buffer.from('%PDF-1.7\n<< /Title (HTML/CSS/JS/JavaScript developer) >>\n%%EOF\n')),
+  );
+  // The bytes of a picture that happen to spell a script.
+  assert.doesNotThrow(() =>
+    assertPdf(
+      Buffer.from(
+        `${page}5 0 obj << /Subtype /Image /Length 20 >>\nstream\n\x01/JS(\x02/AA /JS<\x03\nendstream endobj\n%%EOF\n`,
+        'latin1',
+      ),
+    ),
+  );
+});
+
+await test('a script is found after a picture and inside a packed object stream', () => {
+  const picture = '5 0 obj << /Subtype /Image >>\nstream\n\x01\x02\nendstream endobj\n';
+  assert.throws(
+    () => assertPdf(Buffer.from(`%PDF-1.7\n${picture}6 0 obj << /JS (x) >> endobj\n%%EOF\n`)),
+    /CV_ACTIVE_CONTENT/,
+  );
+  const packed = deflateSync(Buffer.from('7 0 << /S /JavaScript /JS (app.alert(1)) >>'));
+  assert.throws(
+    () =>
+      assertPdf(
+        Buffer.concat([
+          Buffer.from('%PDF-1.7\n6 0 obj << /Type /ObjStm /N 1 /First 4 >>\nstream\n'),
+          packed,
+          Buffer.from('\nendstream endobj\n%%EOF\n'),
+        ]),
+      ),
+    /CV_ACTIVE_CONTENT/,
   );
 });
 
