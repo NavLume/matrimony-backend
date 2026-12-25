@@ -1,5 +1,7 @@
 # Backup and restore (PostgreSQL)
 
+**On the production server use `deploy/backup.sh`** (25 December 2026): `run` every night at 03:00 Bangladesh time from the `deploy` user's crontab, `list`, and `verify`, which restores the newest file into a throwaway database. It runs pg_dump and the AWS CLI in Docker, keeps 30 days (never fewer than the newest 7 files) and needs only `/etc/msbd/backup.env` (`BACKUP_PASSPHRASE`, `BACKUP_BUCKET`; root:deploy, 640) beside the existing `backend.env`. Files in R2 (photos, identity documents) are not part of it. The rest of this page describes the older scripts for a server with the PostgreSQL client installed.
+
 Written 26 November 2026. The events of the platform are kept in the PostgreSQL table `matrimony.event_outbox`, so a PostgreSQL backup is also the backup of the event history. MongoDB (an optional copy of the events) is not needed for this.
 
 ## What runs
