@@ -11897,11 +11897,12 @@ components:
           items: { $ref: '#/components/schemas/PaymentRow' }
     Tenant:
       type: object
-      required: [id, name, locale, content]
+      required: [id, name, locale, isTest, content]
       properties:
         id: { type: string }
         name: { type: string }
         locale: { type: string, enum: [bn, en] }
+        isTest: { type: boolean, description: 'A site for trying things out: every person and payment on it is made up.' }
         content: { $ref: '#/components/schemas/PublicConfig' }
 
     LocalizedText:
@@ -12565,7 +12566,7 @@ components:
         displayName: { type: string }
     PlatformAgency:
       type: object
-      required: [id, name, hostname, status, appCode, chatEnabled, createdAt]
+      required: [id, name, hostname, status, appCode, chatEnabled, isTest, createdAt]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -12573,6 +12574,7 @@ components:
         status: { type: string, enum: [active, suspended] }
         appCode: { type: [string, 'null'] }
         chatEnabled: { type: boolean }
+        isTest: { type: boolean, description: 'Made-up people and money. Left out of the overview months, which add the agencies up.' }
         createdAt: { type: string, format: date-time }
     PlatformMonth:
       type: object

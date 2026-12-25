@@ -14,5 +14,6 @@ export function mapTenant(value: unknown): Tenant {
     locale: row.default_locale,
     publicConfig: parsePublicConfig(row.public_config),
     appCode: row.app_code ?? null,
+    isTest: row.is_test,
   };
 }

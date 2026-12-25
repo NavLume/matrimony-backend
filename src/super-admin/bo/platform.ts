@@ -235,6 +235,8 @@ export interface PlatformAgency {
   status: 'active' | 'suspended';
   appCode: string | null;
   chatEnabled: boolean;
+  /** Holds only made-up people and money: shown and reckoned on its own, never added to the others. */
+  isTest: boolean;
   createdAt: string;
 }
 

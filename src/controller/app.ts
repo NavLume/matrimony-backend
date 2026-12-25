@@ -418,6 +418,7 @@ export async function buildApp(deps: AppDependencies) {
       id: req.tenant!.id,
       name: req.tenant!.name,
       locale: req.tenant!.locale,
+      isTest: req.tenant!.isTest === true,
       content: deps.siteContent
         ? await deps.siteContent.withStories(req.tenant!.id, req.tenant!.publicConfig)
         : req.tenant!.publicConfig,

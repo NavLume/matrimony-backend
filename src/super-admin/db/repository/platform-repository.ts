@@ -219,7 +219,7 @@ export class PlatformRepository {
   async agency(tx: Transaction, agencyId: string): Promise<PlatformAgency | null> {
     const result = await tx.query(
       `SELECT id, coalesce(nullif(public_config ->> 'name', ''), name) AS name, hostname, status, app_code,
-              chat_enabled, created_at
+              chat_enabled, is_test, created_at
          FROM matrimony.agencies WHERE id = $1`,
       [agencyId],
     );
@@ -232,6 +232,7 @@ export class PlatformRepository {
           status: row.status as PlatformAgency['status'],
           appCode: text(row.app_code),
           chatEnabled: row.chat_enabled === true,
+          isTest: row.is_test === true,
           createdAt: time(row.created_at)!,
         }
       : null;

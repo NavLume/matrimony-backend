@@ -93,7 +93,8 @@ export class PlatformService {
         before,
         standing,
       })),
-      months: addMonths(details.map((detail) => detail.months)),
+      // Made-up money is never added to the real.
+      months: addMonths(details.filter((d) => !d.agency.isTest).map((detail) => detail.months)),
       attention: details.flatMap((detail) => detail.attention),
     };
   }

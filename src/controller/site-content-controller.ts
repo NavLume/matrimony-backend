@@ -307,6 +307,7 @@ export function registerSiteContentController(
         id: req.tenant!.id,
         name: preview.name,
         locale: preview.locale,
+        isTest: req.tenant!.isTest === true,
         content: preview.content,
       };
     },

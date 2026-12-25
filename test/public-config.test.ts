@@ -101,8 +101,10 @@ await test('the tenant mapper cleans the stored config before it can be served',
     name: 'MSBD',
     default_locale: 'bn',
     public_config: { branding: { primaryColor: 'red; x' }, password: 'hunter2' },
+    is_test: true,
   });
   assert.equal(tenant.publicConfig.branding?.primaryColor, undefined);
+  assert.equal(tenant.isTest, true);
   assert.equal('password' in tenant.publicConfig, false);
   assert.deepEqual(tenant.publicConfig.branches, []);
   assert.deepEqual(tenant.publicConfig.successStories, []);

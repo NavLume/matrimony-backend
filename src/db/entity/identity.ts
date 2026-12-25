@@ -12,4 +12,5 @@ export const tenantRow = z.object({
   default_locale: z.string(),
   public_config: z.record(z.string(), z.unknown()),
   app_code: z.string().nullable().optional(),
+  is_test: z.boolean(),
 });

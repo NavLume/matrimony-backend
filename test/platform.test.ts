@@ -267,6 +267,23 @@ void test('the months of an account add up, and a month to come has no statement
   await assert.rejects(service.statement(otherAgency, {}), refused(404, 'AGENCY_NOT_FOUND'));
 });
 
+void test('the money of the test agency is never added to the real one', async () => {
+  const db = {
+    summary: async (id: string) => ({
+      agency: { id, isTest: id === otherAgency },
+      latest: [],
+      months: [month({ collected: 100, share: 30 })],
+      standing: { share: 30, lastStaffAt: null, oldestClaimAt: null },
+    }),
+    settlements: async () => [],
+  } as unknown as ConstructorParameters<typeof PlatformService>[0];
+  const service = new PlatformService(db, [agency, otherAgency], { get: async () => null });
+  const overview = await service.overview({});
+  assert.equal(overview.agencies.length, 2);
+  assert.equal(overview.agencies[1]!.month.share, 30);
+  assert.equal(overview.months[0]!.share, 30);
+});
+
 void test('turning an agency off needs its address typed; the reason goes to the log', async () => {
   const changes: unknown[][] = [];
   const row = {
@@ -276,6 +293,7 @@ void test('turning an agency off needs its address typed; the reason goes to the
     status: 'active' as const,
     appCode: null,
     chatEnabled: true,
+    isTest: false,
     createdAt: '2026-01-01T00:00:00Z',
   };
   const db = {
