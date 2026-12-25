@@ -64,7 +64,7 @@ visitRequested}`. `officePhone` (the branch or public contact number) was remove
 - **For the security reviewer:** someone who types another person's number gets that person's open enquiry's reference
   and, while it is unverified, a ticket that can record an option or "for whom" on it. With text messages off nothing is
   ever proved, so this is inherent to taking unverified leads; the reference alone lets nobody read the enquiry (staff
-  look it up). Rate limits (10 and 5 per 10 minutes per address) and Turnstile on both saving routes limit scraping of
+  look it up). Rate limits (60 and 30 per 10 minutes per address; wide because a mobile network shares one address) and Turnstile on both saving routes limit scraping of
   the numbers and junk leads.
 - The numbers are returned with `Cache-Control: no-store`.
 

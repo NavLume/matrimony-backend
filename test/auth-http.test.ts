@@ -2,12 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pino } from 'pino';
 import type { Redis } from 'ioredis';
-import type { AppConfig } from '../src/config/env.js';
+import { loadConfig, type AppConfig } from '../src/config/env.js';
 import { buildApp, type AppDependencies } from '../src/controller/app.js';
 import { AppError } from '../src/exception/app-error.js';
 import {
   agency,
   config,
+  env,
   unusedClients,
   unusedCandidates,
   unusedMatches,
@@ -362,6 +363,38 @@ await test('registering is public, answers 202, and hands the process the cleane
   assert.deepEqual(context, { agencyId: agency, agencyName: 'MSBD', origin: 'http://localhost' });
   assert.equal((input as { email: string }).email, 'rahim@example.com');
   assert.equal((input as { displayName: string }).displayName, 'Rahim Uddin');
+});
+
+await test('with the person check on, registering needs its answer before anything is sent', async (t) => {
+  // Cloudflare's answer: only the token "good" passes. Read when the app builds its verifier.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: { body: URLSearchParams }) =>
+    new Response(
+      JSON.stringify({ success: init.body.get('response') === 'good' }),
+    )) as unknown as typeof fetch;
+  const { app, calls, post } = await build({
+    config: loadConfig({ ...env, TURNSTILE_SITE_KEY: 'site', TURNSTILE_SECRET_KEY: 'secret' }),
+  });
+  globalThis.fetch = realFetch;
+  t.after(() => app.close());
+  for (const token of ['', 'bad']) {
+    const refused = await post('/api/v1/auth/register', registration, {
+      'x-turnstile-token': token,
+    });
+    assert.equal(refused.statusCode, 400);
+    assert.equal(refused.json().error.code, 'CAPTCHA_FAILED');
+  }
+  assert.equal(calls.startRegistration!.length, 0);
+  const passed = await post('/api/v1/auth/register', registration, { 'x-turnstile-token': 'good' });
+  assert.equal(passed.statusCode, 202);
+  assert.equal(calls.startRegistration!.length, 1);
+});
+
+await test('people who share one mobile network address are not stopped at ten registrations', async (t) => {
+  const { app, post } = await build();
+  t.after(() => app.close());
+  const res = await post('/api/v1/auth/register', registration);
+  assert.equal(res.headers['x-ratelimit-limit'], '60');
 });
 
 await test('the links in emails are built from the host that was validated, never from a header', async (t) => {

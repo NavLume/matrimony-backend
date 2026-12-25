@@ -64,7 +64,7 @@ export function registerShowcaseController(
 
   app.get(
     '/api/v1/public/showcase',
-    { config: { public: true, rateLimit: { max: 60, timeWindow: 60000 } } },
+    { config: { public: true, rateLimit: { max: 300, timeWindow: 60000 } } },
     async (req, reply) =>
       reply
         .header('cache-control', 'public, max-age=60')
@@ -74,7 +74,7 @@ export function registerShowcaseController(
   // The keyword boxes of the home page.
   app.get(
     '/api/v1/public/explore',
-    { config: { public: true, rateLimit: { max: 60, timeWindow: 60000 } } },
+    { config: { public: true, rateLimit: { max: 300, timeWindow: 60000 } } },
     async (req, reply) =>
       reply
         .header('cache-control', 'public, max-age=60')
@@ -84,7 +84,7 @@ export function registerShowcaseController(
   // The browse page: the same cards, filtered, a page at a time.
   app.get(
     '/api/v1/public/showcase/browse',
-    { config: { public: true, rateLimit: { max: 60, timeWindow: 60000 } } },
+    { config: { public: true, rateLimit: { max: 300, timeWindow: 60000 } } },
     async (req, reply) => {
       const query = browseQuerySchema.parse(req.query);
       return reply.header('cache-control', 'public, max-age=60').send(
@@ -110,7 +110,7 @@ export function registerShowcaseController(
   // Heavily blurred and tiny; cached only briefly so switching a profile off takes effect quickly.
   app.get(
     '/api/v1/public/showcase/:ref/photo',
-    { config: { public: true, rateLimit: { max: 120, timeWindow: 60000 } } },
+    { config: { public: true, rateLimit: { max: 1200, timeWindow: 60000 } } },
     async (req, reply) => {
       const { ref } = refParams.parse(req.params);
       return reply

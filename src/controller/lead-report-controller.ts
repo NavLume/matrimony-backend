@@ -30,7 +30,7 @@ export function registerLeadReportController(
   // One arrival on the public site, counted by source only. Same-origin, and limited per address.
   app.post(
     '/api/v1/public/visits',
-    { config: { public: true, rateLimit: { max: 20, timeWindow: 60000 } } },
+    { config: { public: true, rateLimit: { max: 120, timeWindow: 60000 } } },
     async (req, reply) => {
       if (req.headers.origin !== req.canonicalOrigin) throw new AppError(403, 'ORIGIN_INVALID');
       await reports.recordVisit(

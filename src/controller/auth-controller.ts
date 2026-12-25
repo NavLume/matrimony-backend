@@ -139,15 +139,17 @@ export function registerAuthController(
   }
   // Starts registering. Nothing is created yet: a link is emailed, and the account exists once the
   // person opens it. The answer is the same whether or not the address already has an account.
-  // A tighter limit than sign-in, since each request can send an email.
+  // Each request can send an email, so Cloudflare's person check comes first. The limit by address is
+  // wide on purpose: people on one mobile network share an address (owner, 25 December 2026).
   app.post(
     '/api/v1/auth/register',
     {
-      config: { public: true, rateLimit: { max: 10, timeWindow: 600000 } },
+      config: { public: true, rateLimit: { max: 60, timeWindow: 600000 } },
       schema: { response: { 202: statusResponseSchema } },
     },
     async (req, reply) => {
       requireSameOrigin(req);
+      await requireHuman(human, req);
       await access.startRegistration(accessContext(req), registrationInputSchema.parse(req.body));
       return reply.code(202).send({ status: 'verification_sent' });
     },

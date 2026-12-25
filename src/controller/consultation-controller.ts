@@ -71,11 +71,12 @@ export function registerConsultationController(
 
   // ---- public ----------------------------------------------------------------------------------
 
-  // The form. Tight limits by address, on top of those by number and agency that the code process keeps.
+  // The form. Limits by address are wide, since people on one mobile network share an address (owner, 25 December
+  // 2026); the person check, and the limits by number and agency that the code process keeps, do the guarding.
   // 202 code_sent (text messages on), or 201 saved with the reference, ticket and the agency's numbers.
   app.post(
     '/api/v1/public/consultations/code',
-    { config: { public: true, rateLimit: { max: 10, timeWindow: 600000 } } },
+    { config: { public: true, rateLimit: { max: 60, timeWindow: 600000 } } },
     async (req, reply) => {
       sameOrigin(req);
       await requireHuman(human, req);
@@ -93,7 +94,7 @@ export function registerConsultationController(
 
   app.post(
     '/api/v1/public/consultations',
-    { config: { public: true, rateLimit: { max: 10, timeWindow: 600000 } } },
+    { config: { public: true, rateLimit: { max: 60, timeWindow: 600000 } } },
     async (req, reply) => {
       sameOrigin(req);
       const result = await process.submit(
@@ -112,7 +113,7 @@ export function registerConsultationController(
   // The person check applies too, since the answer carries the agency's numbers (19 December 2026).
   app.post(
     '/api/v1/public/consultations/unverified',
-    { config: { public: true, rateLimit: { max: 5, timeWindow: 600000 } } },
+    { config: { public: true, rateLimit: { max: 30, timeWindow: 600000 } } },
     async (req, reply) => {
       sameOrigin(req);
       await requireHuman(human, req);
@@ -127,7 +128,7 @@ export function registerConsultationController(
 
   app.post(
     '/api/v1/public/consultations/:reference/actions',
-    { config: { public: true, rateLimit: { max: 20, timeWindow: 600000 } } },
+    { config: { public: true, rateLimit: { max: 120, timeWindow: 600000 } } },
     async (req, reply) => {
       sameOrigin(req);
       const { reference } = referenceParams.parse(req.params);

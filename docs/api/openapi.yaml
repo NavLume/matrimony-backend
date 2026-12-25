@@ -423,7 +423,8 @@ paths:
       tags: [Mobile app]
       summary: Start registering by email, from the mobile app
       description: |
-        Same as `/auth/register` (same body, limits and answers) without the Origin requirement.
+        Same as `/auth/register` (same body and answers) without the Origin requirement and the person
+        check, so its limit is tighter: 10 per 10 minutes per client address.
         The emailed link opens the website's confirm page, which finishes the step there; the person
         then signs in to the app.
       requestBody:
@@ -3985,7 +3986,7 @@ paths:
     post:
       tags: [Consultations]
       summary: Keep an enquiry without a proved number and give the agency's numbers
-      description: "Public, same-origin only, 5 per 10 minutes, Cloudflare Turnstile header when the agency uses it (since 19 December 2026, because the answer carries the numbers). The code never arrived (no code? call me): the same details without a code are kept as an unverified call request; staff confirm it on the phone. An open enquiry for the number is reused; `returning` is always false so the answer never says whether the number asked before. The ticket replaces the enquiry's ticket only while it is unverified (a proved visitor's ticket keeps working). Never cached."
+      description: "Public, same-origin only, 30 per 10 minutes, Cloudflare Turnstile header when the agency uses it (since 19 December 2026, because the answer carries the numbers). The code never arrived (no code? call me): the same details without a code are kept as an unverified call request; staff confirm it on the phone. An open enquiry for the number is reused; `returning` is always false so the answer never says whether the number asked before. The ticket replaces the enquiry's ticket only while it is unverified (a proved visitor's ticket keeps working). Never cached."
       requestBody:
         required: true
         content:
@@ -5004,7 +5005,8 @@ paths:
       tags: [Registration]
       summary: Start registering as a member
       description: |
-        Public, 10 per 10 minutes per client address, same-origin only. Nothing is created yet: a
+        Public, 60 per 10 minutes per client address, same-origin only, Cloudflare Turnstile header
+        (`x-turnstile-token`) when the agency uses it (400 `CAPTCHA_FAILED`). Nothing is created yet: a
         link is emailed, and the account exists once it is opened (`/auth/verify-email`). An
         address that already has an account is refused plainly, 409 `EMAIL_ALREADY_REGISTERED`,
         and nothing is emailed (a decision of the owner, 14 October 2026; the sign-in and
@@ -13888,7 +13890,7 @@ components:
             description: Calling codes (without +) whose numbers may be sent a code.,
           }
         turnstileSiteKey:
-          { type: [string, 'null'], description: Cloudflare Turnstile site key for buttons that send a code; null when off. }
+          { type: [string, 'null'], description: Cloudflare Turnstile site key for buttons that send a code or a registration link; null when off. }
     ReauthStartInput:
       type: object
       additionalProperties: false
