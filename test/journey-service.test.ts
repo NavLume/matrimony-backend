@@ -40,6 +40,7 @@ const empty = (staff: boolean): Omit<Journey, 'state'> => ({
     hasAgent: true,
     adviserName: null,
     officePhone: null,
+    officeWhatsapp: null,
     officeHours: null,
     office: null,
     welcomeSeen: false,

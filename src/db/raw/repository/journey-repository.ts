@@ -6,6 +6,7 @@ import {
   type JourneyStateFacts,
   type JourneyWait,
   type WaitKind,
+  officeLine,
 } from '../../../bo/journey.js';
 import { parseSettings } from '../../../bo/agency-settings.js';
 import { parsePublicConfig } from '../../../bo/public-config.js';
@@ -201,7 +202,7 @@ SELECT
         AND v.view_date >= (now() AT TIME ZONE 'Asia/Dhaka')::date - 6
    ) f)::int AS week_shown`;
 
-// The adviser's name and a number the member can call: the agency's contact phone, else the first office's.
+// The adviser's name and what `officeLine` picks the member's number to call from.
 const CONTACT = `
   SELECT (SELECT display_name FROM matrimony.accounts WHERE agency_id = $1 AND id = $2) AS adviser,
          (SELECT branch_slug FROM matrimony.accounts WHERE agency_id = $1 AND id = $2) AS agent_branch,
@@ -305,13 +306,16 @@ export class JourneyRepository {
       tx.query(CONTACT, [agencyId, profile.assignedAgentId, profile.id]),
     ]);
     const reach = (contact.rows[0] as Row | undefined) ?? {};
-    // The client's office is their agent's (set by the admin on the Staff page); its number and hours come first.
+    // The client's office is their agent's (set by the admin on the Staff page).
     const office = reach.agent_branch
       ? (parsePublicConfig(reach.public_config ?? {}).branches ?? []).find(
           (b) => b.slug === reach.agent_branch,
         )
       : undefined;
-    const text = (value: string | undefined) => value?.trim() || null;
+    const text = (value: string | null | undefined) => value?.trim() || null;
+    const hoursOf = (bn: string | null | undefined, en: string | null | undefined) =>
+      text(bn) || text(en) ? { bn: text(bn), en: text(en) } : null;
+    const settings = parseSettings(reach.settings ?? {});
     const wait = (side: string): JourneyWait[] =>
       (waiting.rows as Row[])
         .filter((row) => row.side === side)
@@ -329,29 +333,30 @@ export class JourneyRepository {
         status: profile.status,
         hasAgent: profile.assignedAgentId !== null,
         adviserName: (reach.adviser as string | null | undefined) ?? null,
-        officePhone:
-          (text(office?.phone) ||
-            (reach.contact_phone as string | null | undefined) ||
-            (reach.branch_phone as string | null | undefined)) ??
-          null,
-        officeHours:
-          office && (text(office.hours?.bn) || text(office.hours?.en))
-            ? { bn: text(office.hours?.bn), en: text(office.hours?.en) }
-            : reach.hours_bn || reach.hours_en
+        ...officeLine({
+          defaultPhone: settings.leads.adviserPhone,
+          whatsappPhone: settings.leads.whatsappPhone,
+          contactPhone: (reach.contact_phone as string | null | undefined) ?? null,
+          firstBranchPhone: (reach.branch_phone as string | null | undefined) ?? null,
+          hours: hoursOf(
+            reach.hours_bn as string | null | undefined,
+            reach.hours_en as string | null | undefined,
+          ),
+          office:
+            office?.slug && office.name
               ? {
-                  bn: (reach.hours_bn as string | null | undefined) ?? null,
-                  en: (reach.hours_en as string | null | undefined) ?? null,
+                  slug: office.slug,
+                  name: { bn: text(office.name.bn), en: text(office.name.en) },
+                  phone: text(office.phone),
+                  hours: hoursOf(office.hours?.bn, office.hours?.en),
                 }
               : null,
-        office:
-          office?.slug && office.name
-            ? { slug: office.slug, name: { bn: text(office.name.bn), en: text(office.name.en) } }
-            : null,
+        }),
         welcomeSeen: reach.welcome_seen === true,
         adviserPhone: (reach.adviser_phone as string | null | undefined) ?? null,
       },
       promises: (() => {
-        const promises = parseSettings(reach.settings ?? {}).promises;
+        const { promises } = settings;
         return promises.enabled
           ? { reviewDays: promises.reviewDays, firstMatchesDays: promises.firstMatchesDays }
           : null;

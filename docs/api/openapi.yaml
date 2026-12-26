@@ -12245,6 +12245,7 @@ components:
               hasAgent,
               adviserName,
               officePhone,
+              officeWhatsapp,
               officeHours,
               office,
               welcomeSeen,
@@ -12268,10 +12269,15 @@ components:
             officePhone:
               {
                 type: [string, 'null'],
-                description: 'A number a signed-in member can call: the agency contact phone, else the first office phone.',
+                description: 'The number a signed-in member calls while their adviser has none: the default adviser number from the settings, else the office of the agent, the agency contact phone, or the first office phone.',
+              }
+            officeWhatsapp:
+              {
+                type: [string, 'null'],
+                description: "The agency's WhatsApp number from the settings (E.164), for a member whose adviser has no number; null when not set.",
               }
             office:
-              description: The office of the agent who looks after the client (set on the Staff page); null when none. Its number and hours come first in officePhone and officeHours.
+              description: The office of the agent who looks after the client (set on the Staff page); null when none, or when officePhone is the agency's default number, which belongs to no office.
               oneOf:
                 - type: 'null'
                 - type: object

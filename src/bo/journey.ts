@@ -127,6 +127,37 @@ export interface JourneyStateFacts {
   matched: boolean;
 }
 
+type OfficeHours = { bn: string | null; en: string | null };
+type OfficeName = { bn: string | null; en: string | null };
+
+/**
+ * The line a member rings while their adviser has no number of their own (owner, 26 December 2026): the default
+ * adviser number from the agency settings first, the same one Talk to us gives. Without it, the agent's office,
+ * then the public contact phone, then the first office with a phone. The default number belongs to no office, so
+ * no office is named with it.
+ */
+export function officeLine(input: {
+  defaultPhone: string | null;
+  whatsappPhone: string | null;
+  contactPhone: string | null;
+  firstBranchPhone: string | null;
+  hours: OfficeHours | null;
+  office: {
+    slug: string;
+    name: OfficeName;
+    phone: string | null;
+    hours: OfficeHours | null;
+  } | null;
+}): Pick<Journey['profile'], 'officePhone' | 'officeWhatsapp' | 'officeHours' | 'office'> {
+  const { defaultPhone, office, hours } = input;
+  return {
+    officePhone: defaultPhone ?? office?.phone ?? input.contactPhone ?? input.firstBranchPhone,
+    officeWhatsapp: input.whatsappPhone,
+    officeHours: defaultPhone ? (hours ?? office?.hours ?? null) : (office?.hours ?? hours),
+    office: office && !defaultPhone ? { slug: office.slug, name: office.name } : null,
+  };
+}
+
 export interface Journey {
   state: JourneyState;
   profile: {
@@ -138,11 +169,13 @@ export interface Journey {
     hasAgent: boolean;
     /** The adviser's name, for the member's own page. Null while nobody is assigned. */
     adviserName: string | null;
-    /** The agency's phone (its contact number, else the first office with one), for a signed-in member to call. */
+    /** The number to call while the adviser has none of their own (see `officeLine`). */
     officePhone: string | null;
+    /** The agency's WhatsApp number from the settings; null when not set (WhatsApp then goes to officePhone). */
+    officeWhatsapp: string | null;
     /** When the office answers, as the admin wrote it in the agency settings (both languages); null when not set. */
     officeHours: { bn: string | null; en: string | null } | null;
-    /** The office of the agent who looks after the client; null when the agent has none (or there is no agent). */
+    /** The office officePhone belongs to; null when the agent has none or the number is the agency's default. */
     office: { slug: string; name: { bn: string | null; en: string | null } } | null;
     /** The member already went through the welcome screens (on any device). */
     welcomeSeen: boolean;
