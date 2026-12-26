@@ -58,6 +58,8 @@ export function registerConsultationController(
     role: req.principal!.role,
   });
   const write = { rateLimit: { max: 30, timeWindow: 60000 } };
+  // One address may be a whole wedding fair on one Wi-Fi (owner, 26 December 2026): 300 people in ten minutes.
+  const crowd = { max: 300, timeWindow: 600000 };
   const sameOrigin = (req: FastifyRequest) => {
     if (req.headers.origin !== req.canonicalOrigin) throw new AppError(403, 'ORIGIN_INVALID');
   };
@@ -76,7 +78,7 @@ export function registerConsultationController(
   // 202 code_sent (text messages on), or 201 saved with the reference, ticket and the agency's numbers.
   app.post(
     '/api/v1/public/consultations/code',
-    { config: { public: true, rateLimit: { max: 60, timeWindow: 600000 } } },
+    { config: { public: true, rateLimit: crowd } },
     async (req, reply) => {
       sameOrigin(req);
       await requireHuman(human, req);
@@ -94,7 +96,7 @@ export function registerConsultationController(
 
   app.post(
     '/api/v1/public/consultations',
-    { config: { public: true, rateLimit: { max: 60, timeWindow: 600000 } } },
+    { config: { public: true, rateLimit: crowd } },
     async (req, reply) => {
       sameOrigin(req);
       const result = await process.submit(
@@ -109,11 +111,11 @@ export function registerConsultationController(
     },
   );
 
-  // The code never arrived. Stricter limit: nothing proves the number, so it must not become a way to flood staff.
-  // The person check applies too, since the answer carries the agency's numbers (19 December 2026).
+  // The code never arrived. Nothing proves the number, so the person check guards it against flooding staff,
+  // the more so since the answer carries the agency's numbers (19 December 2026).
   app.post(
     '/api/v1/public/consultations/unverified',
-    { config: { public: true, rateLimit: { max: 30, timeWindow: 600000 } } },
+    { config: { public: true, rateLimit: crowd } },
     async (req, reply) => {
       sameOrigin(req);
       await requireHuman(human, req);
@@ -128,7 +130,7 @@ export function registerConsultationController(
 
   app.post(
     '/api/v1/public/consultations/:reference/actions',
-    { config: { public: true, rateLimit: { max: 120, timeWindow: 600000 } } },
+    { config: { public: true, rateLimit: { max: 900, timeWindow: 600000 } } },
     async (req, reply) => {
       sameOrigin(req);
       const { reference } = referenceParams.parse(req.params);

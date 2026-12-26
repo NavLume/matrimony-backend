@@ -194,3 +194,18 @@ await test('the option picked is a next step: adviser, call or whatsapp; anythin
   });
   assert.equal(bad.statusCode, 400);
 });
+
+await test('300 people on one address (a wedding fair on one Wi-Fi) may send the form in ten minutes', async (t) => {
+  const { app, post } = await setup({ status: 'saved', ...saved });
+  t.after(() => app.close());
+  const code = await post('/api/v1/public/consultations/code', form);
+  assert.equal(code.headers['x-ratelimit-limit'], '300');
+  const unverified = await post('/api/v1/public/consultations/unverified', {
+    ...form,
+    locale: undefined,
+  });
+  assert.equal(unverified.headers['x-ratelimit-limit'], '300');
+  // Every page asks which ways of signing in are on.
+  const methods = await app.inject({ url: '/api/v1/auth/methods', headers: { host: 'localhost' } });
+  assert.equal(methods.headers['x-ratelimit-limit'], '1200');
+});

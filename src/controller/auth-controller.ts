@@ -304,7 +304,11 @@ export function registerAuthController(
   // Which ways of signing in are on, so the pages only show buttons that work.
   app.get(
     '/api/v1/auth/methods',
-    { config: { public: true }, schema: { response: { 200: methodsResponseSchema } } },
+    // Read by every page a visitor opens and the same for all, so a crowd on one address must not run out of it.
+    {
+      config: { public: true, rateLimit: { max: 1200, timeWindow: 60000 } },
+      schema: { response: { 200: methodsResponseSchema } },
+    },
     async () => ({
       password: true,
       google: google !== undefined,

@@ -4512,7 +4512,7 @@ paths:
     post:
       tags: [Consultations]
       summary: Keep an enquiry without a proved number and give the agency's numbers
-      description: "Public, same-origin only, 30 per 10 minutes, Cloudflare Turnstile header when the agency uses it (since 19 December 2026, because the answer carries the numbers). The code never arrived (no code? call me): the same details without a code are kept as an unverified call request; staff confirm it on the phone. An open enquiry for the number is reused; `returning` is always false so the answer never says whether the number asked before. The ticket replaces the enquiry's ticket only while it is unverified (a proved visitor's ticket keeps working). Never cached."
+      description: "Public, same-origin only, 300 per 10 minutes per address, Cloudflare Turnstile header when the agency uses it (since 19 December 2026, because the answer carries the numbers). The code never arrived (no code? call me): the same details without a code are kept as an unverified call request; staff confirm it on the phone. An open enquiry for the number is reused; `returning` is always false so the answer never says whether the number asked before. The ticket replaces the enquiry's ticket only while it is unverified (a proved visitor's ticket keeps working). Never cached."
       requestBody:
         required: true
         content:
