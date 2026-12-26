@@ -16,9 +16,8 @@ import type { VisibilityChoice } from './visibility.js';
  * - Below them a row of further fits is shown locked: the same facts, the photo heavily blurred, never clickable.
  * - The system picks the three at once from the member's preferences (verified people first); the adviser may swap
  *   any of them at any time, even after the member has seen them.
- * - A photo is clear (carrying the viewer's member code) once the viewer's identity is verified, unless its owner's
- *   adviser chose answer 4 (most private). Until then it is blurred: members are promised that only people whose
- *   identity was checked see their photo.
+ * - A photo is clear from the start (carrying the viewer's member code), unless its owner's adviser chose answer 4
+ *   (most private). The three are the agency's free sample; going further needs the fee (owner, 26 December 2026).
  * - Every trial view is recorded (who saw whom, which day, clear or blurred).
  */
 export const TRIAL_SLOTS = [1, 2, 3] as const;
@@ -118,12 +117,12 @@ export interface TrialPerson {
 
 export type TrialPhoto = 'clear' | 'blurred' | 'none';
 
-export function trialPhoto(
-  pictured: { visibility: VisibilityChoice | null; hasPhoto: boolean },
-  viewerVerified: boolean,
-): TrialPhoto {
+export function trialPhoto(pictured: {
+  visibility: VisibilityChoice | null;
+  hasPhoto: boolean;
+}): TrialPhoto {
   if (!pictured.hasPhoto) return 'none';
-  return pictured.visibility === 4 || !viewerVerified ? 'blurred' : 'clear';
+  return pictured.visibility === 4 ? 'blurred' : 'clear';
 }
 
 /** The generic facts a card shows: the same as a public "Meet our members" card. */
@@ -164,7 +163,7 @@ export interface LockedCard extends TrialDetails {
 export interface MemberTrial {
   /** The agency switched the trial on. */
   enabled: boolean;
-  /** Enabled, identity verified and partner preferences given. */
+  /** Enabled, and the biodata sent with the partner preferences given. */
   open: boolean;
   cards: TrialCard[];
   locked: LockedCard[];
@@ -201,7 +200,7 @@ export interface StaffTrialSuggestion {
 
 export interface StaffTrial {
   enabled: boolean;
-  /** The client sees the cards now (verified, preferences given). */
+  /** The client sees the cards now (biodata sent, preferences given). */
   open: boolean;
   picks: StaffTrialPick[];
   suggestions: StaffTrialSuggestion[];

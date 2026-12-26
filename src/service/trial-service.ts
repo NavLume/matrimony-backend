@@ -82,12 +82,11 @@ export class TrialService {
         const person = people.get(id);
         const data = details.get(id);
         if (!person || !data) return [];
-        // Cards open before the identity check now; a photo stays blurred until the viewer is verified.
         return [
           {
             slot,
             ...trialDetails(data, today),
-            photo: trialPhoto(person, facts.verified),
+            photo: trialPhoto(person),
             verified: person.verified,
           },
         ];
@@ -192,7 +191,7 @@ export class TrialService {
       const person = pick && (await unit.people(actor.agencyId, [pick.candidateId]))[0];
       const viewer = await unit.viewer(actor.agencyId, own.id);
       if (!person || !viewer) throw new AppError(404, 'PHOTO_NOT_FOUND');
-      const photo = trialPhoto(person, viewer.verified);
+      const photo = trialPhoto(person);
       const storageKey = photo === 'none' ? null : await unit.photoKey(actor.agencyId, person.id);
       if (!storageKey) throw new AppError(404, 'PHOTO_NOT_FOUND');
       return { storageKey, blurred: photo !== 'clear', viewerCode: viewer.memberCode };
@@ -291,7 +290,7 @@ export class TrialService {
           age: person.dateOfBirth ? ageOn(person.dateOfBirth, today) : null,
           highestDegreeCode: person.highestDegreeCode,
           visibility: person.visibility,
-          photo: trialPhoto(person, facts?.verified === true),
+          photo: trialPhoto(person),
           pickedBy: row.pickedBy,
           pickedAt: row.pickedAt,
           viewedDays: viewed.get(person.id) ?? 0,

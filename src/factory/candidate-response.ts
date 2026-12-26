@@ -6,6 +6,7 @@ import type { ReleaseOutcome, ReleaseSettings } from '../bo/release.js';
 const item = (c: CandidateItem) => ({
   candidateId: c.candidateId,
   memberCode: c.memberCode,
+  verified: c.verified,
   fullName: c.fullName,
   age: c.age,
   professionCode: c.professionCode,

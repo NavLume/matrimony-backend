@@ -89,12 +89,12 @@ function fake(start: Start = {}) {
     readiness: async () => {
       const r = start.readiness ?? { agreementRecorded: true, verified: true };
       const override = r.override ? { at: today.toISOString(), reason: 'Test', by: null } : null;
-      const feePaid = r.feePaid ?? true;
+      const feePaid = r.feePaid ?? r.agreementRecorded;
       return {
         ...r,
         feePaid,
         override,
-        ready: (r.agreementRecorded && r.verified && feePaid) || override !== null,
+        ready: feePaid || override !== null,
       };
     },
     setOverride: async () => {
@@ -239,12 +239,11 @@ await test('only staff who manage the client change what it sees', async () => {
     await assert.rejects(act(), refused(404));
 });
 
-await test('releasing needs the agreed amount, the identity check and the first instalment; finding needs only the identity check', async () => {
+await test('releasing needs the first payment, and never an identity check', async () => {
   const [a] = ids(1) as [string];
   const one = { candidateIds: [a] };
   for (const readiness of [
     { agreementRecorded: false, verified: true },
-    { agreementRecorded: true, verified: false },
     { agreementRecorded: true, verified: true, feePaid: false },
     { agreementRecorded: false, verified: false },
   ]) {
@@ -257,8 +256,13 @@ await test('releasing needs the agreed amount, the identity check and the first 
     // Removing and reading are not matching work.
     assert.equal((await service.remove(agent, client.id, one, 'c')).done.length, 1);
   }
-  const ready = fake({ states: { [a]: 'proposed' } });
-  assert.deepEqual((await ready.service.release(agent, client.id, one, 'c')).done, [a]);
+  for (const verified of [true, false]) {
+    const ready = fake({
+      states: { [a]: 'proposed' },
+      readiness: { agreementRecorded: true, verified },
+    });
+    assert.deepEqual((await ready.service.release(agent, client.id, one, 'c')).done, [a]);
+  }
 });
 
 await test('only an admin lets a client through, with a reason, and it is recorded', async () => {
@@ -292,7 +296,7 @@ await test('only an admin lets a client through, with a reason, and it is record
 await test('staff can read where a client stands, and only for their own clients', async () => {
   const t = fake({ readiness: { agreementRecorded: true, verified: false } });
   const state = await t.service.readiness(agent, client.id);
-  assert.deepEqual([state.ready, state.agreementRecorded, state.verified], [false, true, false]);
+  assert.deepEqual([state.ready, state.agreementRecorded, state.verified], [true, true, false]);
   await assert.rejects(t.service.readiness(member, client.id), refused(403));
   await assert.rejects(t.service.readiness(stranger, client.id), refused(404));
 });

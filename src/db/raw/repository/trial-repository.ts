@@ -104,10 +104,10 @@ export class TrialRepository {
     tx: Transaction,
     agencyId: string,
     profileId: string,
-  ): Promise<{ memberCode: string; verified: boolean } | null> {
+  ): Promise<{ memberCode: string } | null> {
     const result = await tx.query(trialQueries.viewer, [agencyId, profileId]);
     const row = result.rows[0] as Row | undefined;
-    return row ? { memberCode: row.member_code as string, verified: row.verified === true } : null;
+    return row ? { memberCode: row.member_code as string } : null;
   }
 
   async logViews(

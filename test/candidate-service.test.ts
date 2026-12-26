@@ -8,7 +8,7 @@ import { profileInputSchema } from '../src/bo/profile.js';
 import type { ProfileRecord } from '../src/bo/profile-state.js';
 import type { CandidateUnit } from '../src/db/service/candidate-db-service.js';
 import { AppError } from '../src/exception/app-error.js';
-import { personInFullResponse } from '../src/factory/candidate-response.js';
+import { candidateListResponse, personInFullResponse } from '../src/factory/candidate-response.js';
 import { CandidateService, startOfBangladeshDay } from '../src/service/candidate-service.js';
 import { bangladeshHour, startNightlyRefresh } from '../src/scheduler/nightly-refresh-scheduler.js';
 import type { ProfileActor } from '../src/service/profile-service.js';
@@ -334,11 +334,11 @@ await test('the scheduler does nothing before 2 am Bangladesh time and asks ever
   assert.ok(new Set<string>(calls).has('a') && new Set<string>(calls).has('b'));
 });
 
-await test('finding candidates needs the first payment or an identity checked earlier; releasing needs both', async () => {
+await test('finding candidates needs the first payment or an identity checked earlier', async () => {
   const client = record(clientMan);
   const unpaid = { agreementRecorded: true, feePaid: false, verified: true };
   await fake(client, [record(doctorWoman)], unpaid).service.generate(agent, client.id);
-  // The identity check comes after the first payment now (owner, 26 December 2026).
+  // The identity check is optional (owner, 26 December 2026).
   const unverified = { agreementRecorded: true, feePaid: true, verified: false };
   await fake(client, [record(doctorWoman)], unverified).service.generate(agent, client.id);
   const neither = { agreementRecorded: true, feePaid: false, verified: false };
@@ -519,4 +519,11 @@ await test('what is left of a fee never goes below zero, and is unknown while no
   assert.equal(moneyOf(1000, paid).left, 0);
   assert.equal(moneyOf(null, paid).left, null);
   assert.equal(moneyOf(null, paid).paid, 1200);
+});
+
+void test('the kept list says whether the ID was checked, as the contract promises', () => {
+  const sent = candidateListResponse({
+    items: [{ candidateId: 'c1', verified: true, forward: [], reverse: [] }],
+  } as unknown as Parameters<typeof candidateListResponse>[0]);
+  assert.equal(sent.items[0]?.verified, true);
 });

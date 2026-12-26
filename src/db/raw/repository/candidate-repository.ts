@@ -342,7 +342,7 @@ export class CandidateRepository {
     const agreementRecorded = row?.agreed === true;
     const feePaid = row?.fee_paid === true;
     return {
-      ready: (verified && feePaid) || override !== null,
+      ready: feePaid || override !== null,
       agreementRecorded,
       feePaid,
       verified,

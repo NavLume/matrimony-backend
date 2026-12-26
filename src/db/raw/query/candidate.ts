@@ -17,9 +17,9 @@ export const WITH_PREFERENCES = `SELECT m.id, m.member_code, m.status, m.version
  FROM matrimony.member_profiles m
  LEFT JOIN matrimony.partner_preferences p ON p.agency_id = m.agency_id AND p.profile_id = m.id`;
 
-// A person is suggested to someone else only when they are themselves ready for matching: identity verified and the
-// before-match fee paid, or an admin let them through (the migration did that for the clients who existed before the
-// rule). Same two steps as `readiness` below and as `activated` in the member's journey (guide of 4 December 2026).
+// A person is suggested to someone else only when they are themselves ready for matching: the before-match
+// fee paid, or an admin let them through (the migration did that for the clients who existed before the rule). Same rule
+// as `readiness` below and as `activated` in the member's journey. The ID is optional (owner, 26 December 2026).
 // The before-match fee is paid when an amount was agreed for it (zero counts) and the confirmed, not voided payments
 // towards it reach that amount. No agreed amount means the fee is not set, so not paid.
 const FEE_PAID = `EXISTS (SELECT 1 FROM matrimony.client_agreements fa
@@ -31,7 +31,7 @@ const FEE_PAID = `EXISTS (SELECT 1 FROM matrimony.client_agreements fa
                                     AND fr.stage = 'registration' AND fr.status = 'confirmed'
                                     AND fp.voided_at IS NULL), 0))`;
 
-const CANDIDATE_READY = `(m.matching_override_at IS NOT NULL OR (m.verified_at IS NOT NULL AND ${FEE_PAID}))`;
+const CANDIDATE_READY = `(m.matching_override_at IS NOT NULL OR ${FEE_PAID})`;
 
 export const candidateQueries = {
   // $1 agency, $2 client. Locks the client's row so two runs for one client go one after the other.
@@ -185,7 +185,7 @@ export const candidateQueries = {
 
   // $1 agency, $2 client, $3 state, $4 limit. Best fit first, the same order the run ranks by.
   list: `SELECT c.candidate_profile_id, c.state, c.met_count, c.unmet_count, c.unknown_count, c.criteria,
-        c.proposed_at, m.member_code, m.full_name, to_char(m.date_of_birth, 'YYYY-MM-DD') AS date_of_birth,
+        c.proposed_at, m.member_code, m.verified_at IS NOT NULL AS verified, m.full_name, to_char(m.date_of_birth, 'YYYY-MM-DD') AS date_of_birth,
         m.profession_code, m.occupation_code, m.current_district_code, m.religion_code,
         m.marital_status, m.status AS profile_status,
         x.status AS connection_status,
@@ -201,7 +201,7 @@ export const candidateQueries = {
   ORDER BY c.unmet_count, c.met_count DESC, c.unknown_count, m.created_at DESC, c.candidate_profile_id
   LIMIT $4`,
 
-  // $1 agency, $2 client. Where the client stands on the two steps before matching starts.
+  // $1 agency, $2 client. Whether the client's fee is paid, which starts matching, and whether their optional ID is checked.
   readiness: `SELECT (m.verified_at IS NOT NULL) AS verified,
    EXISTS (SELECT 1 FROM matrimony.client_agreements a
             WHERE a.agency_id = m.agency_id AND a.profile_id = m.id AND a.stage = 'registration') AS agreed,

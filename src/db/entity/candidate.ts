@@ -17,6 +17,7 @@ export const candidateRow = z.object({
   criteria: z.object({ forward: z.array(result), reverse: z.array(result) }),
   proposed_at: z.date(),
   member_code: z.string(),
+  verified: z.boolean(),
   full_name: z.string(),
   date_of_birth: z.string().nullable(),
   profession_code: z.string().nullable(),

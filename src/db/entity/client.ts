@@ -4,9 +4,7 @@ import { z } from 'zod';
 export const clientStepRow = z.object({
   status: z.string(),
   assisted: z.boolean(),
-  verified: z.boolean(),
   override: z.boolean(),
-  verification_pending: z.boolean(),
   before_match: z.coerce.number().nullable(),
   after_match: z.coerce.number().nullable(),
   paid_before: z.coerce.number(),
@@ -24,6 +22,7 @@ export const clientStepRow = z.object({
 
 export const clientListRow = clientStepRow.extend({
   id: z.uuid(),
+  verified: z.boolean(),
   member_code: z.string(),
   full_name: z.string(),
   service_mode: z.enum(['self_service', 'assisted']),

@@ -95,7 +95,7 @@ export interface JourneyState {
   trialEnabled: boolean;
   /** Trial on, biodata sent and preferences given: the three cards show on My matches (and stay after paying). */
   trialOpen: boolean;
-  missing: ('identity' | 'fee' | 'biodata')[];
+  missing: ('fee' | 'biodata')[];
 }
 
 /** Private inputs for deriving dashboard state. Only JourneyState is returned by the API. */

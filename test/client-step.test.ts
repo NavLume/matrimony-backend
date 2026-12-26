@@ -5,9 +5,7 @@ import { clientStep, summariseSteps, type ClientStepFacts } from '../src/bo/clie
 const base: ClientStepFacts = {
   status: 'active',
   assisted: false,
-  verified: true,
   override: false,
-  verificationPending: false,
   beforeMatch: 5000,
   afterMatch: 20000,
   paidBefore: 5000,
@@ -39,15 +37,9 @@ await test('biodata comes first: the agent checks a sent one, fills an assisted 
   assert.equal(step({ status: 'rejected' }).action, 'client_fixes_biodata');
 });
 
-await test('then the first payment, then the identity, as the member sees it', () => {
-  // Not paid yet: the identity is not asked for, even when a document came early (owner, 26 December 2026).
-  const unpaid = { verified: false, beforeMatch: null, paidBefore: 0 };
-  assert.equal(step(unpaid).action, 'set_fee');
-  assert.equal(step({ ...unpaid, verificationPending: true }).action, 'set_fee');
-  assert.equal(step({ verified: false, paidBefore: 0 }).action, 'client_pays');
-  assert.equal(step({ verified: false, verificationPending: true }).action, 'check_id');
-  assert.equal(step({ verified: false }).action, 'client_sends_id');
-  assert.equal(step({ verified: false, assisted: true }).action, 'send_id');
+await test('then the first payment, and never an identity: that check is optional', () => {
+  // Owner, 26 December 2026: once the first payment is confirmed the agent can release candidates.
+  assert.equal(step({}).step, 'matching');
   assert.deepEqual(step({ beforeMatch: null, paidBefore: 0 }), {
     step: 'payment',
     owner: 'you',
@@ -59,8 +51,8 @@ await test('then the first payment, then the identity, as the member sees it', (
     owner: 'client',
     action: 'client_pays',
   });
-  // An admin's let-through skips identity and payment.
-  assert.equal(step({ verified: false, paidBefore: 0, override: true }).step, 'matching');
+  // An admin's let-through skips the payment.
+  assert.equal(step({ paidBefore: 0, override: true }).step, 'matching');
 });
 
 await test('matching, proposals and the meeting', () => {

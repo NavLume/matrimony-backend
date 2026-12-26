@@ -7,6 +7,7 @@ export function mapCandidate(value: unknown, today: Date): CandidateItem {
   return {
     candidateId: row.candidate_profile_id,
     memberCode: row.member_code,
+    verified: row.verified,
     fullName: row.full_name,
     age: row.date_of_birth ? ageOn(row.date_of_birth, today) : null,
     professionCode: row.profession_code,

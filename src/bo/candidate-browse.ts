@@ -50,7 +50,7 @@ export const browseQuerySchema = z
     profession: code(PROFESSIONS).optional(),
     /** The lowest education wanted: this level and every level above it. */
     education: code(EDUCATION_LEVELS).optional(),
-    /** `ready` (default): only people who may be shown now (ID verified and fee paid, or let through). */
+    /** `ready` (default): only people who may be shown now (first fee paid, or let through). */
     show: z.enum(['ready', 'all'], fail('invalidOption')).default('ready'),
     /** `fit` (default): best two-way fit first; `newest`: most recently registered first. */
     sort: z.enum(['fit', 'newest'], fail('invalidOption')).default('fit'),
@@ -104,7 +104,7 @@ export interface BrowseItem {
   heightCm: number | null;
   hasPhoto: boolean;
   verified: boolean;
-  /** ID verified and the first instalment paid, or let through by an admin. */
+  /** The first instalment paid, or let through by an admin. */
   ready: boolean;
   /** Where the person stands in this client's list, or null when never proposed. */
   state: CandidateState | null;

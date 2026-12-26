@@ -46,7 +46,7 @@ export const trialQueries = {
   byCode: `SELECT id FROM matrimony.member_profiles WHERE agency_id = $1 AND member_code = $2`,
 
   // $1 agency, $2 the client (viewer). Their member code and whether their identity is verified.
-  viewer: `SELECT member_code, verified_at IS NOT NULL AS verified
+  viewer: `SELECT member_code
    FROM matrimony.member_profiles WHERE agency_id = $1 AND id = $2`,
 
   // $1 agency, $2 viewer, then parallel arrays: viewed ids, photo kinds. One row per person per Bangladesh day.

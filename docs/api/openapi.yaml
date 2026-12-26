@@ -7998,7 +7998,7 @@ paths:
     get:
       tags: [Matches]
       summary: My three matches and the locked row
-      description: Members only. The three matches of My matches (WP10), behind the agency setting trial.enabled (on unless the admin turns it off). Open when the member's identity is verified and partner preferences are given; stays open after the fee is paid. The system picks three published profiles of the other gender from the member's preferences (answers 1 or 2 or not asked, with an approved photo, verified people first); the adviser may swap any card at any time. A card carries the same facts as a public Meet our members card plus the slot, how the photo shows (clear unless answer 4) and whether the person is verified; no name, member code or contact. locked is up to three further fits with the same facts and a heavily blurred photo as a data URL. Every read of the three is recorded (who, whom, which day, clear or blurred). more is how many other profiles fit (1 to 4 only as few). Not cached.
+      description: Members only. The three matches of My matches (WP10), behind the agency setting trial.enabled (on unless the admin turns it off). Open once the biodata is sent with the partner preferences given; no payment or identity check is needed; stays open after the fee is paid. The system picks three published profiles of the other gender from the member's preferences (answers 1 or 2 or not asked, with an approved photo, verified people first); the adviser may swap any card at any time. A card carries the same facts as a public Meet our members card plus the slot, how the photo shows (clear unless answer 4) and whether the person is verified; no name, member code or contact. locked is up to three further fits with the same facts and a heavily blurred photo as a data URL. Every read of the three is recorded (who, whom, which day, clear or blurred). more is how many other profiles fit (1 to 4 only as few). Not cached.
       security:
         - bearerAuth: []
       responses:
@@ -8014,7 +8014,7 @@ paths:
       tags: [Trial]
       summary: Open one of the member's three matches after payment
       description: >-
-        Member only. Once the search is activated (the first instalment paid and the identity verified), the person on the
+        Member only. Once the search is activated (the first instalment paid), the person on the
         card joins the member's window as a released candidate, so their full profile and the usual connection request
         work. Answers the person's id for /me/matches/{id}.
       security: [{ bearerAuth: [] }]
@@ -8049,7 +8049,7 @@ paths:
     get:
       tags: [Matches]
       summary: The photo of one trial card
-      description: Members only, while the trial is open. A WebP, clear with the viewer's member code drawn across it only when the pictured person answered 1 and the viewer is verified; otherwise blurred. Cached privately for 60 seconds.
+      description: Members only, while the trial is open. A WebP, clear with the viewer's member code drawn across it unless the pictured person's adviser chose answer 4 (most private); then blurred. Cached privately for 60 seconds.
       security:
         - bearerAuth: []
       parameters:
@@ -9117,7 +9117,7 @@ paths:
           }
         '409':
           {
-            description: 'PROFILE_NOT_PUBLISHED: only a published client can have a list. MATCHING_NOT_READY: the agreed registration amount is not recorded or the identity document is not verified (details.agreementRecorded, details.verified), unless an admin let the client through.',
+            description: 'PROFILE_NOT_PUBLISHED: only a published client can have a list. MATCHING_NOT_READY: the first instalment is not paid (details.agreementRecorded, details.feePaid, details.verified), unless an admin let the client through.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
         '422':
@@ -9160,8 +9160,7 @@ paths:
       summary: Whether matching may start for a client
       description: |
         Staff only (an agent only for their own clients). Matching (find and release candidates) may start when the
-        agreed registration amount is recorded and the identity document is verified, in either order, or when an
-        admin let the client through. Clients that existed when the rule began were let through.
+        first instalment is paid, or when an admin let the client through. The identity check is optional. Clients that existed when the rule began were let through.
       security:
         - bearerAuth: []
       parameters:
@@ -12294,7 +12293,7 @@ components:
           }
         missing:
           type: array
-          items: { type: string, enum: [identity, fee, biodata] }
+          items: { type: string, enum: [fee, biodata] }
         tracks:
           type: object
           additionalProperties: false
@@ -13186,7 +13185,7 @@ components:
     TrialPhoto:
       type: string
       enum: [clear, blurred, none]
-      description: clear only when the pictured person answered 1 and the viewer is verified; none when there is no approved photo.
+      description: clear unless the pictured person's adviser chose answer 4 (most private); none when there is no approved photo.
     CardWants:
       type: object
       additionalProperties: false
@@ -13287,7 +13286,7 @@ components:
         open:
           {
             type: boolean,
-            description: 'Enabled, and the biodata sent with the partner preferences given. Stays open after the fee is paid. Photos are blurred until the member is verified.',
+            description: 'Enabled, and the biodata sent with the partner preferences given. Stays open after the fee is paid.',
           }
         cards: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/TrialCard' } }
         locked: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/LockedCard' } }
@@ -13363,7 +13362,7 @@ components:
       properties:
         enabled: { type: boolean }
         open:
-          { type: boolean, description: 'The client sees the cards now (verified, not activated).' }
+          { type: boolean, description: 'The client sees the cards now (biodata sent, preferences given).' }
         picks: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/StaffTrialPick' } }
         suggestions:
           {
@@ -16676,7 +16675,7 @@ components:
         ready:
           {
             type: boolean,
-            description: ID verified and the first instalment paid,
+            description: The first instalment paid,
             or let through by an admin.,
           }
         state:
@@ -16809,11 +16808,11 @@ components:
         ready:
           {
             type: boolean,
-            description: 'Identity verified, a fee agreed and the first instalment paid, or an admin let the client through.',
+            description: 'The first instalment is paid, or an admin let the client through. The identity check is optional.',
           }
         agreementRecorded:
           { type: boolean, description: 'The agreed registration amount is recorded.' }
-        verified: { type: boolean, description: 'The identity document is verified.' }
+        verified: { type: boolean, description: 'The identity document is checked. Nothing waits for it.' }
         override:
           nullable: true
           type: object
@@ -17560,7 +17559,7 @@ components:
         step: { $ref: '#/components/schemas/ClientStep' }
     ClientStepName:
       type: string
-      enum: [biodata, payment, identity, matching, proposals, meeting, matched, paused, closed]
+      enum: [biodata, payment, matching, proposals, meeting, matched, paused, closed]
     ClientStepAction:
       type: string
       enum:
@@ -17569,9 +17568,6 @@ components:
           fill_biodata,
           client_fills_biodata,
           client_fixes_biodata,
-          check_id,
-          send_id,
-          client_sends_id,
           set_fee,
           confirm_payment,
           client_pays,

@@ -31,7 +31,7 @@ const registered: JourneyStateFacts = {
   matched: false,
 };
 const feeAgreed = { ...registered, agreedTotal: true, beforeMatch: 4000, afterMatch: 6500 };
-const activated = { ...feeAgreed, paidBefore: 4000, verified: true };
+const activated = { ...feeAgreed, paidBefore: 4000 };
 const published = { ...activated, profileStatus: 'active' as const };
 
 await test('the journey uses the highest current milestone behind the activation gate', () => {
@@ -87,7 +87,7 @@ await test('identity and preferences open the three cards without activating an 
     journeyState({ ...feeAgreed, verified: true, pendingPayment: true }).tracks.fee.status,
     'checking',
   );
-  assert.equal(journeyState({ ...feeAgreed, beforeMatch: 0, verified: true }).activated, true);
+  assert.equal(journeyState({ ...feeAgreed, beforeMatch: 0 }).activated, true);
   const override = journeyState({ ...registered, override: true });
   assert.equal(override.activated, true);
   assert.equal(override.trialOpen, false, 'no preferences');
@@ -100,11 +100,9 @@ await test('identity and preferences open the three cards without activating an 
     [opens('draft'), opens('pending_review'), opens('rejected'), opens('active')],
     [false, true, false, true],
   );
-  assert.deepEqual(journeyState({ ...given, profileStatus: 'active' }).missing, [
-    'fee',
-    'identity',
-  ]);
-  assert.equal(journeyState({ ...feeAgreed, paidBefore: 4000 }).activated, false, 'no ID yet');
+  assert.deepEqual(journeyState({ ...given, profileStatus: 'active' }).missing, ['fee']);
+  // The identity check is optional: the first payment alone activates (owner, 26 December 2026).
+  assert.equal(journeyState({ ...feeAgreed, paidBefore: 4000, verified: false }).activated, true);
   // Off at the agency: never open, and the identity page is not told about it.
   const off = journeyState({
     ...registered,
@@ -114,8 +112,8 @@ await test('identity and preferences open the three cards without activating an 
   });
   assert.equal(off.trialOpen, false);
   assert.equal(off.trialEnabled, false);
-  // Paid and verified: the cards stay (owner, 7 December 2026).
-  assert.equal(journeyState({ ...activated, data: withPreferences }).trialOpen, true);
+  // Paid: the cards stay (owner, 7 December 2026).
+  assert.equal(journeyState({ ...published, data: withPreferences }).trialOpen, true);
   assert.deepEqual(override.missing, ['biodata']);
 });
 

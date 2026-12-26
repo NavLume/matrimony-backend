@@ -107,12 +107,11 @@ await test('empty slots are filled in order, never twice with one person, and ke
   assert.deepEqual(fillSlots(new Map(), []), [], 'nobody to pick: the cards stay empty');
 });
 
-await test('a photo is clear for a verified viewer unless the adviser chose answer 4', () => {
+await test('a photo is clear unless the adviser chose answer 4', () => {
   for (const visibility of [1, 2, 3, null] as const)
-    assert.equal(trialPhoto({ visibility, hasPhoto: true }, true), 'clear', String(visibility));
-  assert.equal(trialPhoto({ visibility: 4, hasPhoto: true }, true), 'blurred');
-  assert.equal(trialPhoto({ visibility: 1, hasPhoto: true }, false), 'blurred');
-  assert.equal(trialPhoto({ visibility: 1, hasPhoto: false }, true), 'none');
+    assert.equal(trialPhoto({ visibility, hasPhoto: true }), 'clear', String(visibility));
+  assert.equal(trialPhoto({ visibility: 4, hasPhoto: true }), 'blurred');
+  assert.equal(trialPhoto({ visibility: 1, hasPhoto: false }), 'none');
 });
 
 await test('the adviser names a person by id or by member code, never both, and a slot is 1 to 3', () => {
@@ -295,12 +294,12 @@ await test('a member sees nothing while the trial is off, before the biodata is 
   await assert.rejects(off.service.member(admin), rejects(403, 'FORBIDDEN'));
 });
 
-await test('the cards open before the identity check, with every photo blurred until then', async () => {
+await test('the cards open without an identity check, with clear photos', async () => {
   const { service } = world({ facts: facts({ verified: false, profileStatus: 'pending_review' }) });
   const { trial } = await service.member(member);
   assert.equal(trial.cards.length, 3);
-  assert.ok(trial.cards.every((card) => card.photo !== 'clear'));
-  assert.ok(trial.cards.some((card) => card.photo === 'blurred'));
+  assert.ok(trial.cards.some((card) => card.photo === 'clear'));
+  assert.ok(trial.cards.every((card) => card.photo !== 'blurred'));
 });
 
 await test('the cards stay once the fee is paid', async () => {

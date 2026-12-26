@@ -13,9 +13,7 @@ export function mapClientStep(row: z.infer<typeof clientStepRow>): ClientStep {
   return clientStep({
     status: row.status,
     assisted: row.assisted,
-    verified: row.verified,
     override: row.override,
-    verificationPending: row.verification_pending,
     beforeMatch: row.before_match,
     afterMatch: row.after_match,
     paidBefore: row.paid_before,

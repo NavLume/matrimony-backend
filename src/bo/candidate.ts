@@ -37,6 +37,8 @@ export type CandidateListQuery = z.output<typeof candidateListQuerySchema>;
 export interface CandidateItem {
   candidateId: string;
   memberCode: string;
+  /** The profile carries the Verified mark (an ID that staff really checked). */
+  verified: boolean;
   fullName: string;
   age: number | null;
   professionCode: string | null;

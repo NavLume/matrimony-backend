@@ -126,7 +126,7 @@ export class CandidateService {
     });
   }
 
-  /** Whether matching may start for the client: the agreed amount recorded and the document verified. */
+  /** Whether matching may start for the client: the first payment made. */
   async readiness(actor: ProfileActor, profileId: string): Promise<MatchingReadiness> {
     this.requireStaff(actor);
     return this.db.inTransaction(actor.agencyId, async (unit) => {
@@ -531,7 +531,7 @@ export class CandidateService {
 
   /**
    * Finding candidates needs the first payment (or an identity checked earlier, or an admin's let-through). Releasing
-   * them needs both the payment and the identity check, which comes after it (owner, 26 December 2026).
+   * them needs the payment (or the let-through); the identity check is optional (owner, 26 December 2026).
    */
   private async mustBeReady(
     unit: CandidateUnit,

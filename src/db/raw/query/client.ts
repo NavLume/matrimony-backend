@@ -4,8 +4,6 @@
 // member's journey (query/journey-state.ts), read for every row of a page.
 const STEP_FACTS = `p.owner_account_id IS NULL AS assisted,
  p.matching_override_at IS NOT NULL AS override,
- EXISTS (SELECT 1 FROM matrimony.profile_verifications v
-   WHERE v.agency_id = p.agency_id AND v.profile_id = p.id AND v.status = 'pending') AS verification_pending,
  (SELECT g.amount FROM matrimony.client_agreements g
    WHERE g.agency_id = p.agency_id AND g.profile_id = p.id AND g.stage = 'registration') AS before_match,
  (SELECT g.amount FROM matrimony.client_agreements g
@@ -90,7 +88,7 @@ export const clientListQuery = `SELECT ${ITEM}
  * Where clients stand, for the platform's own panel: no name is read. $1 agency; $2 only these profiles, or null for
  * every client the agency has.
  */
-export const clientStepsQuery = `SELECT p.id, p.assigned_agent_id, p.status, p.verified_at IS NOT NULL AS verified,
+export const clientStepsQuery = `SELECT p.id, p.assigned_agent_id, p.status,
  ${STEP_FACTS}
  FROM matrimony.member_profiles p
  WHERE p.agency_id = $1 AND p.erased_at IS NULL AND ($2::uuid[] IS NULL OR p.id = ANY($2::uuid[]))`;

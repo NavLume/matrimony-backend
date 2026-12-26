@@ -171,23 +171,20 @@ await test('the trial before activation on real PostgreSQL (WP10)', async (t) =>
     },
   );
 
-  await t.test(
-    'before the identity check the three cards show, with every photo blurred',
-    async () => {
-      const { trial } = await service.member(member);
-      assert.equal(trial.open, true);
-      assert.deepEqual(
-        trial.cards.map((card) => card.photo),
-        ['blurred', 'blurred', 'blurred'],
-      );
-      await operator.query('DELETE FROM matrimony.trial_views WHERE viewer_profile_id=$1', [
-        client.id,
-      ]);
-    },
-  );
+  await t.test('without an identity check the three cards show, with clear photos', async () => {
+    const { trial } = await service.member(member);
+    assert.equal(trial.open, true);
+    assert.deepEqual(
+      trial.cards.map((card) => card.photo),
+      ['clear', 'clear', 'clear'],
+    );
+    await operator.query('DELETE FROM matrimony.trial_views WHERE viewer_profile_id=$1', [
+      client.id,
+    ]);
+  });
 
   await t.test(
-    'a verified member sees three cards with a clear photo and public-card facts only',
+    'a member sees three cards with a clear photo and public-card facts only',
     async () => {
       await operator.query(
         "UPDATE matrimony.member_profiles SET verified_at=now(), verified_by=$2, verified_checks=ARRAY['identity'] WHERE id=$1",
@@ -213,7 +210,7 @@ await test('the trial before activation on real PostgreSQL (WP10)', async (t) =>
       // The system picks only answers 1, 2 or not asked, with an approved photo, of the other gender.
       assert.deepEqual(picked, new Set([open.id, usual.id, notAsked.id]));
       assert.ok((await picks()).every((row) => row.picked_by === null));
-      // Every photo is clear for a verified viewer (only answer 4 blurs, and the system never picks it).
+      // Every photo is clear (only answer 4 blurs, and the system never picks it).
       assert.deepEqual(
         trial.cards.map((card) => card.photo),
         ['clear', 'clear', 'clear'],

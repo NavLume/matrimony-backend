@@ -194,7 +194,7 @@ const row = (n: number): ClientListItem => ({
   districtCode: null,
   hasPendingReview: false,
   verified: false,
-  step: { step: 'identity', owner: 'you', action: 'send_id' },
+  step: { step: 'payment', owner: 'you', action: 'set_fee' },
 });
 
 await test('only staff manage clients', async () => {

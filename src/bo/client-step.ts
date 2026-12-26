@@ -1,12 +1,12 @@
 // Where a client stands on the path to a match, and whose move it is, for the staff side
 // (owner request, 12 December 2026: an agent must see at a glance what each client needs).
-// It follows the member's own path (biodata, payment, identity, then matching; owner, 26 December 2026) and uses the
-// same activation rule as the member's journey (`service/journey-state.ts`).
+// It follows the member's own path (biodata, payment, then matching) and uses the same activation rule as
+// the member's journey (`service/journey-state.ts`). The ID is no step: it is optional, and one that was sent waits in
+// the review queue without holding anything up (owner, 26 December 2026).
 
 export const CLIENT_STEPS = [
   'biodata',
   'payment',
-  'identity',
   'matching',
   'proposals',
   'meeting',
@@ -24,9 +24,6 @@ export const STEP_ACTIONS = [
   'fill_biodata',
   'client_fills_biodata',
   'client_fixes_biodata',
-  'check_id',
-  'send_id',
-  'client_sends_id',
   'set_fee',
   'confirm_payment',
   'client_pays',
@@ -56,9 +53,7 @@ export interface ClientStepFacts {
   status: string;
   /** An assisted client has no login: the agent acts for them. */
   assisted: boolean;
-  verified: boolean;
   override: boolean;
-  verificationPending: boolean;
   beforeMatch: number | null;
   afterMatch: number | null;
   paidBefore: number;
@@ -103,36 +98,28 @@ export function clientStep(f: ClientStepFacts): ClientStep {
       : at('biodata', 'client', 'client_fills_biodata');
   }
 
-  // The same activation rule as the member's journey: verified and the first fee paid, or let through.
+  // 2. Payment. The same activation rule as the member's journey: the first fee paid, or let through.
   const feePaid = f.beforeMatch !== null && f.paidBefore >= f.beforeMatch;
-  if (!f.override && !(f.verified && feePaid)) {
-    // 2. Payment.
-    if (!feePaid) {
-      if (f.beforeMatch === null) return at('payment', 'you', 'set_fee');
-      if (f.claimPending) return at('payment', 'you', 'confirm_payment');
-      return at('payment', f.assisted ? 'you' : 'client', 'client_pays');
-    }
-    // 3. Identity, asked for only after the first payment.
-    if (f.verificationPending) return at('identity', 'you', 'check_id');
-    return f.assisted
-      ? at('identity', 'you', 'send_id')
-      : at('identity', 'client', 'client_sends_id');
+  if (!f.override && !feePaid) {
+    if (f.beforeMatch === null) return at('payment', 'you', 'set_fee');
+    if (f.claimPending) return at('payment', 'you', 'confirm_payment');
+    return at('payment', f.assisted ? 'you' : 'client', 'client_pays');
   }
 
   // A proposal another family sent waits for this agent before the client may see it. It comes first, even when the
   // agent has released nobody yet, because a family is waiting and only the agent can move it.
   if (!f.hasConnection && f.proposalInReview) return at('proposals', 'you', 'approve_proposal');
 
-  // 4. Matching: nobody released yet.
+  // 3. Matching: nobody released yet.
   if (!f.hasReleased && !f.hasConnection) return at('matching', 'you', 'release_matches');
 
-  // 5. Proposals, until one is accepted.
+  // 4. Proposals, until one is accepted.
   if (!f.hasConnection) {
     if (f.answerWaiting) return at('proposals', f.assisted ? 'you' : 'client', 'client_answers');
     return at('proposals', f.assisted ? 'you' : 'client', 'client_chooses');
   }
 
-  // 6. Meeting.
+  // 5. Meeting.
   if (f.meetingOverdue) return at('meeting', 'you', 'record_meeting');
   if (f.meetingUpcoming) return at('meeting', 'none', 'meeting_planned');
   if (f.meetingDone) return at('meeting', 'you', 'follow_up');
@@ -148,7 +135,6 @@ export const STEP_SCAN = 2000;
  */
 export const TASK_ORDER: readonly StepAction[] = [
   'review_biodata',
-  'check_id',
   'confirm_payment',
   'approve_proposal',
   'record_meeting',
@@ -156,7 +142,6 @@ export const TASK_ORDER: readonly StepAction[] = [
   'arrange_meeting',
   'release_matches',
   'fill_biodata',
-  'send_id',
   'client_pays',
   'client_answers',
   'client_chooses',
