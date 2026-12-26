@@ -139,6 +139,7 @@ export const matchQueries = {
   // address, for anyone the client may look at (released to them, asking them, or connected; 15 December 2026:
   // a released profile shows the full biodata, since release already needs the client's first payment).
   fullDetails: `SELECT m.weight_kg, m.complexion_code, m.blood_group, m.sect_code, m.country_code, m.nationality_code, m.current_city,
+       m.birth_place, m.languages, m.education_history, m.past_jobs, m.home_info,
        m.institution_name, m.field_of_study, m.graduation_year, m.job_title, m.employer_name,
        m.father_name, m.father_occupation, m.father_education, m.father_life_status,
        m.mother_name, m.mother_occupation, m.mother_education, m.mother_life_status,
@@ -148,7 +149,7 @@ export const matchQueries = {
        p.religion_codes, p.sect_codes, p.marital_status_codes, p.education_min_code, p.occupation_codes,
        p.profession_codes, p.district_codes, p.income_min_band_code, p.income_max_band_code,
        p.family_status_codes, p.complexion_codes, p.religious_practice_codes, p.dietary_preference_codes,
-       p.smoking_codes, p.children_codes, p.relocation_codes
+       p.smoking_codes, p.children_codes, p.relocation_codes, p.partner_note
   FROM matrimony.member_profiles m
   LEFT JOIN matrimony.partner_preferences p ON p.agency_id = m.agency_id AND p.profile_id = m.id
  WHERE ${VIEWABLE}`,

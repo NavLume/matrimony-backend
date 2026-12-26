@@ -199,7 +199,7 @@ export interface ProfileDetail {
   details: FullDetails | null;
 }
 
-/** What a connected person may read beyond the headline fields. Contact details and the address are never here. */
+/** What a connected person may read beyond the headline fields. Contact details, the address, the nickname and what was said about health are never here. */
 export interface FullDetails {
   weightKg: number | null;
   complexionCode: string | null;
@@ -208,11 +208,15 @@ export interface FullDetails {
   countryCode: string | null;
   nationalityCode: string | null;
   currentCity: string | null;
+  birthPlace: string | null;
+  languages: string | null;
   institutionName: string | null;
   fieldOfStudy: string | null;
   graduationYear: number | null;
+  educationHistory: EducationEntry[];
   jobTitle: string | null;
   employerName: string | null;
+  pastJobs: PastJob[];
   fatherName: string | null;
   fatherOccupation: string | null;
   fatherEducation: string | null;
@@ -226,6 +230,7 @@ export interface FullDetails {
   siblings: Omit<Sibling, 'name'>[];
   /** Grandparents, uncles, aunts and others, with their names (owner, 26 December 2026). */
   relatives: Relative[];
+  homeInfo: string | null;
   religiousPracticeCode: string | null;
   dietaryPreferenceCode: string | null;
   smokingCode: string | null;
@@ -253,12 +258,13 @@ export interface FullDetails {
     smokingCodes: string[];
     childrenCodes: string[];
     relocationCodes: string[];
+    partnerNote: string | null;
   } | null;
 }
 
 /** One released profile. Only the fields staff allowed are present; contact details never are. */
 import type { Operator } from './operator.js';
-import type { Relative, Sibling } from './profile.js';
+import type { EducationEntry, PastJob, Relative, Sibling } from './profile.js';
 
 export interface MatchItem {
   candidateId: string;

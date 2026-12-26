@@ -221,6 +221,42 @@ const relatives = z
   .nullish()
   .transform((list) => (list === null ? [] : list));
 
+/** The most exams or earlier jobs written down. The database holds the same limit. */
+export const HISTORY_MAX = 10;
+
+/** One exam or degree, all in the family's own words ("SSC", "2013", "GPA 5"). Another family reads it. */
+export interface EducationEntry {
+  degree: string | null;
+  institution: string | null;
+  subject: string | null;
+  year: string | null;
+  result: string | null;
+}
+
+/** One earlier job. Another family reads it. */
+export interface PastJob {
+  title: string | null;
+  employer: string | null;
+  years: string | null;
+}
+
+/** A list of written entries. One with nothing in it is dropped. Left out: the saved ones are kept. */
+const history = <S extends z.ZodRawShape>(shape: S) =>
+  z
+    .array(z.object(shape).strict(), fail('invalid'))
+    .max(HISTORY_MAX, fail('tooLong'))
+    .transform((list) => list.filter((one) => Object.values(one).some(Boolean)))
+    .nullish()
+    .transform((list) => (list === null ? [] : list));
+const educationHistory = history({
+  degree: text(100),
+  institution: text(150),
+  subject: text(100),
+  year: text(30),
+  result: text(50),
+});
+const pastJobs = history({ title: text(100), employer: text(150), years: text(50) });
+
 /** Built per request because the age limits depend on today's date. */
 export function profileInputSchema(now: Date = new Date()) {
   const dateOfBirth = z.preprocess(
@@ -246,6 +282,8 @@ export function profileInputSchema(now: Date = new Date()) {
         .trim()
         .min(1, fail('required'))
         .max(100, fail('tooLong')),
+      /** For the agency only. */
+      nickname: newerText(60),
       dateOfBirth,
       gender: optionalCode(GENDERS),
       maritalStatus: optionalCode(MARITAL_STATUSES),
@@ -260,21 +298,27 @@ export function profileInputSchema(now: Date = new Date()) {
           .regex(/^[A-Z]{2}$/, fail('invalid'))
           .default('BD'),
       ),
+      languages: newerText(150),
+      /** For the agency only. */
+      healthInfo: newerText(500),
       religionCode: optionalCode(RELIGIONS),
       sectCode: optionalCode(SECTS),
       currentCity: text(100),
       currentDistrictCode: optionalCode(DISTRICTS),
       originDistrictCode: optionalCode(DISTRICTS),
+      birthPlace: newerText(150),
       highestDegreeCode: optionalCode(DEGREES),
       institutionName: text(150),
       fieldOfStudy: text(100),
       graduationYear: wholeNumber(1950, now.getUTCFullYear() + 8),
+      educationHistory,
       occupationCode: optionalCode(OCCUPATIONS),
       /** What exactly the person does when the type of work is "other". Dropped for any other type. */
       occupationDetail: text(OCCUPATION_DETAIL_MAX),
       jobTitle: text(100),
       employerName: text(150),
       monthlyIncomeBandCode: optionalCode(INCOME_BANDS),
+      pastJobs,
       fatherName: text(100),
       fatherOccupation: text(100),
       fatherEducation: newerText(150),
@@ -287,6 +331,8 @@ export function profileInputSchema(now: Date = new Date()) {
       siblings,
       relatives,
       familyStatusCode: optionalCode(FAMILY_STATUSES),
+      /** Own house, flat or land, in the family's own words. */
+      homeInfo: newerText(300),
       religiousPracticeCode: optionalCode(RELIGIOUS_PRACTICES),
       dietaryPreferenceCode: optionalCode(DIETARY_PREFERENCES),
       professionCode: optionalCode(PROFESSIONS),
@@ -328,6 +374,8 @@ export function profileInputSchema(now: Date = new Date()) {
           blankToNull,
           z.string().regex(E164, fail('invalidPhone')).nullable().default(null),
         ),
+        /** For the agency only. */
+        whatsappPhone: newer(z.string().regex(E164, fail('invalidPhone'))),
         email: z.preprocess(
           blankToNull,
           z
@@ -381,6 +429,8 @@ export function profileInputSchema(now: Date = new Date()) {
         smokingCodes: codeList(SMOKING_HABITS),
         childrenCodes: codeList(CHILDREN_STATUSES),
         relocationCodes: codeList(RELOCATION_OPTIONS),
+        /** Who they are looking for in their own words. Another family reads it; scoring never does. */
+        partnerNote: newerText(1000),
       })
       .strict()
       .superRefine((value, ctx) => {
@@ -442,8 +492,21 @@ export const NEWER_FIELDS = {
     fatherLifeStatus: null,
     motherEducation: null,
     motherLifeStatus: null,
+    nickname: null,
+    languages: null,
+    healthInfo: null,
+    birthPlace: null,
+    educationHistory: [],
+    pastJobs: [],
+    homeInfo: null,
   },
-  contact: { contactPhone: null, presentAddress: null, birthRegistrationNumber: null },
+  contact: {
+    contactPhone: null,
+    whatsappPhone: null,
+    presentAddress: null,
+    birthRegistrationNumber: null,
+  },
+  preferences: { partnerNote: null },
 } as const;
 
 /** The editable content of a profile, as saved and as shown back to its owner. */

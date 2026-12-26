@@ -13362,7 +13362,10 @@ components:
       properties:
         enabled: { type: boolean }
         open:
-          { type: boolean, description: 'The client sees the cards now (biodata sent, preferences given).' }
+          {
+            type: boolean,
+            description: 'The client sees the cards now (biodata sent, preferences given).',
+          }
         picks: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/StaffTrialPick' } }
         suggestions:
           {
@@ -15579,6 +15582,7 @@ components:
       properties:
         managedFor: { $ref: '#/components/schemas/ManagedFor' }
         fullName: { type: string, minLength: 1, maxLength: 100 }
+        nickname: { type: [string, 'null'], maxLength: 60, description: For the agency only. }
         dateOfBirth:
           {
             type: [string, 'null'],
@@ -15593,6 +15597,8 @@ components:
         bloodGroup: { anyOf: [{ $ref: '#/components/schemas/BloodGroup' }, { type: 'null' }] }
         nationalityCode:
           { type: string, pattern: '^[A-Z]{2}$', description: ISO country code. BD when omitted. }
+        languages: { type: [string, 'null'], maxLength: 150 }
+        healthInfo: { type: [string, 'null'], maxLength: 500, description: For the agency only. }
         religionCode: { anyOf: [{ $ref: '#/components/schemas/Religion' }, { type: 'null' }] }
         sectCode: { anyOf: [{ $ref: '#/components/schemas/Sect' }, { type: 'null' }] }
         currentCity: { type: [string, 'null'], maxLength: 100 }
@@ -15603,6 +15609,31 @@ components:
         institutionName: { type: [string, 'null'], maxLength: 150 }
         fieldOfStudy: { type: [string, 'null'], maxLength: 100 }
         graduationYear: { type: [integer, 'null'], minimum: 1950, maximum: 2100 }
+        birthPlace:
+          {
+            type: [string, 'null'],
+            maxLength: 150,
+            description: Where the person was born or grew up.,
+          }
+        educationHistory:
+          description: |
+            Each exam or degree in the family's own words, beside the highest degree above. Another family reads it.
+            An empty entry is dropped. Left out of a request, the saved ones are kept, like every field of
+            26 December 2026 (nickname, languages, health, place of birth, past jobs, home, WhatsApp, partner note).
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/EducationEntry' }
+        pastJobs:
+          description: Earlier jobs, under the same rules as `educationHistory`.
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/PastJob' }
+        homeInfo:
+          {
+            type: [string, 'null'],
+            maxLength: 300,
+            description: "Own house, flat or land, in the family's own words. Another family reads it.",
+          }
         occupationCode: { anyOf: [{ $ref: '#/components/schemas/Occupation' }, { type: 'null' }] }
         occupationDetail:
           {
@@ -15671,6 +15702,23 @@ components:
           }
         education: { type: [string, 'null'], maxLength: 150 }
 
+    EducationEntry:
+      type: object
+      additionalProperties: false
+      properties:
+        degree: { type: [string, 'null'], maxLength: 100 }
+        institution: { type: [string, 'null'], maxLength: 150 }
+        subject: { type: [string, 'null'], maxLength: 100 }
+        year: { type: [string, 'null'], maxLength: 30 }
+        result: { type: [string, 'null'], maxLength: 50 }
+    PastJob:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: [string, 'null'], maxLength: 100 }
+        employer: { type: [string, 'null'], maxLength: 150 }
+        years: { type: [string, 'null'], maxLength: 50 }
+
     LifeStatus:
       type: string
       enum: [living, deceased]
@@ -15728,6 +15776,12 @@ components:
             pattern: "^\\+[1-9][0-9]{7,14}$",
             description: 'E.164, for example +8801712345678.',
           }
+        whatsappPhone:
+          {
+            type: [string, 'null'],
+            pattern: "^\\+[1-9][0-9]{7,14}$",
+            description: 'E.164. For the agency only.',
+          }
         email: { type: [string, 'null'], format: email, maxLength: 200 }
         presentAddress:
           {
@@ -15770,6 +15824,12 @@ components:
         smokingCodes: { type: array, items: { $ref: '#/components/schemas/SmokingHabit' } }
         childrenCodes: { type: array, items: { $ref: '#/components/schemas/ChildrenStatus' } }
         relocationCodes: { type: array, items: { $ref: '#/components/schemas/RelocationOption' } }
+        partnerNote:
+          {
+            type: [string, 'null'],
+            maxLength: 1000,
+            description: Who they are looking for in their own words. Another family reads it; it is never scored.,
+          }
 
     StaffPerson:
       type: object
@@ -16673,11 +16733,7 @@ components:
         hasPhoto: { type: boolean }
         verified: { type: boolean }
         ready:
-          {
-            type: boolean,
-            description: The first instalment paid,
-            or let through by an admin.,
-          }
+          { type: boolean, description: The first instalment paid, or let through by an admin. }
         state:
           description: Where the person stands in this client's list; null when never proposed.
           oneOf:
@@ -16812,7 +16868,8 @@ components:
           }
         agreementRecorded:
           { type: boolean, description: 'The agreed registration amount is recorded.' }
-        verified: { type: boolean, description: 'The identity document is checked. Nothing waits for it.' }
+        verified:
+          { type: boolean, description: 'The identity document is checked. Nothing waits for it.' }
         override:
           nullable: true
           type: object
@@ -17010,11 +17067,15 @@ components:
                   countryCode,
                   nationalityCode,
                   currentCity,
+                  birthPlace,
+                  languages,
                   institutionName,
                   fieldOfStudy,
                   graduationYear,
+                  educationHistory,
                   jobTitle,
                   employerName,
+                  pastJobs,
                   fatherName,
                   fatherOccupation,
                   fatherEducation,
@@ -17026,6 +17087,7 @@ components:
                   siblingCount,
                   siblings,
                   relatives,
+                  homeInfo,
                   religiousPracticeCode,
                   dietaryPreferenceCode,
                   smokingCode,
@@ -17041,11 +17103,17 @@ components:
                 countryCode: { type: [string, 'null'] }
                 nationalityCode: { type: [string, 'null'] }
                 currentCity: { type: [string, 'null'] }
+                birthPlace: { type: [string, 'null'] }
+                languages: { type: [string, 'null'] }
                 institutionName: { type: [string, 'null'] }
                 fieldOfStudy: { type: [string, 'null'] }
                 graduationYear: { type: [integer, 'null'] }
+                educationHistory:
+                  { type: array, items: { $ref: '#/components/schemas/EducationEntry' } }
                 jobTitle: { type: [string, 'null'] }
                 employerName: { type: [string, 'null'] }
+                pastJobs: { type: array, items: { $ref: '#/components/schemas/PastJob' } }
+                homeInfo: { type: [string, 'null'] }
                 fatherName: { type: [string, 'null'] }
                 fatherOccupation: { type: [string, 'null'] }
                 fatherEducation: { type: [string, 'null'] }
@@ -17105,6 +17173,7 @@ components:
                           smokingCodes,
                           childrenCodes,
                           relocationCodes,
+                          partnerNote,
                         ]
                       properties:
                         ageMin: { type: [integer, 'null'] }
@@ -17127,6 +17196,7 @@ components:
                         smokingCodes: { type: array, items: { type: string } }
                         childrenCodes: { type: array, items: { type: string } }
                         relocationCodes: { type: array, items: { type: string } }
+                        partnerNote: { type: [string, 'null'] }
                     - { type: 'null' }
             - { type: 'null' }
     ConnectionRequestInput:

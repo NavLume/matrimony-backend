@@ -506,11 +506,78 @@ await test('relatives and the other answers of a paper biodata are optional, kep
     assert.throws(() => parse({ profile: { fullName: 'A', ...wrong } }));
 });
 
+await test('the answers families write on their own biodata are optional, kept when left out and cleared when empty', async () => {
+  const { service, member } = setup();
+  const ssc = {
+    degree: 'SSC',
+    institution: 'A School',
+    subject: 'Science',
+    year: '2011',
+    result: 'GPA 5',
+  };
+  const job = { title: 'Lecturer', employer: 'A College', years: '2018-2020' };
+  const own = {
+    nickname: 'Mim',
+    languages: 'Bangla, English',
+    healthInfo: 'Good',
+    birthPlace: 'Dhaka',
+    homeInfo: 'Own flat in Dhaka',
+  };
+  const first = await service.save(
+    member,
+    parse({
+      profile: { fullName: 'A', ...own, educationHistory: [ssc, { degree: ' ' }], pastJobs: [job] },
+      contact: { whatsappPhone: '+8801712345678' },
+      preferences: { partnerNote: 'Kind and honest' },
+    }),
+  );
+  assert.deepEqual(first.profile?.data.profile.educationHistory, [ssc]);
+
+  const older = (
+    await service.save(
+      member,
+      parse({ version: first.profile?.version, profile: { fullName: 'B' } }),
+    )
+  ).profile!;
+  assert.deepEqual(older.data.profile.educationHistory, [ssc]);
+  assert.deepEqual(older.data.profile.pastJobs, [job]);
+  for (const [key, value] of Object.entries(own))
+    assert.equal((older.data.profile as Record<string, unknown>)[key], value, key);
+  assert.equal(older.data.contact.whatsappPhone, '+8801712345678');
+  assert.equal(older.data.preferences.partnerNote, 'Kind and honest');
+
+  const cleared = (
+    await service.save(
+      member,
+      parse({
+        version: older.version,
+        profile: { fullName: 'B', educationHistory: [], pastJobs: null, homeInfo: '' },
+        contact: { whatsappPhone: '' },
+        preferences: { partnerNote: '' },
+      }),
+    )
+  ).profile!;
+  assert.deepEqual(cleared.data.profile.educationHistory, []);
+  assert.deepEqual(cleared.data.profile.pastJobs, []);
+  assert.equal(cleared.data.profile.homeInfo, null);
+  assert.equal(cleared.data.profile.birthPlace, 'Dhaka');
+  assert.equal(cleared.data.contact.whatsappPhone, null);
+  assert.equal(cleared.data.preferences.partnerNote, null);
+
+  for (const wrong of [
+    { profile: { fullName: 'A', educationHistory: Array.from({ length: 11 }, () => ssc) } },
+    { profile: { fullName: 'A', pastJobs: [{ salary: '1' }] } },
+    { profile: { fullName: 'A' }, contact: { whatsappPhone: '123' } },
+  ])
+    assert.throws(() => parse(wrong));
+});
+
 await test('the validation schema and the database column list describe exactly the same fields', () => {
   // The newer ones are left out when a request leaves them out, so they are named here.
   const parsed = parse({
     profile: { fullName: 'A', ...NEWER_FIELDS.profile },
     contact: NEWER_FIELDS.contact,
+    preferences: NEWER_FIELDS.preferences,
   });
   const keys = (specs: readonly { key: string }[]) => specs.map((s) => s.key).sort();
   assert.deepEqual(Object.keys(parsed.profile).sort(), keys(PROFILE_COLUMNS));

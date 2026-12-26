@@ -48,7 +48,7 @@ function keepLeftOut<T extends object>(given: T, saved: T | undefined, newer: ob
 const dataOf = (input: ProfileInput, current?: ProfileData): ProfileData => ({
   profile: keepLeftOut(input.profile, current?.profile, NEWER_FIELDS.profile),
   contact: keepLeftOut(input.contact, current?.contact, NEWER_FIELDS.contact),
-  preferences: input.preferences,
+  preferences: keepLeftOut(input.preferences, current?.preferences, NEWER_FIELDS.preferences),
 });
 
 /**

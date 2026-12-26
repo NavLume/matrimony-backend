@@ -3,7 +3,8 @@
  * camelCase names are all generated from it, so a field cannot be added to one and forgotten
  * in another. Every name here is a fixed identifier written in code, never user input.
  */
-export type ColumnKind = 'text' | 'int' | 'date' | 'list' | 'siblings' | 'relatives';
+export type ColumnKind =
+  'text' | 'int' | 'date' | 'list' | 'siblings' | 'relatives' | 'education' | 'jobs';
 
 export interface ColumnSpec {
   /** The field name in the API and in the review request's stored changes. */
@@ -31,6 +32,7 @@ const list = (key: string, column: string): ColumnSpec => ({
 export const PROFILE_COLUMNS: readonly ColumnSpec[] = [
   text('managedFor', 'managed_for', true),
   text('fullName', 'full_name', true),
+  text('nickname', 'nickname'),
   { key: 'dateOfBirth', column: 'date_of_birth', kind: 'date' },
   text('gender', 'gender'),
   text('maritalStatus', 'marital_status'),
@@ -39,20 +41,25 @@ export const PROFILE_COLUMNS: readonly ColumnSpec[] = [
   text('complexionCode', 'complexion_code'),
   text('bloodGroup', 'blood_group'),
   text('nationalityCode', 'nationality_code', true),
+  text('languages', 'languages'),
+  text('healthInfo', 'health_info'),
   text('religionCode', 'religion_code'),
   text('sectCode', 'sect_code'),
   text('currentCity', 'current_city'),
   text('currentDistrictCode', 'current_district_code'),
   text('originDistrictCode', 'origin_district_code'),
+  text('birthPlace', 'birth_place'),
   text('highestDegreeCode', 'highest_degree_code'),
   text('institutionName', 'institution_name'),
   text('fieldOfStudy', 'field_of_study'),
   int('graduationYear', 'graduation_year'),
+  { key: 'educationHistory', column: 'education_history', kind: 'education', required: true },
   text('occupationCode', 'occupation_code'),
   text('occupationDetail', 'occupation_detail'),
   text('jobTitle', 'job_title'),
   text('employerName', 'employer_name'),
   text('monthlyIncomeBandCode', 'monthly_income_band_code'),
+  { key: 'pastJobs', column: 'past_jobs', kind: 'jobs', required: true },
   text('fatherName', 'father_name'),
   text('fatherOccupation', 'father_occupation'),
   text('fatherEducation', 'father_education'),
@@ -65,6 +72,7 @@ export const PROFILE_COLUMNS: readonly ColumnSpec[] = [
   { key: 'siblings', column: 'siblings', kind: 'siblings', required: true },
   { key: 'relatives', column: 'relatives', kind: 'relatives', required: true },
   text('familyStatusCode', 'family_status_code'),
+  text('homeInfo', 'home_info'),
   text('religiousPracticeCode', 'religious_practice_code'),
   text('dietaryPreferenceCode', 'dietary_preference_code'),
   text('professionCode', 'profession_code'),
@@ -81,6 +89,7 @@ export const CONTACT_COLUMNS: readonly ColumnSpec[] = [
   text('contactRelationship', 'contact_relationship'),
   text('contactPhone', 'contact_phone_e164'),
   text('phone', 'phone_e164'),
+  text('whatsappPhone', 'whatsapp_e164'),
   text('email', 'email'),
   text('presentAddress', 'present_address'),
   text('permanentAddress', 'permanent_address'),
@@ -108,11 +117,12 @@ export const PREFERENCE_COLUMNS: readonly ColumnSpec[] = [
   list('smokingCodes', 'smoking_codes'),
   list('childrenCodes', 'children_codes'),
   list('relocationCodes', 'relocation_codes'),
+  text('partnerNote', 'partner_note'),
 ];
 
 /** The columns that hold a list of objects as JSON. */
 export const isJsonColumn = (spec: ColumnSpec) =>
-  spec.kind === 'siblings' || spec.kind === 'relatives';
+  ['siblings', 'relatives', 'education', 'jobs'].includes(spec.kind);
 
 /** The value to store for a field the client left out: an empty list or nothing. */
 export const emptyValue = (spec: ColumnSpec): null | never[] =>

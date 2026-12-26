@@ -7,7 +7,13 @@ import type {
   SharedContact,
 } from '../../../bo/matches.js';
 import { operatorOf } from '../../../bo/operator.js';
-import { ageOn, type Relative, type Sibling } from '../../../bo/profile.js';
+import {
+  ageOn,
+  type EducationEntry,
+  type PastJob,
+  type Relative,
+  type Sibling,
+} from '../../../bo/profile.js';
 import type { Cursor } from '../../../bo/review.js';
 import type { VisibleField } from '../../../bo/release.js';
 import type { Transaction } from '../../config/database.js';
@@ -164,11 +170,27 @@ export class MatchRepository {
       countryCode: text('country_code'),
       nationalityCode: text('nationality_code'),
       currentCity: text('current_city'),
+      birthPlace: text('birth_place'),
+      languages: text('languages'),
       institutionName: text('institution_name'),
       fieldOfStudy: text('field_of_study'),
       graduationYear: num('graduation_year'),
+      educationHistory: ((r.education_history as EducationEntry[] | null) ?? []).map(
+        ({ degree, institution, subject, year, result }) => ({
+          degree,
+          institution,
+          subject,
+          year,
+          result,
+        }),
+      ),
       jobTitle: text('job_title'),
       employerName: text('employer_name'),
+      pastJobs: ((r.past_jobs as PastJob[] | null) ?? []).map(({ title, employer, years }) => ({
+        title,
+        employer,
+        years,
+      })),
       fatherName: text('father_name'),
       fatherOccupation: text('father_occupation'),
       fatherEducation: text('father_education'),
@@ -196,6 +218,7 @@ export class MatchRepository {
           count,
         }),
       ),
+      homeInfo: text('home_info'),
       religiousPracticeCode: text('religious_practice_code'),
       dietaryPreferenceCode: text('dietary_preference_code'),
       smokingCode: text('smoking_code'),
@@ -223,6 +246,7 @@ export class MatchRepository {
             smokingCodes: list('smoking_codes'),
             childrenCodes: list('children_codes'),
             relocationCodes: list('relocation_codes'),
+            partnerNote: text('partner_note'),
           }
         : null,
     };

@@ -147,7 +147,13 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
           ],
           relatives: [{ relation: 'paternal_uncle', name: 'Uncle Karim', occupation: 'Banker' }],
           motherEducation: 'LLB',
+          educationHistory: [{ degree: 'SSC', year: '2011' }],
+          pastJobs: [{ title: 'Lecturer' }],
+          homeInfo: 'Own flat',
+          nickname: 'SECRET NICK',
+          healthInfo: 'SECRET HEALTH',
         },
+        preferences: { partnerNote: 'Kind and honest' },
         contact: {
           contactName: `${name} contact`,
           contactRelationship: 'self',
@@ -157,6 +163,7 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
           permanentAddress: `SECRET ADDRESS of ${name}`,
           presentAddress: 'Flat 1, Road 2, Dhaka',
           birthRegistrationNumber: 'SECRET 2001123',
+          whatsappPhone: '+8801733333333',
         },
       }),
     );
@@ -432,6 +439,7 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       const seenByM1 = await matches.detail(m1.actor, m2.profileId);
       assert.equal(seenByM1.contact?.phone, '+8801722222222');
       assert.equal(JSON.stringify(seenByM1).includes('SECRET'), false);
+      assert.equal(JSON.stringify(seenByM1).includes('+8801733333333'), false);
     },
   );
 
@@ -465,6 +473,15 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
         },
       ]);
       assert.equal(before.details!.motherEducation, 'LLB');
+      // Their own words too; the nickname, health and the WhatsApp number stay with the agency.
+      assert.deepEqual(before.details!.educationHistory, [
+        { degree: 'SSC', institution: null, subject: null, year: '2011', result: null },
+      ]);
+      assert.deepEqual(before.details!.pastJobs, [
+        { title: 'Lecturer', employer: null, years: null },
+      ]);
+      assert.equal(before.details!.homeInfo, 'Own flat');
+      assert.equal(before.details!.preferences?.partnerNote, 'Kind and honest');
       assert.equal(before.contact, null);
       assert.equal(JSON.stringify(before).includes('Flat 1'), false);
       const sent = await ask(a.actor, b.profileId);

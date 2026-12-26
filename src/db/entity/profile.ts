@@ -32,6 +32,20 @@ const relativeRow = z.object({
   count: z.number().int().nullable(),
 });
 
+/** One exam or degree, and one earlier job, read in the written order for the same reason. */
+const educationRow = z.object({
+  degree: z.string().nullable(),
+  institution: z.string().nullable(),
+  subject: z.string().nullable(),
+  year: z.string().nullable(),
+  result: z.string().nullable(),
+});
+const jobRow = z.object({
+  title: z.string().nullable(),
+  employer: z.string().nullable(),
+  years: z.string().nullable(),
+});
+
 /** A validator for one table's rows, generated from its column list. */
 function columns(specs: readonly ColumnSpec[]) {
   const shape: Record<string, z.ZodType> = {};
@@ -45,7 +59,11 @@ function columns(specs: readonly ColumnSpec[]) {
             ? z.array(siblingRow)
             : spec.kind === 'relatives'
               ? z.array(relativeRow)
-              : z.string();
+              : spec.kind === 'education'
+                ? z.array(educationRow)
+                : spec.kind === 'jobs'
+                  ? z.array(jobRow)
+                  : z.string();
     shape[spec.column] = spec.required ? base : base.nullable();
   }
   return shape;
