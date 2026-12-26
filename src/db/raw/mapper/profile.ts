@@ -44,6 +44,14 @@ export function mapProfile(
   };
 }
 
+/** The contact details alone; a missing row reads as all empty. */
+export function mapContact(contact: unknown | undefined): ProfileData['contact'] {
+  return fields(
+    CONTACT_COLUMNS,
+    contact ? contactRow.parse(contact) : undefined,
+  ) as unknown as ProfileData['contact'];
+}
+
 export function mapReview(value: unknown): ReviewRecord {
   const row = reviewRow.parse(value);
   return {

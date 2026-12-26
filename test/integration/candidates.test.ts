@@ -184,6 +184,72 @@ await test('candidate lists on real PostgreSQL', async (t) => {
     },
   );
 
+  await t.test(
+    'a person in full: fee, history and photos for every agent, the number only for their own',
+    async () => {
+      // Rival's client looks at a person who is Abir's.
+      const rivals = await published('Rival client', { gender: 'male' }, {}, { owner: rival });
+      const [photo, hidden] = [randomUUID(), randomUUID()];
+      await admin.query(
+        `INSERT INTO matrimony.profile_photos
+           (agency_id, id, profile_id, storage_key, mime_type, byte_size, uploaded_by_account_id, status, is_primary)
+         VALUES ($1, $2, $4, $6, 'image/webp', 10, $5, 'published', true),
+                ($1, $3, $4, $7, 'image/webp', 10, $5, 'staged', false)`,
+        [
+          agencyId,
+          photo,
+          hidden,
+          doctor,
+          boss.id,
+          `${agencyId}/${doctor}/${photo}`,
+          `${agencyId}/${doctor}/${hidden}`,
+        ],
+      );
+      await admin.query(
+        `INSERT INTO matrimony.client_agreements (agency_id, profile_id, stage, amount, set_by)
+         VALUES ($1, $2, 'total', 50000, $3)`,
+        [agencyId, doctor, boss.id],
+      );
+      await admin.query(
+        `INSERT INTO matrimony.client_payments
+           (agency_id, profile_id, stage, amount, paid_on, method, received_by)
+         VALUES ($1, $2, 'registration', 20000, '2026-10-01', 'cash', $3)`,
+        [agencyId, doctor, boss.id],
+      );
+
+      const theirs = await candidates.person(rival.actor, rivals, doctor);
+      assert.equal(theirs.mayContact, false);
+      assert.equal(theirs.contact, null);
+      assert.deepEqual(
+        [theirs.money.total, theirs.money.paid, theirs.money.left],
+        [50000, 20000, 30000],
+      );
+      assert.equal(theirs.standing.adviser?.name, 'Abir');
+      // A photo still waiting for review is not offered.
+      assert.deepEqual(theirs.standing.photoIds, [photo]);
+      assert.equal(theirs.standing.state, null);
+      assert.equal(theirs.standing.ready, true);
+
+      const own = await candidates.person(abir.actor, client, doctor);
+      assert.equal(own.contact?.phone, '+8801712345678');
+      assert.equal(own.standing.state, 'proposed');
+      assert.equal((await candidates.person(boss.actor, rivals, doctor)).mayContact, true);
+
+      // Another agent's client, and a person of another agency, are not found.
+      await assert.rejects(
+        candidates.person(rival.actor, client, doctor),
+        code(404, 'PROFILE_NOT_FOUND'),
+      );
+      await assert.rejects(
+        candidates.person(boss.actor, client, stranger),
+        code(404, 'CANDIDATE_NOT_FOUND'),
+      );
+      await admin.query(`UPDATE matrimony.member_profiles SET status = 'closed' WHERE id = $1`, [
+        rivals,
+      ]);
+    },
+  );
+
   await t.test('running again changes nothing: one row per candidate', async () => {
     await candidates.generate(boss.actor, client);
     const rows = await admin.query(

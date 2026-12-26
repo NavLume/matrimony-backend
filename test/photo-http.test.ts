@@ -73,8 +73,8 @@ async function setup(role: 'member' | 'agent' = 'member') {
         calls.push({ name: 'image', actor, args: [photoId, size] });
         return image;
       },
-      personImage: async (actor, profileId, size) => {
-        calls.push({ name: 'personImage', actor, args: [profileId, size] });
+      personImage: async (actor, profileId, size, photoId) => {
+        calls.push({ name: 'personImage', actor, args: [profileId, size, photoId] });
         return image;
       },
     },
@@ -294,7 +294,11 @@ await test('staff read the main photo of any profile; members are refused before
   assert.equal(res.statusCode, 200);
   assert.equal(res.headers['content-type'], 'image/webp');
   assert.match(String(res.headers['cache-control']), /private/);
-  assert.deepEqual(agent.calls.at(-1)?.args, [person, 'thumb']);
+  assert.deepEqual(agent.calls.at(-1)?.args, [person, 'thumb', null]);
+  // Another approved photo of the same person, by its id.
+  const other = '66666666-6666-4666-8666-666666666666';
+  await agent.call('GET', `/api/v1/staff/people/${person}/photo?photoId=${other}`);
+  assert.deepEqual(agent.calls.at(-1)?.args, [person, 'full', other]);
   assert.equal((await agent.call('GET', '/api/v1/staff/people/not-an-id/photo')).statusCode, 400);
   assert.equal((await member.call('GET', `/api/v1/staff/people/${person}/photo`)).statusCode, 403);
   assert.equal(member.calls.length, 0);

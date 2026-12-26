@@ -24,7 +24,11 @@ export interface PhotoUnit {
     lock: boolean,
   ): Promise<{ id: string; status: string; assignedAgentId: string | null } | null>;
   /** The storage key of a profile's main approved photo, or null. */
-  personPhotoKey(agencyId: string, profileId: string): Promise<string | null>;
+  personPhotoKey(
+    agencyId: string,
+    profileId: string,
+    photoId: string | null,
+  ): Promise<string | null>;
   list(agencyId: string, profileId: string): Promise<PhotoRecord[]>;
   /** The visibility answer, with the photo privacy and website setting it stands for. */
   visibility(agencyId: string, profileId: string): Promise<Visibility>;
@@ -70,7 +74,8 @@ export class PhotoDbService {
       profileOf: (agencyId, ownerId, lock) => repo.profileOf(tx, agencyId, ownerId, lock),
       clientProfile: (agencyId, profileId, lock) =>
         repo.clientProfile(tx, agencyId, profileId, lock),
-      personPhotoKey: (agencyId, profileId) => repo.personPhotoKey(tx, agencyId, profileId),
+      personPhotoKey: (agencyId, profileId, photoId) =>
+        repo.personPhotoKey(tx, agencyId, profileId, photoId),
       list: (agencyId, profileId) => repo.list(tx, agencyId, profileId),
       visibility: (agencyId, profileId) => repo.visibility(tx, agencyId, profileId),
       applyVisibility: (agencyId, profileId, visibility) =>

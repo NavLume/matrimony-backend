@@ -24,9 +24,11 @@ export const photoQueries = {
  WHERE agency_id = $1 AND id = $2`,
 
   // The main approved photo of any profile of the agency that was not erased, for staff weighing a candidate.
+  // $3 picks one of them by its id instead (any approved photo, for the full view of a person).
   personPhoto: `SELECT ph.storage_key FROM matrimony.profile_photos ph
  JOIN matrimony.member_profiles mp ON mp.agency_id = ph.agency_id AND mp.id = ph.profile_id
  WHERE ph.agency_id = $1 AND ph.profile_id = $2 AND ph.status = 'published' AND mp.erased_at IS NULL
+   AND ($3::uuid IS NULL OR ph.id = $3)
  ORDER BY ph.is_primary DESC, ph.sort_order, ph.created_at LIMIT 1`,
 
   list: `SELECT ${PHOTO_COLUMNS} ${WITH_REVIEW}

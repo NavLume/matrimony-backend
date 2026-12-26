@@ -1,5 +1,6 @@
 import type { CandidateItem, CandidateList, GenerationResult } from '../bo/candidate.js';
 import type { BrowsePage } from '../bo/candidate-browse.js';
+import type { CandidatePerson } from '../bo/candidate-person.js';
 import type { ReleaseOutcome, ReleaseSettings } from '../bo/release.js';
 
 const item = (c: CandidateItem) => ({
@@ -75,4 +76,44 @@ export const browseResponse = (page: BrowsePage) => ({
     unknown: b.unknown,
     blocked: b.blocked,
   })),
+});
+
+/**
+ * One person in full, for staff choosing for a client. The contact is null unless this staff member looks after the
+ * person, and the biodata file is only mentioned then (it often carries the phone number and address).
+ */
+export const personInFullResponse = (p: CandidatePerson) => ({
+  id: p.id,
+  memberCode: p.memberCode,
+  status: p.status,
+  joinedAt: p.joinedAt,
+  profile: p.profile,
+  preferences: p.preferences,
+  clientPreferences: p.clientPreferences,
+  fit: {
+    met: p.fit.met,
+    unmet: p.fit.unmet,
+    unknown: p.fit.unknown,
+    forward: p.fit.forward.map((r) => ({ key: r.key, outcome: r.outcome })),
+    reverse: p.fit.reverse.map((r) => ({ key: r.key, outcome: r.outcome })),
+  },
+  state: p.standing.state,
+  handPicked: p.standing.handPicked,
+  blocked: p.blocked,
+  identity: {
+    verified: p.standing.verified,
+    waiting: p.standing.identityWaiting,
+    document: p.standing.identityDocument,
+  },
+  photoIds: p.standing.photoIds,
+  adviser: p.standing.adviser,
+  history: {
+    shownToOthers: p.standing.shownToOthers,
+    openProposals: p.standing.openProposals,
+    meetings: p.standing.meetings,
+  },
+  money: p.money,
+  mayContact: p.mayContact,
+  contact: p.mayContact ? p.contact : null,
+  hasCv: p.mayContact ? p.standing.hasCv : null,
 });

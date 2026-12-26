@@ -76,8 +76,10 @@ class FakeStore {
             return { ...p, assignedAgentId: this.assigned.get(p.id) ?? null };
         return null;
       },
-      personPhotoKey: async (agencyId, profileId) => {
-        const shown = this.visible(agencyId, profileId).filter((p) => p.status === 'published');
+      personPhotoKey: async (agencyId, profileId, photoId) => {
+        const shown = this.visible(agencyId, profileId).filter(
+          (p) => p.status === 'published' && (photoId === null || p.id === photoId),
+        );
         return (shown.find((p) => p.isPrimary) ?? shown[0])?.storageKey ?? null;
       },
       list: async (agencyId, profileId) =>

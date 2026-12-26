@@ -14,6 +14,8 @@ const clientParams = z.object({ profileId: z.uuid(), photoId: z.uuid().optional(
 const params = z.object({ photoId: z.uuid() });
 const imageQuery = z.object({ size: z.enum(['full', 'thumb']).default('full') });
 
+const personImageQuery = imageQuery.extend({ photoId: z.uuid().optional() });
+
 /**
  * A member's own photos (member-only routes) and a client's photos for the staff who look after them (admin or
  * agent), whether the client has a login or not.
@@ -183,8 +185,8 @@ export function registerPhotoController(
   // ---- any profile's main photo, for staff weighing a candidate ------------------------------------
   app.get('/api/v1/staff/people/:profileId/photo', { config: staffOnly }, async (req, reply) => {
     const { profileId } = clientParams.parse(req.params);
-    const { size } = imageQuery.parse(req.query);
-    const bytes = await photos.personImage(actor(req), profileId, size);
+    const { size, photoId } = personImageQuery.parse(req.query);
+    const bytes = await photos.personImage(actor(req), profileId, size, photoId ?? null);
     return reply
       .header('content-type', 'image/webp')
       .header('cache-control', 'private, max-age=600')

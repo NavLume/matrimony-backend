@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { pino } from 'pino';
 import type { ProposalRow } from '../src/bo/candidate.js';
 import { browseQuerySchema, filtersOf, type BrowseFilters } from '../src/bo/candidate-browse.js';
+import { moneyOf, type PersonPayment } from '../src/bo/candidate-person.js';
 import { profileInputSchema } from '../src/bo/profile.js';
 import type { ProfileRecord } from '../src/bo/profile-state.js';
 import type { CandidateUnit } from '../src/db/service/candidate-db-service.js';
 import { AppError } from '../src/exception/app-error.js';
+import { personInFullResponse } from '../src/factory/candidate-response.js';
 import { CandidateService, startOfBangladeshDay } from '../src/service/candidate-service.js';
 import { bangladeshHour, startNightlyRefresh } from '../src/scheduler/nightly-refresh-scheduler.js';
 import type { ProfileActor } from '../src/service/profile-service.js';
@@ -65,9 +67,11 @@ function fake(
   const browsed: BrowseFilters[] = [];
   const asked: { gender: string; limit: number }[] = [];
   const job = { claimed: false };
+  const contactReads: string[] = [];
   const unit: CandidateUnit = {
     lockClient: async () => client,
-    readClient: async () => client,
+    readClient: async (_a, id) =>
+      id === client?.id ? client : (pool.find((person) => person.id === id) ?? null),
     pool: async (_agency, _client, gender, limit) => {
       asked.push({ gender, limit });
       return pool;
@@ -87,6 +91,42 @@ function fake(
         handPicked: false,
         passedAt: null,
       }));
+    },
+    personStanding: async (_a, _c, id) => {
+      const at = pool.findIndex((person) => person.id === id);
+      if (at < 0) return null;
+      return {
+        standing: {
+          state: null,
+          handPicked: false,
+          passedAt: null,
+          verified: true,
+          ready: true,
+          identityWaiting: false,
+          identityDocument: 'nid',
+          photoIds: [],
+          hasCv: true,
+          adviser: null,
+          shownToOthers: 2,
+          openProposals: 1,
+          meetings: 0,
+        },
+        totalFee: 50000,
+      };
+    },
+    personPayments: async () => [
+      {
+        id: '99999999-9999-4999-8999-999999999999',
+        amount: 20000,
+        paidOn: '2026-10-01',
+        method: 'cash',
+        stage: 'registration',
+        name: 'First',
+      },
+    ],
+    personContact: async (_a, id) => {
+      contactReads.push(id);
+      return { phone: '+8801700000000' } as ProfileRecord['data']['contact'];
     },
     pickable: async (_a, _c, _g, ids) => pool.filter((person) => ids.includes(person.id)),
     handPick: async (_a, _c, rows) => {
@@ -124,7 +164,7 @@ function fake(
     pino({ level: 'silent' }),
     () => today,
   );
-  return { service, saved, asked, picked, browsed };
+  return { service, saved, asked, picked, browsed, contactReads };
 }
 
 const doctorWoman = { gender: 'female', professionCode: 'doctor', dateOfBirth: '1998-01-01' };
@@ -424,4 +464,59 @@ await test('a hand pick releases the chosen people with their fit, within the ca
     (e) => e instanceof AppError && e.code === 'MATCHING_NOT_READY',
   );
   assert.equal(unpaid.picked.length, 0);
+});
+
+await test('a person in full: payments for every agent, but how to reach them only for their own agent or an admin', async () => {
+  const client = record(clientMan, { professionCodes: ['doctor'] });
+  const mine = record(doctorWoman);
+  const others = record(
+    doctorWoman,
+    {},
+    { assignedAgentId: '77777777-7777-4777-8777-777777777777' },
+  );
+  const { service, contactReads } = fake(client, [mine, others]);
+
+  const own = personInFullResponse(await service.person(agent, client.id, mine.id));
+  assert.equal(own.mayContact, true);
+  assert.equal(own.contact?.phone, '+8801700000000');
+  assert.equal(own.hasCv, true);
+  assert.deepEqual([own.money.total, own.money.paid, own.money.left], [50000, 20000, 30000]);
+  assert.deepEqual(own.clientPreferences.professionCodes, ['doctor']);
+  assert.deepEqual(
+    own.fit.forward.filter((r) => r.key === 'profession'),
+    [{ key: 'profession', outcome: 'met' }],
+  );
+
+  const theirs = personInFullResponse(await service.person(agent, client.id, others.id));
+  assert.equal(theirs.mayContact, false);
+  assert.equal(theirs.contact, null);
+  assert.equal(theirs.hasCv, null);
+  assert.equal(theirs.money.paid, 20000);
+  // The number of someone else's client is not even read.
+  assert.deepEqual(contactReads, [mine.id]);
+  assert.equal(
+    (await service.person(admin, client.id, others.id)).contact?.phone,
+    '+8801700000000',
+  );
+
+  const stranger: ProfileActor = { ...agent, accountId: '55555555-5555-4555-8555-555555555555' };
+  await assert.rejects(
+    service.person(stranger, client.id, mine.id),
+    (e) => e instanceof AppError && e.code === 'PROFILE_NOT_FOUND',
+  );
+  await assert.rejects(
+    service.person(agent, client.id, '00000000-0000-4000-8000-999999999999'),
+    (e) => e instanceof AppError && e.code === 'CANDIDATE_NOT_FOUND',
+  );
+  await assert.rejects(
+    service.person(member, client.id, mine.id),
+    (e) => e instanceof AppError && e.status === 403,
+  );
+});
+
+await test('what is left of a fee never goes below zero, and is unknown while no total is set', () => {
+  const paid = [{ amount: 700 } as PersonPayment, { amount: 500 } as PersonPayment];
+  assert.equal(moneyOf(1000, paid).left, 0);
+  assert.equal(moneyOf(null, paid).left, null);
+  assert.equal(moneyOf(null, paid).paid, 1200);
 });

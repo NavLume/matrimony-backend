@@ -141,6 +141,7 @@ export interface AppDependencies {
     | 'pass'
     | 'passOwn'
     | 'passedOwn'
+    | 'person'
     | 'fitCount'
     | 'seenOwn'
     | 'unpass'

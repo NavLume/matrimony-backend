@@ -10,6 +10,7 @@ import {
   candidateListResponse,
   generationResponse,
   outcomeResponse,
+  personInFullResponse,
   settingsResponse,
 } from '../factory/candidate-response.js';
 import type { CandidateService } from '../service/candidate-service.js';
@@ -30,6 +31,7 @@ export function registerCandidateController(
     | 'generate'
     | 'browse'
     | 'pick'
+    | 'person'
     | 'list'
     | 'settings'
     | 'saveSettings'
@@ -155,6 +157,17 @@ export function registerCandidateController(
     async (req, reply) => {
       await candidates.seenOwn(actor(req), candidate.parse(req.params).candidateId);
       return reply.code(204).send();
+    },
+  );
+
+  // One person in full while staff choose for a client; how to reach them only for their own agent and admins.
+  app.get(
+    '/api/v1/staff/clients/:profileId/candidates/:candidateId/person',
+    { config: staffOnly },
+    async (req, reply) => {
+      const { profileId, candidateId } = pair.parse(req.params);
+      const person = await candidates.person(actor(req), profileId, candidateId);
+      return reply.header('Cache-Control', 'no-store').send(personInFullResponse(person));
     },
   );
 

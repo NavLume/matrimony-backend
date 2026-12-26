@@ -82,6 +82,7 @@ export const unusedCandidates = {
   generate: unused,
   browse: unused,
   pick: unused,
+  person: unused,
   list: unused,
   settings: unused,
   saveSettings: unused,

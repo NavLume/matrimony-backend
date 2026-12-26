@@ -68,6 +68,52 @@ export const candidateQueries = {
  LEFT JOIN matrimony.client_candidates c
    ON c.agency_id = $1 AND c.client_profile_id = $2 AND c.candidate_profile_id = p.id`,
 
+  // $1 agency, $2 client, $3 person. Where one person stands, for the full view staff open while choosing. An erased
+  // person is not found. No contact detail is read here (see `personContact`).
+  personStanding: `SELECT ${CANDIDATE_READY} AS ready, m.verified_at IS NOT NULL AS verified,
+        c.state AS candidate_state, COALESCE(c.hand_picked, false) AS hand_picked,
+        to_char(c.passed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS passed_at_text,
+        ad.id AS adviser_id, ad.display_name AS adviser_name,
+        EXISTS (SELECT 1 FROM matrimony.profile_verifications v
+                 WHERE v.agency_id = m.agency_id AND v.profile_id = m.id AND v.status = 'pending') AS identity_waiting,
+        (SELECT v.doc_type FROM matrimony.profile_verifications v
+          WHERE v.agency_id = m.agency_id AND v.profile_id = m.id AND v.status = 'approved' AND m.verified_at IS NOT NULL
+          ORDER BY v.decided_at DESC LIMIT 1) AS identity_document,
+        ARRAY(SELECT ph.id::text FROM matrimony.profile_photos ph
+               WHERE ph.agency_id = m.agency_id AND ph.profile_id = m.id AND ph.status = 'published'
+               ORDER BY ph.is_primary DESC, ph.sort_order, ph.created_at) AS photo_ids,
+        EXISTS (SELECT 1 FROM matrimony.profile_cvs cv
+                 WHERE cv.agency_id = m.agency_id AND cv.profile_id = m.id AND cv.status = 'published') AS has_cv,
+        (SELECT count(*)::int FROM matrimony.client_candidates o
+          WHERE o.agency_id = m.agency_id AND o.candidate_profile_id = m.id AND o.client_profile_id <> $2
+            AND o.state IN ('released', 'passed')) AS shown_to_others,
+        (SELECT count(*)::int FROM matrimony.interests x
+          WHERE x.agency_id = m.agency_id AND x.status IN ('in_review', 'pending', 'accepted')
+            AND m.id IN (x.sender_profile_id, x.recipient_profile_id)) AS open_proposals,
+        (SELECT count(*)::int FROM matrimony.meetings g
+           JOIN matrimony.interests x ON x.agency_id = g.agency_id AND x.id = g.interest_id
+          WHERE g.agency_id = m.agency_id AND g.status <> 'cancelled'
+            AND m.id IN (x.sender_profile_id, x.recipient_profile_id)) AS meetings,
+        (SELECT a.amount::bigint FROM matrimony.client_agreements a
+          WHERE a.agency_id = m.agency_id AND a.profile_id = m.id AND a.stage = 'total') AS total_fee
+   FROM matrimony.member_profiles m
+   LEFT JOIN matrimony.accounts ad ON ad.agency_id = m.agency_id AND ad.id = m.assigned_agent_id
+   LEFT JOIN matrimony.client_candidates c
+     ON c.agency_id = m.agency_id AND c.client_profile_id = $2 AND c.candidate_profile_id = m.id
+  WHERE m.agency_id = $1 AND m.id = $3 AND m.erased_at IS NULL`,
+
+  // $1 agency, $2 person. What was paid and not cancelled, newest first.
+  personPayments: `SELECT p.id, p.stage, p.amount::bigint AS amount, to_char(p.paid_on, 'YYYY-MM-DD') AS paid_on, p.method,
+        (SELECT fi.name FROM matrimony.payment_requests r
+           JOIN matrimony.fee_instalments fi ON fi.agency_id = r.agency_id AND fi.id = r.instalment_id
+          WHERE r.agency_id = p.agency_id AND r.id = p.request_id) AS name
+   FROM matrimony.client_payments p
+  WHERE p.agency_id = $1 AND p.profile_id = $2 AND p.voided_at IS NULL
+  ORDER BY p.paid_on DESC, p.created_at DESC, p.id`,
+
+  // $1 agency, $2 person. Read only for the person's own agent or an admin.
+  personContact: `SELECT * FROM matrimony.profile_contacts WHERE agency_id = $1 AND profile_id = $2`,
+
   // $1 agency, $2 client, $3 the client's gender, $4 candidates. Those of the asked-for people staff may release by
   // hand now: published, the other gender, ready themselves, not already in the window, and never one the client said
   // no to (a pass, or a removal after a pass). A plain removal by staff may be undone this way: staff chose again.

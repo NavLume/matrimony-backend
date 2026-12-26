@@ -218,10 +218,14 @@ export class PhotoService {
    * names and details in the candidate lists; the member's own visibility answer is about other members and the
    * public, not the agency. Members and guardians are refused.
    */
-  async personPhoto(actor: ProfileActor, profileId: string): Promise<{ storageKey: string }> {
+  async personPhoto(
+    actor: ProfileActor,
+    profileId: string,
+    photoId: string | null = null,
+  ): Promise<{ storageKey: string }> {
     if (actor.role !== 'admin' && actor.role !== 'agent') throw new AppError(403, 'ROLE_FORBIDDEN');
     const storageKey = await this.db.inTransaction(actor.agencyId, (unit) =>
-      unit.personPhotoKey(actor.agencyId, profileId),
+      unit.personPhotoKey(actor.agencyId, profileId, photoId),
     );
     if (!storageKey) throw new AppError(404, 'PHOTO_NOT_FOUND');
     return { storageKey };

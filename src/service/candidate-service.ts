@@ -17,6 +17,7 @@ import {
   type BrowsePage,
   type BrowseQuery,
 } from '../bo/candidate-browse.js';
+import { moneyOf, type CandidatePerson } from '../bo/candidate-person.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import { ageOn } from '../bo/profile.js';
 import { countFits, fitCountOf, type FitAnswers, type FitCount } from '../bo/fit-count.js';
@@ -286,6 +287,38 @@ export class CandidateService {
         page: query.page,
         pageSize: BROWSE_PAGE_SIZE,
         room: Math.max(settings.cap - settings.releasedCount, 0),
+      };
+    });
+  }
+
+  /**
+   * Everything about one person, for staff choosing for this client (owner, 26 December 2026). The client must be one
+   * the staff member looks after; the person may be anyone in the agency. How to reach the person is read only for an
+   * admin or the person's own agent, so it never leaves the database for anyone else.
+   */
+  async person(actor: ProfileActor, profileId: string, personId: string): Promise<CandidatePerson> {
+    this.requireStaff(actor);
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const client = await unit.readClient(actor.agencyId, profileId);
+      if (!client || !canManage(actor, client)) throw new AppError(404, 'PROFILE_NOT_FOUND');
+      const person = await unit.readClient(actor.agencyId, personId);
+      const found = person && (await unit.personStanding(actor.agencyId, client.id, personId));
+      if (!person || !found) throw new AppError(404, 'CANDIDATE_NOT_FOUND');
+      const mayContact = canManage(actor, person);
+      return {
+        id: person.id,
+        memberCode: person.memberCode,
+        status: person.status,
+        joinedAt: person.createdAt,
+        profile: person.data.profile,
+        preferences: person.data.preferences,
+        clientPreferences: client.data.preferences,
+        fit: pairFit(client.data, person.data, this.now()),
+        standing: found.standing,
+        blocked: pickBlockOf(found.standing),
+        money: moneyOf(found.totalFee, await unit.personPayments(actor.agencyId, person.id)),
+        mayContact,
+        contact: mayContact ? await unit.personContact(actor.agencyId, person.id) : null,
       };
     });
   }

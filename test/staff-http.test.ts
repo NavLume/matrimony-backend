@@ -5,6 +5,7 @@ import type { Redis } from 'ioredis';
 import type { ReviewDetail } from '../src/bo/review.js';
 import { buildApp } from '../src/controller/app.js';
 import type { ClientDetail } from '../src/service/client-service.js';
+import type { CandidatePerson } from '../src/bo/candidate-person.js';
 import type { ProfileActor } from '../src/service/profile-service.js';
 import {
   account,
@@ -55,6 +56,37 @@ const detail: ReviewDetail = {
   canDecide: false,
   blockedBy: 'decided',
 };
+
+/** A person another agent looks after: the service gives no contact, and the answer must not hint at a file. */
+const PERSON_IN_FULL = {
+  id: ID,
+  memberCode: 'M1000001',
+  status: 'active',
+  joinedAt: '2026-10-01T00:00:00.000Z',
+  profile: { fullName: 'Nadia' },
+  preferences: {},
+  clientPreferences: {},
+  fit: { met: 1, unmet: 0, unknown: 0, forward: [], reverse: [] },
+  standing: {
+    state: null,
+    handPicked: false,
+    passedAt: null,
+    verified: true,
+    ready: true,
+    identityWaiting: false,
+    identityDocument: 'nid',
+    photoIds: [],
+    hasCv: true,
+    adviser: { id: ID, name: 'Abir' },
+    shownToOthers: 0,
+    openProposals: 0,
+    meetings: 0,
+  },
+  blocked: null,
+  money: { total: 1000, paid: 0, left: 1000, payments: [] },
+  mayContact: false,
+  contact: null,
+} as unknown as CandidatePerson;
 
 async function setup(
   role: 'admin' | 'agent' | 'member' = 'agent',
@@ -184,6 +216,7 @@ async function setup(
       unpass: record('candidates.unpass', undefined),
       browse: record('candidates.browse', { items: [], total: 0, page: 1, pageSize: 20, room: 50 }),
       pick: record('candidates.pick', { done: [], skipped: [] }),
+      person: record('candidates.person', PERSON_IN_FULL),
     },
     matches: unusedMatches,
     connections: unusedConnections,
@@ -282,6 +315,7 @@ const ROUTES: [string, string, unknown, ('admin' | 'agent')[]][] = [
     ['admin', 'agent'],
   ],
   ['GET', `/api/v1/staff/clients/${ID}/candidates/browse`, undefined, ['admin', 'agent']],
+  ['GET', `/api/v1/staff/clients/${ID}/candidates/${ID}/person`, undefined, ['admin', 'agent']],
   [
     'POST',
     `/api/v1/staff/clients/${ID}/candidates/pick`,
@@ -738,4 +772,19 @@ await test('concerns and flags are switched off: their routes answer 404 (owner 
       url,
     );
   await staff.app.close();
+});
+
+await test("another agent's client in full: no contact, no word of a biodata file, never cached", async (t) => {
+  const { app, call } = await setup('agent');
+  t.after(() => app.close());
+  const res = await call('GET', `/api/v1/staff/clients/${ID}/candidates/${ID}/person`);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['cache-control'], 'no-store');
+  assert.equal(res.json().contact, null);
+  assert.equal(res.json().hasCv, null);
+  assert.equal(res.json().adviser.name, 'Abir');
+  assert.equal(
+    (await call('GET', `/api/v1/staff/clients/${ID}/candidates/not-an-id/person`)).statusCode,
+    400,
+  );
 });

@@ -7244,6 +7244,12 @@ paths:
       parameters:
         - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: size, in: query, schema: { type: string, enum: [thumb, full], default: full } }
+        - {
+            name: photoId,
+            in: query,
+            schema: { type: string, format: uuid },
+            description: Another approved photo of the same person instead of the main one.,
+          }
       responses:
         '200':
           description: The picture.
@@ -9302,6 +9308,29 @@ paths:
             description: 'CAP_REACHED.',
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
+  /api/v1/staff/clients/{profileId}/candidates/{candidateId}/person:
+    get:
+      tags: [Clients]
+      summary: One person in full, while staff choose for a client
+      description: |
+        Admin, or the client's agent. The person may be anyone in the agency. Biodata, fit, fee and payments, identity
+        check, photos and history are for every agent; how to reach the person (contact) and the biodata file are only
+        for an admin or the person's own agent, otherwise mayContact is false and contact and hasCv are null.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: candidateId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The person.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CandidatePerson' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { description: PROFILE_NOT_FOUND (the client) or CANDIDATE_NOT_FOUND (the person). }
   /api/v1/staff/clients/{profileId}/candidates/browse:
     get:
       tags: [Clients]
@@ -16485,6 +16514,125 @@ components:
         page: { type: integer }
         pageSize: { type: integer }
         room: { type: integer, description: How many more the client's window can take now. }
+    CandidatePerson:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          memberCode,
+          status,
+          joinedAt,
+          profile,
+          preferences,
+          clientPreferences,
+          fit,
+          state,
+          handPicked,
+          blocked,
+          identity,
+          photoIds,
+          adviser,
+          history,
+          money,
+          mayContact,
+          contact,
+          hasCv,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        memberCode: { type: string }
+        status: { $ref: '#/components/schemas/ProfileStatus' }
+        joinedAt: { type: string, format: date-time }
+        profile: { $ref: '#/components/schemas/ProfileContent' }
+        preferences: { $ref: '#/components/schemas/PartnerPreferences' }
+        clientPreferences: { $ref: '#/components/schemas/PartnerPreferences' }
+        fit:
+          type: object
+          additionalProperties: false
+          required: [met, unmet, unknown, forward, reverse]
+          properties:
+            met: { type: integer }
+            unmet: { type: integer }
+            unknown: { type: integer }
+            forward:
+              type: array
+              description: The person measured against the client's preferences.
+              items: { $ref: '#/components/schemas/CriterionResult' }
+            reverse:
+              type: array
+              description: The client measured against the person's own preferences.
+              items: { $ref: '#/components/schemas/CriterionResult' }
+        state:
+          description: Where the person stands in this client's list; null when never proposed.
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/CandidateState'
+        handPicked: { type: boolean }
+        blocked:
+          description: Why the person cannot be released by hand now; null when they can.
+          type: [string, 'null']
+          enum: [released, passed, not_ready, null]
+        identity:
+          type: object
+          additionalProperties: false
+          required: [verified, waiting, document]
+          properties:
+            verified: { type: boolean }
+            waiting: { type: boolean, description: A document or number waits for a decision. }
+            document:
+              type: [string, 'null']
+              enum: [nid, passport, birth_certificate, driving_license, null]
+        photoIds:
+          type: array
+          description: Approved photos, the main one first.
+          items: { type: string, format: uuid }
+        adviser:
+          oneOf:
+            - type: 'null'
+            - type: object
+              additionalProperties: false
+              required: [id, name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+        history:
+          type: object
+          additionalProperties: false
+          required: [shownToOthers, openProposals, meetings]
+          properties:
+            shownToOthers: { type: integer, description: Other clients who were shown this person. }
+            openProposals: { type: integer }
+            meetings: { type: integer }
+        money:
+          type: object
+          additionalProperties: false
+          required: [total, paid, left, payments]
+          description: Whole taka. Cancelled payments are left out.
+          properties:
+            total: { type: [integer, 'null'] }
+            paid: { type: integer }
+            left: { type: [integer, 'null'] }
+            payments:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, amount, paidOn, method, stage, name]
+                properties:
+                  id: { type: string, format: uuid }
+                  amount: { type: integer }
+                  paidOn: { type: string, format: date }
+                  method: { type: string }
+                  stage: { type: string, enum: [registration, success] }
+                  name: { type: [string, 'null'] }
+        mayContact:
+          { type: boolean, description: This staff member looks after the person (or is an admin). }
+        contact:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/ContactDetails'
+        hasCv: { type: [boolean, 'null'], description: Null when mayContact is false. }
     CandidateBrowseItem:
       type: object
       additionalProperties: false

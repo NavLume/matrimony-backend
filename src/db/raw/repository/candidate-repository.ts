@@ -7,11 +7,12 @@ import type {
   PassTarget,
   ProposalRow,
 } from '../../../bo/candidate.js';
+import type { PersonPayment, PersonStanding } from '../../../bo/candidate-person.js';
 import type { ProfileRecord } from '../../../bo/profile-state.js';
 import type { VisibleField } from '../../../bo/release.js';
 import type { Transaction } from '../../config/database.js';
 import { mapCandidate } from '../mapper/candidate.js';
-import { mapProfile } from '../mapper/profile.js';
+import { mapContact, mapProfile } from '../mapper/profile.js';
 import { notifyReleased } from './notice.js';
 import { candidateQueries } from '../query/candidate.js';
 
@@ -107,6 +108,61 @@ export class CandidateRepository {
         passedAt: extra.passed_at_text ?? null,
       };
     });
+  }
+
+  /** Where one person stands, with the agreed total fee. Null when there is no such person, or they were erased. */
+  async personStanding(
+    tx: Transaction,
+    agencyId: string,
+    clientId: string,
+    personId: string,
+  ): Promise<{ standing: PersonStanding; totalFee: number | null } | null> {
+    const result = await tx.query(candidateQueries.personStanding, [agencyId, clientId, personId]);
+    const row = result.rows[0] as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      standing: {
+        state: (row.candidate_state as PersonStanding['state']) ?? null,
+        handPicked: row.hand_picked as boolean,
+        passedAt: (row.passed_at_text as string | null) ?? null,
+        verified: row.verified as boolean,
+        ready: row.ready as boolean,
+        identityWaiting: row.identity_waiting as boolean,
+        identityDocument: (row.identity_document as string | null) ?? null,
+        photoIds: row.photo_ids as string[],
+        hasCv: row.has_cv as boolean,
+        adviser: row.adviser_id
+          ? { id: row.adviser_id as string, name: row.adviser_name as string }
+          : null,
+        shownToOthers: row.shown_to_others as number,
+        openProposals: row.open_proposals as number,
+        meetings: row.meetings as number,
+      },
+      totalFee: row.total_fee === null ? null : Number(row.total_fee),
+    };
+  }
+
+  /** What the person paid and was not cancelled, newest first. */
+  async personPayments(
+    tx: Transaction,
+    agencyId: string,
+    personId: string,
+  ): Promise<PersonPayment[]> {
+    const result = await tx.query(candidateQueries.personPayments, [agencyId, personId]);
+    return result.rows.map((row) => ({
+      id: row.id as string,
+      amount: Number(row.amount),
+      paidOn: row.paid_on as string,
+      method: row.method as PersonPayment['method'],
+      stage: row.stage as PersonPayment['stage'],
+      name: (row.name as string | null) ?? null,
+    }));
+  }
+
+  /** How to reach the person. The caller has already checked that this staff member may know. */
+  async personContact(tx: Transaction, agencyId: string, personId: string) {
+    const result = await tx.query(candidateQueries.personContact, [agencyId, personId]);
+    return mapContact(result.rows[0]);
   }
 
   /** The asked-for people staff may release by hand now (see the query), locked against a change while released. */

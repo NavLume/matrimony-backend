@@ -8,6 +8,8 @@ import type {
 import type { MatchingReadiness } from '../../bo/readiness.js';
 import type { BrowseFilters, BrowseRow } from '../../bo/candidate-browse.js';
 import type { WorkflowEvent } from '../../bo/event.js';
+import type { PersonPayment, PersonStanding } from '../../bo/candidate-person.js';
+import type { ProfileData } from '../../bo/profile.js';
 import type { ProfileRecord } from '../../bo/profile-state.js';
 import type { VisibleField } from '../../bo/release.js';
 import type { Database, Transaction } from '../config/database.js';
@@ -38,6 +40,13 @@ export interface CandidateUnit {
     filters: BrowseFilters,
     limit: number,
   ): Promise<BrowseRow[]>;
+  personStanding(
+    agencyId: string,
+    clientId: string,
+    personId: string,
+  ): Promise<{ standing: PersonStanding; totalFee: number | null } | null>;
+  personPayments(agencyId: string, personId: string): Promise<PersonPayment[]>;
+  personContact(agencyId: string, personId: string): Promise<ProfileData['contact']>;
   pickable(
     agencyId: string,
     clientId: string,
@@ -128,6 +137,10 @@ export class CandidateDbService {
       saveProposals: (agencyId, clientId, rows) => repo.saveProposals(tx, agencyId, clientId, rows),
       browse: (agencyId, clientId, gender, filters, limit) =>
         repo.browse(tx, agencyId, clientId, gender, filters, limit),
+      personStanding: (agencyId, clientId, personId) =>
+        repo.personStanding(tx, agencyId, clientId, personId),
+      personPayments: (agencyId, personId) => repo.personPayments(tx, agencyId, personId),
+      personContact: (agencyId, personId) => repo.personContact(tx, agencyId, personId),
       pickable: (agencyId, clientId, gender, ids) =>
         repo.pickable(tx, agencyId, clientId, gender, ids),
       handPick: (agencyId, clientId, rows, accountId) =>
