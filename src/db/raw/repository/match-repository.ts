@@ -7,7 +7,7 @@ import type {
   SharedContact,
 } from '../../../bo/matches.js';
 import { operatorOf } from '../../../bo/operator.js';
-import { ageOn, type Sibling } from '../../../bo/profile.js';
+import { ageOn, type Relative, type Sibling } from '../../../bo/profile.js';
 import type { Cursor } from '../../../bo/review.js';
 import type { VisibleField } from '../../../bo/release.js';
 import type { Transaction } from '../../config/database.js';
@@ -162,6 +162,7 @@ export class MatchRepository {
       bloodGroup: text('blood_group'),
       sectCode: text('sect_code'),
       countryCode: text('country_code'),
+      nationalityCode: text('nationality_code'),
       currentCity: text('current_city'),
       institutionName: text('institution_name'),
       fieldOfStudy: text('field_of_study'),
@@ -170,11 +171,30 @@ export class MatchRepository {
       employerName: text('employer_name'),
       fatherName: text('father_name'),
       fatherOccupation: text('father_occupation'),
+      fatherEducation: text('father_education'),
+      fatherLifeStatus: text('father_life_status') as FullDetails['fatherLifeStatus'],
       motherName: text('mother_name'),
       motherOccupation: text('mother_occupation'),
+      motherEducation: text('mother_education'),
+      motherLifeStatus: text('mother_life_status') as FullDetails['motherLifeStatus'],
       siblingCount: num('sibling_count'),
       siblings: ((r.siblings as Sibling[] | null) ?? []).map(
-        ({ kind, occupation, maritalStatus }) => ({ kind, occupation, maritalStatus }),
+        ({ kind, occupation, maritalStatus, seniority, education }) => ({
+          kind,
+          occupation,
+          maritalStatus,
+          seniority: seniority ?? null,
+          education: education ?? null,
+        }),
+      ),
+      relatives: ((r.relatives as Relative[] | null) ?? []).map(
+        ({ relation, name, occupation, deceased, count }) => ({
+          relation,
+          name,
+          occupation,
+          deceased,
+          count,
+        }),
       ),
       religiousPracticeCode: text('religious_practice_code'),
       dietaryPreferenceCode: text('dietary_preference_code'),
@@ -234,6 +254,7 @@ export class MatchRepository {
           relationship: row.contact_relationship as string | null,
           phone: row.phone_e164 as string | null,
           email: row.email as string | null,
+          presentAddress: (row.present_address as string | null) ?? null,
         }
       : null;
   }

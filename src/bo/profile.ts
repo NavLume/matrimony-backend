@@ -11,10 +11,12 @@ import {
   FAMILY_STATUSES,
   GENDERS,
   INCOME_BANDS,
+  LIFE_STATUSES,
   MANAGED_FOR,
   MARITAL_STATUSES,
   OCCUPATIONS,
   PROFESSIONS,
+  RELATIVE_RELATIONS,
   RELIGIONS,
   RELIGIOUS_PRACTICES,
   isCountryCode,
@@ -57,6 +59,18 @@ const codeList = <T extends string>(values: readonly T[]) =>
 
 const text = (max: number) =>
   z.preprocess(blankToNull, z.string().trim().max(max, fail('tooLong')).nullable().default(null));
+/**
+ * An answer newer than the apps on some phones: left out, it stays undefined, so the saved one can be kept
+ * (`NEWER_FIELDS`). An empty one still clears it.
+ */
+const newer = <T extends z.ZodType>(schema: T) =>
+  z.preprocess(
+    (value) => (value === undefined ? undefined : blankToNull(value)),
+    schema.nullable().optional(),
+  );
+const newerText = (max: number) => newer(z.string().trim().max(max, fail('tooLong')));
+const newerCode = <T extends string>(values: readonly T[]) => newer(code(values));
+
 const wholeNumber = (min: number, max: number) =>
   z.preprocess(
     blankToNull,
@@ -126,6 +140,7 @@ export const OCCUPATION_DETAIL_MAX = 80;
 
 export const SIBLING_KINDS = ['brother', 'sister'] as const;
 export const SIBLING_MARITAL = ['married', 'unmarried'] as const;
+export const SIBLING_SENIORITY = ['elder', 'younger'] as const;
 /** The most brothers and sisters written down one by one. The database holds the same limit. */
 export const SIBLINGS_MAX = 20;
 
@@ -135,6 +150,24 @@ export interface Sibling {
   kind: (typeof SIBLING_KINDS)[number] | null;
   occupation: string | null;
   maritalStatus: (typeof SIBLING_MARITAL)[number] | null;
+  /** Older or younger than the person the biodata is about. */
+  seniority: (typeof SIBLING_SENIORITY)[number] | null;
+  education: string | null;
+}
+
+/** The most relatives written down. The database holds the same limit. */
+export const RELATIVES_MAX = 60;
+
+/**
+ * A grandparent, uncle, aunt or other relative. Another family reads the whole entry, the name included (owner,
+ * 26 December 2026). `count` is for relatives not named one by one ("6 maternal aunts").
+ */
+export interface Relative {
+  relation: (typeof RELATIVE_RELATIONS)[number] | null;
+  name: string | null;
+  occupation: string | null;
+  deceased: boolean;
+  count: number | null;
 }
 
 /** Brothers and sisters one by one. An entry with nothing in it is dropped. Left out: the saved ones are kept. */
@@ -146,13 +179,44 @@ const siblings = z
         kind: optionalCode(SIBLING_KINDS),
         occupation: text(100),
         maritalStatus: optionalCode(SIBLING_MARITAL),
+        seniority: optionalCode(SIBLING_SENIORITY),
+        education: text(150),
       })
       .strict(),
     fail('invalid'),
   )
   .max(SIBLINGS_MAX, fail('tooLong'))
   .transform((list): Sibling[] =>
-    list.filter((one) => one.name || one.kind || one.occupation || one.maritalStatus),
+    list.filter(
+      (one) =>
+        one.name ||
+        one.kind ||
+        one.occupation ||
+        one.maritalStatus ||
+        one.seniority ||
+        one.education,
+    ),
+  )
+  .nullish()
+  .transform((list) => (list === null ? [] : list));
+
+/** Relatives one by one. An entry that says nothing beyond the relation is dropped. Left out: the saved ones are kept. */
+const relatives = z
+  .array(
+    z
+      .object({
+        relation: optionalCode(RELATIVE_RELATIONS),
+        name: text(100),
+        occupation: text(150),
+        deceased: z.boolean(fail('invalid')).default(false),
+        count: wholeNumber(1, 30),
+      })
+      .strict(),
+    fail('invalid'),
+  )
+  .max(RELATIVES_MAX, fail('tooLong'))
+  .transform((list): Relative[] =>
+    list.filter((one) => one.name || one.occupation || one.count !== null),
   )
   .nullish()
   .transform((list) => (list === null ? [] : list));
@@ -213,10 +277,15 @@ export function profileInputSchema(now: Date = new Date()) {
       monthlyIncomeBandCode: optionalCode(INCOME_BANDS),
       fatherName: text(100),
       fatherOccupation: text(100),
+      fatherEducation: newerText(150),
+      fatherLifeStatus: newerCode(LIFE_STATUSES),
       motherName: text(100),
       motherOccupation: text(100),
+      motherEducation: newerText(150),
+      motherLifeStatus: newerCode(LIFE_STATUSES),
       siblingCount: wholeNumber(0, 30),
       siblings,
+      relatives,
       familyStatusCode: optionalCode(FAMILY_STATUSES),
       religiousPracticeCode: optionalCode(RELIGIOUS_PRACTICES),
       dietaryPreferenceCode: optionalCode(DIETARY_PREFERENCES),
@@ -270,7 +339,17 @@ export function profileInputSchema(now: Date = new Date()) {
             .nullable()
             .default(null),
         ),
+        /** Another family reads it with the shared contact details, once connected. */
+        presentAddress: newerText(300),
         permanentAddress: text(300),
+        /** For the agency only. */
+        birthRegistrationNumber: newer(
+          z
+            .string()
+            .trim()
+            .max(30, fail('tooLong'))
+            .regex(/^[0-9A-Za-z -]*$/, fail('invalid')),
+        ),
       })
       .strict(),
   );
@@ -350,6 +429,22 @@ export type ProfileInput = z.output<ReturnType<typeof profileInputSchema>>;
 export type ProfileContent = ProfileInput['profile'];
 export type ProfileContact = ProfileInput['contact'];
 export type ProfilePreferences = ProfileInput['preferences'];
+
+/**
+ * Fields the apps on some phones do not know. A request that leaves one out keeps what is saved and does not empty
+ * it; the second value is what stands when nothing was saved.
+ */
+export const NEWER_FIELDS = {
+  profile: {
+    siblings: [],
+    relatives: [],
+    fatherEducation: null,
+    fatherLifeStatus: null,
+    motherEducation: null,
+    motherLifeStatus: null,
+  },
+  contact: { contactPhone: null, presentAddress: null, birthRegistrationNumber: null },
+} as const;
 
 /** The editable content of a profile, as saved and as shown back to its owner. */
 export interface ProfileData {

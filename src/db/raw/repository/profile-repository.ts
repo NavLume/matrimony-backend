@@ -14,6 +14,7 @@ import { profileQueries } from '../query/profile.js';
 import {
   CONTACT_COLUMNS,
   emptyValue,
+  isJsonColumn,
   PREFERENCE_COLUMNS,
   PROFILE_COLUMNS,
   type ColumnSpec,
@@ -23,8 +24,8 @@ import {
 const valuesFor = (specs: readonly ColumnSpec[], content: object) =>
   specs.map((spec) => {
     const value = (content as Record<string, unknown>)[spec.key] ?? emptyValue(spec);
-    // The driver would write a list as a PostgreSQL array; this column is JSON.
-    return spec.kind === 'siblings' ? JSON.stringify(value) : value;
+    // The driver would write a list as a PostgreSQL array; these columns are JSON.
+    return isJsonColumn(spec) ? JSON.stringify(value) : value;
   });
 
 const divisionFor = (data: ProfileData) => divisionOf(data.profile.currentDistrictCode);

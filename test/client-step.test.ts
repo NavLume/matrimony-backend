@@ -39,7 +39,12 @@ await test('biodata comes first: the agent checks a sent one, fills an assisted 
   assert.equal(step({ status: 'rejected' }).action, 'client_fixes_biodata');
 });
 
-await test('then the identity, then the first payment, as the member sees it', () => {
+await test('then the first payment, then the identity, as the member sees it', () => {
+  // Not paid yet: the identity is not asked for, even when a document came early (owner, 26 December 2026).
+  const unpaid = { verified: false, beforeMatch: null, paidBefore: 0 };
+  assert.equal(step(unpaid).action, 'set_fee');
+  assert.equal(step({ ...unpaid, verificationPending: true }).action, 'set_fee');
+  assert.equal(step({ verified: false, paidBefore: 0 }).action, 'client_pays');
   assert.equal(step({ verified: false, verificationPending: true }).action, 'check_id');
   assert.equal(step({ verified: false }).action, 'client_sends_id');
   assert.equal(step({ verified: false, assisted: true }).action, 'send_id');

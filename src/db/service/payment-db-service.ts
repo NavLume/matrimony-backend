@@ -48,7 +48,8 @@ export interface PaymentUnit {
   voidPayment: PaymentRepositoryBound['voidPayment'];
   reversePayment: PaymentRepositoryBound['reversePayment'];
   notifyReversal: PaymentRepositoryBound['notifyReversal'];
-  confirmCash: PaymentRepositoryBound['confirmCash'];
+  confirmReceived: PaymentRepositoryBound['confirmReceived'];
+  receivedBySubmission: PaymentRepositoryBound['receivedBySubmission'];
   deletePayment: PaymentRepositoryBound['deletePayment'];
   changeAmount: PaymentRepositoryBound['changeAmount'];
   appendEvent(event: WorkflowEvent): Promise<void>;
@@ -114,7 +115,8 @@ export class PaymentDbService {
       voidPayment: (...a) => repo.voidPayment(tx, ...a),
       reversePayment: (...a) => repo.reversePayment(tx, ...a),
       notifyReversal: (...a) => repo.notifyReversal(tx, ...a),
-      confirmCash: (...a) => repo.confirmCash(tx, ...a),
+      confirmReceived: (...a) => repo.confirmReceived(tx, ...a),
+      receivedBySubmission: (...a) => repo.receivedBySubmission(tx, ...a),
       deletePayment: (...a) => repo.deletePayment(tx, ...a),
       changeAmount: (...a) => repo.changeAmount(tx, ...a),
       appendEvent: (event) => this.events.append(tx, event),

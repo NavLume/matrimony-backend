@@ -117,6 +117,7 @@ await test('payment foundation routes validate and authorize writes and keep ban
       record: unused,
       reversePayment: unused,
       recordOfficePayment: unused,
+      recordReceived: unused,
       attachInvoice: unused,
       invoiceFile: unused,
       voidPayment: unused,
@@ -166,11 +167,8 @@ await test('payment foundation routes validate and authorize writes and keep ban
     authorization: 'Bearer test-access',
     origin: 'http://localhost',
   };
-  const call = (
-    method: 'GET' | 'PUT' | 'POST',
-    url: string,
-    payload?: Record<string, unknown>,
-  ) => app.inject({ method, url, headers, payload });
+  const call = (method: 'GET' | 'PUT' | 'POST', url: string, payload?: Record<string, unknown>) =>
+    app.inject({ method, url, headers, payload });
   // "Ask as you go" (18 December 2026): the total on its own, then one ask at a time.
   assert.equal((await call('PUT', totalUrl, { amount: 0 })).statusCode, 400);
   assert.equal((await call('PUT', totalUrl, { amount: 1.5 })).statusCode, 400);

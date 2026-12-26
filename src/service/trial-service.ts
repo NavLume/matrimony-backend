@@ -82,12 +82,12 @@ export class TrialService {
         const person = people.get(id);
         const data = details.get(id);
         if (!person || !data) return [];
-        // The cards are open only for a verified viewer.
+        // Cards open before the identity check now; a photo stays blurred until the viewer is verified.
         return [
           {
             slot,
             ...trialDetails(data, today),
-            photo: trialPhoto(person, true),
+            photo: trialPhoto(person, facts.verified),
             verified: person.verified,
           },
         ];

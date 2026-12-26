@@ -8,6 +8,7 @@ import {
   claimInputSchema,
   confirmClaimSchema,
   officePaymentSchema,
+  receivedPaymentSchema,
   reversePaymentSchema,
   rejectClaimSchema,
   agreementInputSchema,
@@ -97,6 +98,7 @@ export function registerPaymentController(
     | 'pendingClaimCount'
     | 'decideClaim'
     | 'recordOfficePayment'
+    | 'recordReceived'
     | 'reversePayment'
   >,
 ) {
@@ -242,6 +244,17 @@ export function registerPaymentController(
     },
   );
   app.post(
+    '/api/v1/staff/clients/:profileId/received-payments',
+    { config: staffOnly },
+    async (req) =>
+      payments.recordReceived(
+        actor(req),
+        clientParams.parse(req.params).profileId,
+        receivedPaymentSchema.parse(req.body),
+        req.id,
+      ),
+  );
+  app.post(
     '/api/v1/staff/clients/:profileId/payments/:paymentId/reverse',
     { config: staffOnly },
     async (req) => {
@@ -298,28 +311,35 @@ export function registerPaymentController(
       req.id,
     ),
   );
-  app.post('/api/v1/staff/clients/:profileId/payment-asks', { config: staffOnly }, async (req, reply) =>
-    reply
-      .code(201)
-      .send(
-        await payments.createAsk(
-          actor(req),
-          clientParams.parse(req.params).profileId,
-          paymentAskInputSchema.parse(req.body),
-          req.id,
+  app.post(
+    '/api/v1/staff/clients/:profileId/payment-asks',
+    { config: staffOnly },
+    async (req, reply) =>
+      reply
+        .code(201)
+        .send(
+          await payments.createAsk(
+            actor(req),
+            clientParams.parse(req.params).profileId,
+            paymentAskInputSchema.parse(req.body),
+            req.id,
+          ),
         ),
-      ),
   );
-  app.put('/api/v1/staff/clients/:profileId/payment-asks/:askId', { config: staffOnly }, async (req) => {
-    const params = askParams.parse(req.params);
-    return payments.changeAsk(
-      actor(req),
-      params.profileId,
-      params.askId,
-      paymentAskInputSchema.parse(req.body),
-      req.id,
-    );
-  });
+  app.put(
+    '/api/v1/staff/clients/:profileId/payment-asks/:askId',
+    { config: staffOnly },
+    async (req) => {
+      const params = askParams.parse(req.params);
+      return payments.changeAsk(
+        actor(req),
+        params.profileId,
+        params.askId,
+        paymentAskInputSchema.parse(req.body),
+        req.id,
+      );
+    },
+  );
   app.post(
     '/api/v1/staff/clients/:profileId/payment-asks/:askId/cancel',
     { config: staffOnly },

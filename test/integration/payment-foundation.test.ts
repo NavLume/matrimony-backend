@@ -189,7 +189,7 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
         member,
         requestId,
         claimInput,
-        Buffer.from('%PDF-1.7\n/OpenAction\n%%EOF'),
+        Buffer.from('%PDF-1.7\n1 0 obj << /S /JavaScript /JS (app.alert(1)) >> endobj\n%%EOF'),
         'application/pdf',
         'test',
       ),

@@ -7,6 +7,7 @@ import type {
   PaymentStage,
   PaymentRequest,
   PaymentClaim,
+  ReceivedPaymentInput,
   ClaimInput,
   ClaimReceipt,
   ClaimDecision,
@@ -211,7 +212,7 @@ export class PaymentRepository {
     const result = await tx.query(
       `SELECT ${CLAIM_COLUMNS} FROM matrimony.payment_claims c
         JOIN matrimony.payment_requests r ON (r.agency_id, r.id) = (c.agency_id, c.request_id)
-       WHERE r.agency_id = $1 AND r.profile_id = $2 AND c.status <> 'erased' AND c.method <> 'cash'
+       WHERE r.agency_id = $1 AND r.profile_id = $2 AND c.status <> 'erased' AND c.receipt_key IS NOT NULL
        ORDER BY c.submitted_at DESC, c.id`,
       [agencyId, profileId],
     );
@@ -844,18 +845,24 @@ export class PaymentRepository {
   }
 
   /**
-   * Cash taken in the office: one action records and confirms it (no receipt file). Returns the new payment, or
-   * null when the request is not open any more.
+   * A payment staff received (cash, bank, bKash...): one action records and confirms it, with no receipt to check.
+   * Returns the new payment, or null when the request is not open any more.
    */
-  async confirmCash(
+  async confirmReceived(
     tx: Transaction,
     agencyId: string,
     profileId: string,
     request: PaymentRequest,
     by: string,
     role: 'agent' | 'admin',
-    paidOn: string,
+    input: {
+      paidOn: string;
+      method: ReceivedPaymentInput['method'];
+      note?: string;
+      submissionId?: string;
+    },
   ) {
+    const { paidOn, method } = input;
     const open = await tx.query(
       `UPDATE matrimony.payment_requests SET status = 'confirmed'
         WHERE agency_id = $1 AND id = $2 AND status = 'open' RETURNING id`,
@@ -864,13 +871,23 @@ export class PaymentRepository {
     if (!open.rows.length) return null;
     const claim = await tx.query(
       `INSERT INTO matrimony.payment_claims
-         (agency_id, request_id, method, claimed_amount, paid_on, status, submitted_by, submitted_role, decided_by, decided_at)
-       VALUES ($1, $2, 'cash', $3, $4, 'confirmed', $5, $6, $5, now()) RETURNING id`,
-      [agencyId, request.id, request.amount, paidOn, by, role],
+         (agency_id, request_id, method, claimed_amount, paid_on, status, submitted_by, submitted_role, decided_by, decided_at,
+          submission_id)
+       VALUES ($1, $2, $7, $3, $4, 'confirmed', $5, $6, $5, now(), $8) RETURNING id`,
+      [
+        agencyId,
+        request.id,
+        request.amount,
+        paidOn,
+        by,
+        role,
+        method === 'bank' ? 'bank_transfer' : method,
+        input.submissionId ?? null,
+      ],
     );
     const credit = await tx.query(
-      `INSERT INTO matrimony.bank_credits (agency_id, source, credited_at, amount) VALUES ($1, 'cash', $2, $3) RETURNING id`,
-      [agencyId, paidOn, request.amount],
+      `INSERT INTO matrimony.bank_credits (agency_id, source, credited_at, amount) VALUES ($1, $4, $2, $3) RETURNING id`,
+      [agencyId, paidOn, request.amount, method === 'cash' ? 'cash' : 'manual'],
     );
     const number = await tx.query(
       `INSERT INTO matrimony.payment_receipt_counters AS counter (agency_id, last_no) VALUES ($1, 1)
@@ -879,8 +896,8 @@ export class PaymentRepository {
     );
     const payment = await tx.query(
       `INSERT INTO matrimony.client_payments (agency_id, profile_id, stage, amount, paid_on, method, received_by,
-         request_id, claim_id, bank_credit_id, verification, verified_by, receipt_no)
-       VALUES ($1, $2, $3, $4, $5, 'cash', $6, $7, $8, $9, 'manual', $6, $10) RETURNING id`,
+         request_id, claim_id, bank_credit_id, verification, verified_by, receipt_no, note)
+       VALUES ($1, $2, $3, $4, $5, $11, $6, $7, $8, $9, 'manual', $6, $10, $12) RETURNING id`,
       [
         agencyId,
         profileId,
@@ -892,6 +909,8 @@ export class PaymentRepository {
         claim.rows[0]!.id,
         credit.rows[0]!.id,
         number.rows[0]!.last_no,
+        method,
+        input.note ?? null,
       ],
     );
     const paymentId = payment.rows[0]!.id as string;
@@ -900,6 +919,17 @@ export class PaymentRepository {
       [agencyId, credit.rows[0]!.id, paymentId],
     );
     return { paymentId, claimId: claim.rows[0]!.id as string };
+  }
+
+  /** The payment an earlier try of the same save made, if there is one (the caller holds the profile lock). */
+  async receivedBySubmission(tx: Transaction, agencyId: string, profileId: string, id: string) {
+    const result = await tx.query(
+      `SELECT p.id FROM matrimony.client_payments p
+         JOIN matrimony.payment_claims c ON (c.agency_id, c.id) = (p.agency_id, p.claim_id)
+        WHERE p.agency_id = $1 AND p.profile_id = $2 AND c.submission_id = $3`,
+      [agencyId, profileId, id],
+    );
+    return (result.rows[0]?.id as string | undefined) ?? null;
   }
 
   /** Cancels a payment, once. The row stays. */

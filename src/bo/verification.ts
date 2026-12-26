@@ -8,6 +8,8 @@ import { z } from 'zod';
  * - The document is private: only staff who look after the client can open it, and it is deleted
  *   from storage as soon as the request is decided. The platform keeps the fact, not the document.
  * - One request waits at a time. A rejected one can be sent again with a better file.
+ * - Staff may send the number of an NID or a birth certificate instead of a file (owner, 26 December 2026). Only the
+ *   agency reads it; it is kept once approved.
  * - Nobody decides their own submission, except an admin (the rule used for reviews).
  * - An admin can take the mark away again (the event log records who did it).
  */
@@ -37,6 +39,25 @@ export const DOCUMENT_EXTENSION: Record<DocumentMime, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
 };
+
+/** Documents staff may record by their number alone, with no file. */
+export const NUMBER_DOCUMENT_TYPES = ['nid', 'birth_certificate'] as const;
+/** Digits as typed: Bengali or Latin, with spaces or hyphens between them. */
+const digitsOf = (value: string) =>
+  value.replace(/[০-৯]/g, (digit) => String(digit.charCodeAt(0) - 0x09e6)).replace(/[\s-]/g, '');
+/** An NID number has 10, 13 or 17 digits. Birth certificates have 17, and older ones differ, so 10 to 20 pass. */
+export const documentNumberInputSchema = z
+  .object({
+    docType: z.enum(NUMBER_DOCUMENT_TYPES, fail('invalidOption')),
+    number: z.string(fail('required')).max(40, fail('tooLong')).transform(digitsOf),
+  })
+  .strict()
+  .refine(
+    ({ docType, number }) =>
+      docType === 'nid' ? /^(\d{10}|\d{13}|\d{17})$/.test(number) : /^\d{10,20}$/.test(number),
+    { path: ['number'], error: 'invalid' },
+  );
+export type DocumentNumberInput = z.output<typeof documentNumberInputSchema>;
 
 const note = (min: number) =>
   z.string(fail('required')).trim().min(min, fail('tooShort')).max(300, fail('tooLong'));
@@ -71,6 +92,8 @@ export interface VerificationRequest {
   note: string | null;
   /** The document can still be opened (only while the request waits). */
   hasFile: boolean;
+  /** The number staff recorded instead of a file. Staff only: always null for the member. */
+  documentNumber: string | null;
   /** Other documents sent with it, oldest first; their files go with the main one. */
   extras: VerificationExtra[];
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { SIBLING_KINDS, SIBLING_MARITAL } from '../../bo/profile.js';
+import { RELATIVE_RELATIONS } from '../../bo/dictionaries.js';
+import { SIBLING_KINDS, SIBLING_MARITAL, SIBLING_SENIORITY } from '../../bo/profile.js';
 import { PROFILE_STATUSES } from '../../bo/profile-state.js';
 import {
   CONTACT_COLUMNS,
@@ -17,6 +18,18 @@ const siblingRow = z.object({
   kind: z.enum(SIBLING_KINDS).nullable(),
   occupation: z.string().nullable(),
   maritalStatus: z.enum(SIBLING_MARITAL).nullable(),
+  // Newer than the rows saved on 25 December 2026.
+  seniority: z.enum(SIBLING_SENIORITY).nullable().default(null),
+  education: z.string().nullable().default(null),
+});
+
+/** One relative, read in the written order for the same reason. */
+const relativeRow = z.object({
+  relation: z.enum(RELATIVE_RELATIONS).nullable(),
+  name: z.string().nullable(),
+  occupation: z.string().nullable(),
+  deceased: z.boolean(),
+  count: z.number().int().nullable(),
 });
 
 /** A validator for one table's rows, generated from its column list. */
@@ -30,7 +43,9 @@ function columns(specs: readonly ColumnSpec[]) {
           ? z.array(z.string())
           : spec.kind === 'siblings'
             ? z.array(siblingRow)
-            : z.string();
+            : spec.kind === 'relatives'
+              ? z.array(relativeRow)
+              : z.string();
     shape[spec.column] = spec.required ? base : base.nullable();
   }
   return shape;

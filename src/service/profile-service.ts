@@ -6,6 +6,7 @@ import {
   diffProfileData,
   isEmptyChange,
   missingRequired,
+  NEWER_FIELDS,
   newMemberCode,
   type ProfileData,
   type ProfileInput,
@@ -34,22 +35,19 @@ type EventType = Extract<
 
 const MEMBER_CODE_ATTEMPTS = 5;
 
-/**
- * The content a request asks for. Brothers and sisters and the contact person's number are newer than the apps on some
- * phones: a request that leaves them out keeps what is saved, and does not empty it.
- */
+/** One part of the content, with every field of `newer` the request left out taken from what is saved. */
+function keepLeftOut<T extends object>(given: T, saved: T | undefined, newer: object): T {
+  const out = { ...given } as Record<string, unknown>;
+  for (const [key, empty] of Object.entries(newer))
+    if (out[key] === undefined)
+      out[key] = (saved as Record<string, unknown> | undefined)?.[key] ?? empty;
+  return out as T;
+}
+
+/** The content a request asks for. What an older app does not know, and so leaves out, is kept as saved. */
 const dataOf = (input: ProfileInput, current?: ProfileData): ProfileData => ({
-  profile: {
-    ...input.profile,
-    siblings: input.profile.siblings ?? current?.profile.siblings ?? [],
-  },
-  contact: {
-    ...input.contact,
-    contactPhone:
-      input.contact.contactPhone === undefined
-        ? (current?.contact.contactPhone ?? null)
-        : input.contact.contactPhone,
-  },
+  profile: keepLeftOut(input.profile, current?.profile, NEWER_FIELDS.profile),
+  contact: keepLeftOut(input.contact, current?.contact, NEWER_FIELDS.contact),
   preferences: input.preferences,
 });
 

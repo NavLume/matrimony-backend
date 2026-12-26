@@ -3,7 +3,7 @@
  * camelCase names are all generated from it, so a field cannot be added to one and forgotten
  * in another. Every name here is a fixed identifier written in code, never user input.
  */
-export type ColumnKind = 'text' | 'int' | 'date' | 'list' | 'siblings';
+export type ColumnKind = 'text' | 'int' | 'date' | 'list' | 'siblings' | 'relatives';
 
 export interface ColumnSpec {
   /** The field name in the API and in the review request's stored changes. */
@@ -55,10 +55,15 @@ export const PROFILE_COLUMNS: readonly ColumnSpec[] = [
   text('monthlyIncomeBandCode', 'monthly_income_band_code'),
   text('fatherName', 'father_name'),
   text('fatherOccupation', 'father_occupation'),
+  text('fatherEducation', 'father_education'),
+  text('fatherLifeStatus', 'father_life_status'),
   text('motherName', 'mother_name'),
   text('motherOccupation', 'mother_occupation'),
+  text('motherEducation', 'mother_education'),
+  text('motherLifeStatus', 'mother_life_status'),
   int('siblingCount', 'sibling_count'),
   { key: 'siblings', column: 'siblings', kind: 'siblings', required: true },
+  { key: 'relatives', column: 'relatives', kind: 'relatives', required: true },
   text('familyStatusCode', 'family_status_code'),
   text('religiousPracticeCode', 'religious_practice_code'),
   text('dietaryPreferenceCode', 'dietary_preference_code'),
@@ -77,7 +82,9 @@ export const CONTACT_COLUMNS: readonly ColumnSpec[] = [
   text('contactPhone', 'contact_phone_e164'),
   text('phone', 'phone_e164'),
   text('email', 'email'),
+  text('presentAddress', 'present_address'),
   text('permanentAddress', 'permanent_address'),
+  text('birthRegistrationNumber', 'birth_registration_no'),
 ];
 
 export const PREFERENCE_COLUMNS: readonly ColumnSpec[] = [
@@ -103,6 +110,10 @@ export const PREFERENCE_COLUMNS: readonly ColumnSpec[] = [
   list('relocationCodes', 'relocation_codes'),
 ];
 
+/** The columns that hold a list of objects as JSON. */
+export const isJsonColumn = (spec: ColumnSpec) =>
+  spec.kind === 'siblings' || spec.kind === 'relatives';
+
 /** The value to store for a field the client left out: an empty list or nothing. */
 export const emptyValue = (spec: ColumnSpec): null | never[] =>
-  spec.kind === 'list' || spec.kind === 'siblings' ? [] : null;
+  spec.kind === 'list' || isJsonColumn(spec) ? [] : null;

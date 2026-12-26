@@ -9,14 +9,16 @@ import type { VisibilityChoice } from './visibility.js';
  * The three matches on "My matches" (WP10, owner decisions of 6 December 2026, changed 7 December 2026). Behind
  * the agency setting `trial.enabled`, on unless the admin turns it off.
  *
- * - A member who gave their partner preferences and whose identity is verified sees three real profiles, with a clear
- *   photo and the same generic facts as a public "Meet our members" card (age band, profession, district, religion,
+ * - A member who sent their biodata with the partner preferences sees three real profiles, before any payment or
+ *   identity check (owner, 26 December 2026), with a photo and the same generic facts as a public "Meet our members" card (age band, profession, district, religion,
  *   country, education, a few words of what the person looks for). No name, member code or contact.
  * - The cards stay after the member pays; the profiles the adviser releases are shown beside them.
  * - Below them a row of further fits is shown locked: the same facts, the photo heavily blurred, never clickable.
  * - The system picks the three at once from the member's preferences (verified people first); the adviser may swap
  *   any of them at any time, even after the member has seen them.
- * - A photo is clear (carrying the viewer's member code) unless its owner's adviser chose answer 4 (most private).
+ * - A photo is clear (carrying the viewer's member code) once the viewer's identity is verified, unless its owner's
+ *   adviser chose answer 4 (most private). Until then it is blurred: members are promised that only people whose
+ *   identity was checked see their photo.
  * - Every trial view is recorded (who saw whom, which day, clear or blurred).
  */
 export const TRIAL_SLOTS = [1, 2, 3] as const;

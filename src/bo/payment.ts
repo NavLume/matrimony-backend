@@ -172,6 +172,29 @@ export const officePaymentSchema = z
   .strict();
 export type OfficePaymentInput = z.output<typeof officePaymentSchema>;
 
+/**
+ * A payment staff received, new or from before the client was on the platform (owner, 26 December 2026). It answers an
+ * open ask (`requestId`) or names a new one; `total` sets or changes the total fee first. The receipt file is optional
+ * and follows as the payment's invoice. `submissionId` makes a repeated save harmless.
+ */
+export const RECEIVED_METHODS = ['cash', 'bank', 'bkash', 'bangla_qr', 'other'] as const;
+export const receivedPaymentSchema = z
+  .object({
+    submissionId: z.uuid(fail('invalid')),
+    requestId: z.uuid(fail('invalid')).optional(),
+    total: amount(1).optional(),
+    name: text(60).refine((value) => value === undefined || !/[\p{Cc}\p{Cs}]/u.test(value), {
+      message: 'invalid',
+    }),
+    amount: amount(1),
+    method: z.enum(RECEIVED_METHODS, fail('invalidOption')),
+    paidOn: z.iso.date(fail('invalid')).optional(),
+    note: text(300),
+  })
+  .strict()
+  .refine((value) => value.requestId || value.name, { path: ['name'], message: 'required' });
+export type ReceivedPaymentInput = z.output<typeof receivedPaymentSchema>;
+
 export const rejectClaimSchema = z
   .object({
     ...decisionVersion,
@@ -197,7 +220,7 @@ export interface PaymentClaim {
   id: string;
   requestId: string;
   status: 'pending' | 'confirmed' | 'rejected' | 'not_found';
-  method: ClaimInput['method'] | 'cash';
+  method: ClaimInput['method'];
   amount: number;
   paidOn: string;
   txnRef: string | null;
@@ -325,10 +348,10 @@ export type StaffPaymentLedger = PaymentLedger &
   };
 export type MemberPaymentLedger = PaymentLedger &
   AskLedger & {
-  requests: PaymentRequest[];
-  claims: PaymentClaim[];
-  receivingAccount: ReceivingAccount | null;
-};
+    requests: PaymentRequest[];
+    claims: PaymentClaim[];
+    receivingAccount: ReceivingAccount | null;
+  };
 
 /** A new amount for a recorded payment, with the reason it was changed. Admins only. */
 export const amountChangeSchema = z

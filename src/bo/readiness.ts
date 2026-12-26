@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 /**
  * Ready for matching (owner's guide, 4 December 2026; replaces the rule of 20 October 2026). Staff may release
- * candidates for a client only when both steps are done, in either order: the identity document is verified, and the
- * before-match fee is paid. The same two steps make the member "activated" in their journey. An admin can let a
+ * candidates for a client only when both steps are done, the before-match fee is paid, and then the
+ * identity is verified (owner, 26 December 2026; the ID used to come first). The same two steps make the member "activated" in their journey. An admin can let a
  * client through with a reason.
  */
 export interface MatchingReadiness {

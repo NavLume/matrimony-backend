@@ -73,8 +73,9 @@ export function journeyState(facts: JourneyStateFacts): JourneyState {
   const activated = facts.override || (identity === 'verified' && fee.status === 'paid');
   const missing: JourneyState['missing'] = [];
   if (!activated) {
-    if (identity !== 'verified') missing.push('identity');
+    // The first payment comes before the identity check (owner, 26 December 2026).
     if (fee.status !== 'paid') missing.push('fee');
+    if (identity !== 'verified') missing.push('identity');
   }
   if (!approved) missing.push('biodata');
   return {
@@ -102,9 +103,12 @@ export function journeyState(facts: JourneyStateFacts): JourneyState {
     },
     activated,
     trialEnabled: facts.trialEnabled,
-    // My matches shows the three cards once the preferences are given and the identity is verified; they stay after
-    // the fee is paid (owner, 7 December 2026).
-    trialOpen: facts.trialEnabled && identity === 'verified' && preferences === 'answered',
+    // My matches shows the three cards once the biodata is sent to the agency with the preferences given. The identity
+    // check comes later, after the first payment (owner, 26 December 2026); the cards stay after the fee is paid.
+    trialOpen:
+      facts.trialEnabled &&
+      preferences === 'answered' &&
+      (identity === 'verified' || approved || biodataAnswers.status === 'sent'),
     missing,
   };
 }

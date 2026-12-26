@@ -161,7 +161,8 @@ export class PrivacyRepository {
     );
     const verification = await many(
       `SELECT doc_type AS "document", status, checks, submitted_at AS "sentAt", decided_at AS "decidedAt",
-              decision_note AS "reason", file_removed_at AS "fileDeletedAt"
+              decision_note AS "reason", document_number AS "number",
+              CASE WHEN file_key IS NOT NULL THEN file_removed_at END AS "fileDeletedAt"
          FROM matrimony.profile_verifications WHERE agency_id = $1 AND profile_id = $2
         ORDER BY submitted_at`,
       A,

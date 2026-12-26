@@ -145,8 +145,14 @@ await test('the trial before activation on real PostgreSQL (WP10)', async (t) =>
     ).rows;
 
   await t.test(
-    'off when the admin switches it off, and before the identity check: nothing is picked',
+    'off when the admin switches it off, and before the biodata is sent: nothing is picked',
     async () => {
+      const status = (value: string) =>
+        operator.query('UPDATE matrimony.member_profiles SET status=$2 WHERE id=$1', [
+          client.id,
+          value,
+        ]);
+      await status('draft');
       assert.equal((await service.member(member)).trial.enabled, true, 'on by default');
       await switchTrial(false);
       assert.deepEqual((await service.member(member)).trial, {
@@ -157,10 +163,26 @@ await test('the trial before activation on real PostgreSQL (WP10)', async (t) =>
         more: null,
       });
       await switchTrial(true);
-      const unverified = (await service.member(member)).trial;
-      assert.equal(unverified.enabled, true);
-      assert.equal(unverified.open, false);
+      const draft = (await service.member(member)).trial;
+      assert.equal(draft.enabled, true);
+      assert.equal(draft.open, false);
       assert.equal((await picks()).length, 0);
+      await status('active');
+    },
+  );
+
+  await t.test(
+    'before the identity check the three cards show, with every photo blurred',
+    async () => {
+      const { trial } = await service.member(member);
+      assert.equal(trial.open, true);
+      assert.deepEqual(
+        trial.cards.map((card) => card.photo),
+        ['blurred', 'blurred', 'blurred'],
+      );
+      await operator.query('DELETE FROM matrimony.trial_views WHERE viewer_profile_id=$1', [
+        client.id,
+      ]);
     },
   );
 

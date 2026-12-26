@@ -294,13 +294,16 @@ await test('the scheduler does nothing before 2 am Bangladesh time and asks ever
   assert.ok(new Set<string>(calls).has('a') && new Set<string>(calls).has('b'));
 });
 
-await test('finding candidates needs only the identity check; the fee comes before releasing', async () => {
+await test('finding candidates needs the first payment or an identity checked earlier; releasing needs both', async () => {
   const client = record(clientMan);
   const unpaid = { agreementRecorded: true, feePaid: false, verified: true };
   await fake(client, [record(doctorWoman)], unpaid).service.generate(agent, client.id);
+  // The identity check comes after the first payment now (owner, 26 December 2026).
   const unverified = { agreementRecorded: true, feePaid: true, verified: false };
+  await fake(client, [record(doctorWoman)], unverified).service.generate(agent, client.id);
+  const neither = { agreementRecorded: true, feePaid: false, verified: false };
   await assert.rejects(
-    fake(client, [record(doctorWoman)], unverified).service.generate(agent, client.id),
+    fake(client, [record(doctorWoman)], neither).service.generate(agent, client.id),
     { code: 'MATCHING_NOT_READY' },
   );
 });

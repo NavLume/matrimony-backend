@@ -4,6 +4,7 @@ import {
   MAX_DOCUMENT_BYTES,
   approveInputSchema,
   checksInputSchema,
+  documentNumberInputSchema,
   documentTypeSchema,
   extraDocumentTypeSchema,
   rejectInputSchema,
@@ -42,6 +43,7 @@ export function registerVerificationController(
     VerificationService,
     | 'state'
     | 'submit'
+    | 'submitNumber'
     | 'addExtra'
     | 'extraFile'
     | 'withdraw'
@@ -143,6 +145,17 @@ export function registerVerificationController(
         req.id,
       );
     },
+  );
+  app.put(
+    '/api/v1/staff/clients/:profileId/verification/number',
+    { config: staffOnly },
+    async (req) =>
+      verification.submitNumber(
+        actor(req),
+        clientParams.parse(req.params).profileId,
+        documentNumberInputSchema.parse(req.body),
+        req.id,
+      ),
   );
   app.put(
     '/api/v1/staff/clients/:profileId/verification/extras',

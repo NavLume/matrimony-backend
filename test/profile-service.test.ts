@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { profileInputSchema } from '../src/bo/profile.js';
+import { NEWER_FIELDS, profileInputSchema } from '../src/bo/profile.js';
 import {
   CONTACT_COLUMNS,
   PREFERENCE_COLUMNS,
@@ -395,7 +395,14 @@ await test('each member sees only their own profile, and agencies are kept apart
 await test('a request without the siblings or the contact number keeps the saved ones, and an empty one clears them', async () => {
   const { service, member } = setup();
   const siblings = [
-    { name: 'Rafi', kind: 'brother', occupation: 'Banker', maritalStatus: 'married' },
+    {
+      name: 'Rafi',
+      kind: 'brother',
+      occupation: 'Banker',
+      maritalStatus: 'married',
+      seniority: 'elder',
+      education: 'MBA',
+    },
     { name: ' ', kind: null, occupation: '', maritalStatus: null },
   ];
   const first = await service.save(
@@ -425,11 +432,85 @@ await test('a request without the siblings or the contact number keeps the saved
   assert.equal(cleared.profile?.data.contact.contactPhone, null);
 });
 
+await test('relatives and the other answers of a paper biodata are optional, kept when left out and cleared when empty', async () => {
+  const { service, member } = setup();
+  const uncle = {
+    relation: 'paternal_uncle',
+    name: 'Karim',
+    occupation: 'Banker',
+    deceased: true,
+    count: null,
+  };
+  const aunts = {
+    relation: 'maternal_aunt',
+    name: null,
+    occupation: null,
+    deceased: false,
+    count: 6,
+  };
+  const family = {
+    fatherEducation: 'BSc',
+    fatherLifeStatus: 'deceased',
+    motherEducation: 'LLB',
+    motherLifeStatus: 'living',
+  };
+  const contact = {
+    presentAddress: 'Flat 1, Road 2',
+    birthRegistrationNumber: '20011234567890123',
+  };
+  const first = await service.save(
+    member,
+    parse({
+      profile: {
+        fullName: 'A',
+        ...family,
+        // A row with only a relation says nothing and is dropped.
+        relatives: [uncle, { relation: 'maternal_aunt', count: 6 }, { relation: 'other' }],
+      },
+      contact,
+    }),
+  );
+  assert.deepEqual(first.profile?.data.profile.relatives, [uncle, aunts]);
+
+  const older = await service.save(
+    member,
+    parse({ version: first.profile?.version, profile: { fullName: 'B' } }),
+  );
+  const kept = older.profile!.data;
+  assert.deepEqual(kept.profile.relatives, [uncle, aunts]);
+  for (const [key, value] of Object.entries(family))
+    assert.equal((kept.profile as Record<string, unknown>)[key], value, key);
+  for (const [key, value] of Object.entries(contact))
+    assert.equal((kept.contact as Record<string, unknown>)[key], value, key);
+
+  const cleared = await service.save(
+    member,
+    parse({
+      version: older.profile?.version,
+      profile: { fullName: 'B', relatives: [], fatherEducation: '', motherLifeStatus: null },
+      contact: { presentAddress: '', birthRegistrationNumber: null },
+    }),
+  );
+  assert.deepEqual(cleared.profile?.data.profile.relatives, []);
+  assert.equal(cleared.profile?.data.profile.fatherEducation, null);
+  assert.equal(cleared.profile?.data.profile.motherLifeStatus, null);
+  assert.equal(cleared.profile?.data.profile.motherEducation, 'LLB');
+  assert.equal(cleared.profile?.data.contact.presentAddress, null);
+  assert.equal(cleared.profile?.data.contact.birthRegistrationNumber, null);
+
+  for (const wrong of [
+    { relatives: [{ relation: 'neighbour', name: 'X' }] },
+    { relatives: Array.from({ length: 61 }, () => ({ name: 'X' })) },
+    { fatherLifeStatus: 'unknown' },
+  ])
+    assert.throws(() => parse({ profile: { fullName: 'A', ...wrong } }));
+});
+
 await test('the validation schema and the database column list describe exactly the same fields', () => {
-  // These two are left out when a request leaves them out, so they are named here.
+  // The newer ones are left out when a request leaves them out, so they are named here.
   const parsed = parse({
-    profile: { fullName: 'A', siblings: [] },
-    contact: { contactPhone: null },
+    profile: { fullName: 'A', ...NEWER_FIELDS.profile },
+    contact: NEWER_FIELDS.contact,
   });
   const keys = (specs: readonly { key: string }[]) => specs.map((s) => s.key).sort();
   assert.deepEqual(Object.keys(parsed.profile).sort(), keys(PROFILE_COLUMNS));

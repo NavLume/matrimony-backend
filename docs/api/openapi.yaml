@@ -751,6 +751,37 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/VerificationState' }
 
+  /api/v1/staff/clients/{profileId}/verification/number:
+    put:
+      tags: [Verification]
+      summary: Record a client's NID or birth certificate number, without a file (staff)
+      description: |
+        The number waits for a decision like a document, is read by the agency only, and is kept once approved. Bengali
+        digits, spaces and hyphens are accepted. An NID number has 10, 13 or 17 digits, a birth certificate number 10 to
+        20. 400 field code `invalid`; 409 `VERIFICATION_PENDING`, `ALREADY_VERIFIED` or `PROFILE_CLOSED`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [docType, number]
+              properties:
+                docType: { type: string, enum: [nid, birth_certificate] }
+                number: { type: string, maxLength: 40 }
+      responses:
+        '200':
+          description: The state, with the request waiting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationState' }
+        '404': { $ref: '#/components/responses/TenantNotFound' }
+
   /api/v1/staff/clients/{profileId}/verification/document:
     get:
       tags: [Verification]
@@ -2208,6 +2239,54 @@ paths:
             application/json: { schema: { $ref: '#/components/schemas/PaymentClaimDecision' } }
         '404': { description: No accessible claim. }
         '409': { description: Claim already decided, proof changed or request closed. }
+
+  /api/v1/staff/clients/{profileId}/received-payments:
+    post:
+      tags: [Payments]
+      summary: Write down a payment staff received, in one form
+      description: |
+        For the client's agent or an admin, for any client. The payment is confirmed in the same action with a
+        numbered receipt, whatever way it was paid; a receipt file is optional and is sent afterwards as the payment's
+        invoice. With `requestId` it pays that open ask (the amount must match, 409 `CLAIM_AMOUNT_MISMATCH`); without
+        one, `name` is required and a new ask of that amount is made and paid without asking the client. `total` sets
+        the total fee first. `paidOn` defaults to today in Dhaka and may not be in the future. `note` is for the
+        office only. The same `submissionId` again returns the payment already made. 409 `TOTAL_FEE_NOT_SET`,
+        `TOTAL_BELOW_PAID`, `TOTAL_BELOW_ASKED`, `ASK_OVER_REMAINING`, `PAYMENT_ASK_LIMIT`, `CLAIM_PENDING`,
+        `CLAIM_REQUEST_CLOSED`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [submissionId, amount, method]
+              properties:
+                submissionId: { type: string, format: uuid }
+                requestId: { type: string, format: uuid }
+                total: { type: integer, minimum: 1, maximum: 100000000 }
+                name: { type: string, maxLength: 60 }
+                amount: { type: integer, minimum: 1, maximum: 100000000 }
+                method: { type: string, enum: [cash, bank, bkash, bangla_qr, other] }
+                paidOn: { type: string, format: date }
+                note: { type: string, maxLength: 300 }
+      responses:
+        '200':
+          description: The payment and the client's ledger.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [paymentId, ledger]
+                properties:
+                  paymentId: { type: string, format: uuid }
+                  ledger: { $ref: '#/components/schemas/PaymentLedger' }
+        '404': { description: No accessible client or request. }
+        '409': { description: See the description. }
 
   /api/v1/staff/clients/{profileId}/payment-requests/{requestId}/office-payment:
     post:
@@ -11209,7 +11288,8 @@ components:
           anyOf:
             - type: object
               additionalProperties: false
-              required: [id, docType, status, submittedAt, decidedAt, note, hasFile, extras]
+              required:
+                [id, docType, status, submittedAt, decidedAt, note, hasFile, documentNumber, extras]
               properties:
                 id: { type: string, format: uuid }
                 docType: { $ref: '#/components/schemas/DocumentType' }
@@ -11218,6 +11298,11 @@ components:
                 decidedAt: { type: [string, 'null'], format: date-time }
                 note: { type: [string, 'null'] }
                 hasFile: { type: boolean }
+                documentNumber:
+                  {
+                    type: [string, 'null'],
+                    description: The NID or birth certificate number staff recorded instead of a file. Staff only; always null for the member.,
+                  }
                 extras:
                   type: array
                   description: Other documents sent with it, oldest first. Their files go with the main one.
@@ -12176,7 +12261,7 @@ components:
         trialOpen:
           {
             type: boolean,
-            description: 'The trial is on, the identity is verified and the search is not activated yet.',
+            description: 'The trial is on and the biodata was sent to the agency with the preferences given. No identity check or payment is needed.',
           }
         missing:
           type: array
@@ -13173,7 +13258,7 @@ components:
         open:
           {
             type: boolean,
-            description: 'Enabled, identity verified and partner preferences given. Stays open after the fee is paid.',
+            description: 'Enabled, and the biodata sent with the partner preferences given. Stays open after the fee is paid. Photos are blurred until the member is verified.',
           }
         cards: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/TrialCard' } }
         locked: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/LockedCard' } }
@@ -15503,8 +15588,12 @@ components:
           { anyOf: [{ $ref: '#/components/schemas/IncomeBand' }, { type: 'null' }] }
         fatherName: { type: [string, 'null'], maxLength: 100 }
         fatherOccupation: { type: [string, 'null'], maxLength: 100 }
+        fatherEducation: { type: [string, 'null'], maxLength: 150 }
+        fatherLifeStatus: { anyOf: [{ $ref: '#/components/schemas/LifeStatus' }, { type: 'null' }] }
         motherName: { type: [string, 'null'], maxLength: 100 }
         motherOccupation: { type: [string, 'null'], maxLength: 100 }
+        motherEducation: { type: [string, 'null'], maxLength: 150 }
+        motherLifeStatus: { anyOf: [{ $ref: '#/components/schemas/LifeStatus' }, { type: 'null' }] }
         siblingCount: { type: [integer, 'null'], minimum: 0, maximum: 30 }
         siblings:
           description: |
@@ -15514,6 +15603,15 @@ components:
           type: array
           maxItems: 20
           items: { $ref: '#/components/schemas/Sibling' }
+        relatives:
+          description: |
+            Grandparents, uncles, aunts and other relatives. Another family reads them, names included, in
+            `details.relatives` of a match. An entry that says nothing beyond the relation is dropped. Left out
+            of a request, the saved ones are kept, like every field added since (the parents' education and life
+            status, the present address, the birth registration number); an empty list clears them.
+          type: array
+          maxItems: 60
+          items: { $ref: '#/components/schemas/Relative' }
         familyStatusCode:
           { anyOf: [{ $ref: '#/components/schemas/FamilyStatus' }, { type: 'null' }] }
         religiousPracticeCode:
@@ -15537,11 +15635,56 @@ components:
         kind: { type: [string, 'null'], enum: [brother, sister, null] }
         occupation: { type: [string, 'null'], maxLength: 100 }
         maritalStatus: { type: [string, 'null'], enum: [married, unmarried, null] }
+        seniority:
+          {
+            type: [string, 'null'],
+            enum: [elder, younger, null],
+            description: Older or younger than the person the biodata is about.,
+          }
+        education: { type: [string, 'null'], maxLength: 150 }
+
+    LifeStatus:
+      type: string
+      enum: [living, deceased]
+    RelativeRelation:
+      type: string
+      enum:
+        [
+          paternal_grandfather,
+          paternal_grandmother,
+          maternal_grandfather,
+          maternal_grandmother,
+          paternal_uncle,
+          paternal_uncle_wife,
+          paternal_aunt,
+          paternal_aunt_husband,
+          maternal_uncle,
+          maternal_uncle_wife,
+          maternal_aunt,
+          maternal_aunt_husband,
+          sibling_spouse,
+          other,
+        ]
+    Relative:
+      type: object
+      additionalProperties: false
+      properties:
+        relation: { anyOf: [{ $ref: '#/components/schemas/RelativeRelation' }, { type: 'null' }] }
+        name: { type: [string, 'null'], maxLength: 100 }
+        occupation: { type: [string, 'null'], maxLength: 150 }
+        deceased: { type: boolean, description: false when omitted. }
+        count:
+          {
+            type: [integer, 'null'],
+            minimum: 1,
+            maximum: 30,
+            description: 'How many, for relatives not named one by one.',
+          }
 
     ContactDetails:
       type: object
       additionalProperties: false
-      description: Private contact details. Never shown to other members.
+      description: Private contact details. Another family reads some of them only once connected and shared (see `ProfileDetail.contact`).
       properties:
         contactName: { type: [string, 'null'], maxLength: 100 }
         contactRelationship: { type: [string, 'null'], maxLength: 50 }
@@ -15558,7 +15701,16 @@ components:
             description: 'E.164, for example +8801712345678.',
           }
         email: { type: [string, 'null'], format: email, maxLength: 200 }
-        permanentAddress: { type: [string, 'null'], maxLength: 300 }
+        presentAddress:
+          {
+            type: [string, 'null'],
+            maxLength: 300,
+            description: Shown to another family with the shared contact details.,
+          }
+        permanentAddress:
+          { type: [string, 'null'], maxLength: 300, description: For the agency only. }
+        birthRegistrationNumber:
+          { type: [string, 'null'], maxLength: 30, description: For the agency only. }
 
     PartnerPreferences:
       type: object
@@ -16687,13 +16839,14 @@ components:
           anyOf:
             - type: object
               additionalProperties: false
-              required: [name, relationship, phone, email]
-              description: What the other person chose to share. Never an address.
+              required: [name, relationship, phone, email, presentAddress]
+              description: What the other person chose to share. Never the permanent address or the birth registration number.
               properties:
                 name: { type: [string, 'null'] }
                 relationship: { type: [string, 'null'] }
                 phone: { type: [string, 'null'] }
                 email: { type: [string, 'null'] }
+                presentAddress: { type: [string, 'null'] }
             - { type: 'null' }
         visibleFields: { type: array, items: { $ref: '#/components/schemas/VisibleField' } }
         details:
@@ -16708,6 +16861,7 @@ components:
                   bloodGroup,
                   sectCode,
                   countryCode,
+                  nationalityCode,
                   currentCity,
                   institutionName,
                   fieldOfStudy,
@@ -16716,10 +16870,15 @@ components:
                   employerName,
                   fatherName,
                   fatherOccupation,
+                  fatherEducation,
+                  fatherLifeStatus,
                   motherName,
                   motherOccupation,
+                  motherEducation,
+                  motherLifeStatus,
                   siblingCount,
                   siblings,
+                  relatives,
                   religiousPracticeCode,
                   dietaryPreferenceCode,
                   smokingCode,
@@ -16733,6 +16892,7 @@ components:
                 bloodGroup: { type: [string, 'null'] }
                 sectCode: { type: [string, 'null'] }
                 countryCode: { type: [string, 'null'] }
+                nationalityCode: { type: [string, 'null'] }
                 currentCity: { type: [string, 'null'] }
                 institutionName: { type: [string, 'null'] }
                 fieldOfStudy: { type: [string, 'null'] }
@@ -16741,8 +16901,14 @@ components:
                 employerName: { type: [string, 'null'] }
                 fatherName: { type: [string, 'null'] }
                 fatherOccupation: { type: [string, 'null'] }
+                fatherEducation: { type: [string, 'null'] }
+                fatherLifeStatus:
+                  { anyOf: [{ $ref: '#/components/schemas/LifeStatus' }, { type: 'null' }] }
                 motherName: { type: [string, 'null'] }
                 motherOccupation: { type: [string, 'null'] }
+                motherEducation: { type: [string, 'null'] }
+                motherLifeStatus:
+                  { anyOf: [{ $ref: '#/components/schemas/LifeStatus' }, { type: 'null' }] }
                 siblingCount: { type: [integer, 'null'] }
                 siblings:
                   type: array
@@ -16750,11 +16916,17 @@ components:
                   items:
                     type: object
                     additionalProperties: false
-                    required: [kind, occupation, maritalStatus]
+                    required: [kind, occupation, maritalStatus, seniority, education]
                     properties:
                       kind: { type: [string, 'null'], enum: [brother, sister, null] }
                       occupation: { type: [string, 'null'] }
                       maritalStatus: { type: [string, 'null'], enum: [married, unmarried, null] }
+                      seniority: { type: [string, 'null'], enum: [elder, younger, null] }
+                      education: { type: [string, 'null'] }
+                relatives:
+                  type: array
+                  description: Grandparents, uncles, aunts and other relatives, with their names.
+                  items: { $ref: '#/components/schemas/Relative' }
                 religiousPracticeCode: { type: [string, 'null'] }
                 dietaryPreferenceCode: { type: [string, 'null'] }
                 smokingCode: { type: [string, 'null'] }
@@ -17240,7 +17412,7 @@ components:
         step: { $ref: '#/components/schemas/ClientStep' }
     ClientStepName:
       type: string
-      enum: [biodata, identity, payment, matching, proposals, meeting, matched, paused, closed]
+      enum: [biodata, payment, identity, matching, proposals, meeting, matched, paused, closed]
     ClientStepAction:
       type: string
       enum:

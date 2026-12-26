@@ -21,7 +21,8 @@ export interface VerificationProfile {
 
 export interface StoredRequest {
   row: VerificationRequest;
-  fileKey: string;
+  /** Null when the request is only a number. */
+  fileKey: string | null;
   profileId: string;
   submittedBy: string;
   fileRemoved: boolean;
@@ -57,7 +58,7 @@ const profileOf = (row: Row | undefined): VerificationProfile | null =>
     : null;
 
 const REQUEST_COLUMNS = `id, profile_id, doc_type, file_key, status, submitted_by, submitted_at,
-       decided_at, decision_note, file_removed_at`;
+       decided_at, decision_note, file_removed_at, document_number`;
 
 const requestOf = (row: Row): StoredRequest => ({
   row: {
@@ -68,10 +69,11 @@ const requestOf = (row: Row): StoredRequest => ({
     decidedAt: row.decided_at ? (row.decided_at as Date).toISOString() : null,
     note: (row.decision_note as string | null) ?? null,
     // The file goes at the decision, a moment after the row changes, so a decided request has none.
-    hasFile: row.status === 'pending' && row.file_removed_at === null,
+    hasFile: row.status === 'pending' && row.file_key !== null && row.file_removed_at === null,
+    documentNumber: (row.document_number as string | null) ?? null,
     extras: [],
   },
-  fileKey: row.file_key as string,
+  fileKey: (row.file_key as string | null) ?? null,
   profileId: row.profile_id as string,
   submittedBy: row.submitted_by as string,
   fileRemoved: row.file_removed_at !== null,
@@ -227,6 +229,33 @@ export class VerificationRepository {
     );
   }
 
+  /** A request that is only a number. There is no file, so it counts as already removed. */
+  async insertNumber(
+    tx: Transaction,
+    agencyId: string,
+    request: {
+      id: string;
+      profileId: string;
+      docType: DocumentType;
+      number: string;
+      submittedBy: string;
+    },
+  ): Promise<void> {
+    await tx.query(
+      `INSERT INTO matrimony.profile_verifications
+         (agency_id, id, profile_id, doc_type, document_number, submitted_by, file_removed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now())`,
+      [
+        agencyId,
+        request.id,
+        request.profileId,
+        request.docType,
+        request.number,
+        request.submittedBy,
+      ],
+    );
+  }
+
   /** The type of the stored file, to send it with the right header. */
   async mimeOf(tx: Transaction, agencyId: string, id: string): Promise<DocumentMime | null> {
     const result = await tx.query(
@@ -236,7 +265,7 @@ export class VerificationRepository {
     return (result.rows[0]?.file_mime as DocumentMime | undefined) ?? null;
   }
 
-  /** Decides a waiting request. False when it was not waiting any more. */
+  /** Decides a waiting request. False when it was not waiting any more. A number is kept only when approved. */
   async decide(
     tx: Transaction,
     agencyId: string,
@@ -247,7 +276,8 @@ export class VerificationRepository {
   ): Promise<boolean> {
     const result = await tx.query(
       `UPDATE matrimony.profile_verifications
-          SET status = $3, decided_by = $4, decided_at = now(), decision_note = $5
+          SET status = $3, decided_by = $4, decided_at = now(), decision_note = $5,
+              document_number = CASE WHEN $3 = 'approved' THEN document_number END
         WHERE agency_id = $1 AND id = $2 AND status = 'pending'
 `,
       [agencyId, id, status, deciderId, note],

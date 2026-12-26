@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import type { WorkflowEvent } from '../src/bo/event.js';
-import { rejectInputSchema } from '../src/bo/verification.js';
+import { documentNumberInputSchema, rejectInputSchema } from '../src/bo/verification.js';
 import type {
   StoredExtra,
   StoredRequest,
@@ -111,12 +111,36 @@ function setup(profile: Partial<VerificationProfile> = {}) {
           decidedAt: null,
           note: null,
           hasFile: true,
+          documentNumber: null,
           extras: [],
         },
         fileKey: r.key,
         profileId: CLIENT,
         submittedBy: r.submittedBy,
         fileRemoved: false,
+        extraKeys: [],
+      });
+    },
+    insertNumber: async (
+      _a: string,
+      r: { id: string; docType: never; number: string; submittedBy: string },
+    ) => {
+      state.requests.push({
+        row: {
+          id: r.id,
+          docType: r.docType,
+          status: 'pending',
+          submittedAt: '2026-10-20T10:00:00.000Z',
+          decidedAt: null,
+          note: null,
+          hasFile: false,
+          documentNumber: r.number,
+          extras: [],
+        },
+        fileKey: null,
+        profileId: CLIENT,
+        submittedBy: r.submittedBy,
+        fileRemoved: true,
         extraKeys: [],
       });
     },
@@ -491,4 +515,51 @@ await test('extra documents: staff open them, and they are deleted with the requ
     state.request?.extras.map((x) => x.hasFile),
     [false],
   );
+});
+
+await test('staff may record a number with no file; only staff read it and it waits for a decision', async () => {
+  const { service, state, files } = setup();
+  const number = documentNumberInputSchema.parse({ docType: 'nid', number: '১২৩ 456-7890' });
+  assert.equal(number.number, '1234567890');
+  await assert.rejects(
+    () => service.submitNumber(actor('member', MEMBER), CLIENT, number, 'r'),
+    code(403, 'ROLE_FORBIDDEN'),
+  );
+  await assert.rejects(
+    () => service.submitNumber(actor('agent', KAMAL), CLIENT, number, 'r'),
+    code(404, 'PROFILE_NOT_FOUND'),
+  );
+  const sent = await service.submitNumber(actor('agent', SALMA), CLIENT, number, 'r');
+  assert.equal(sent.request?.documentNumber, '1234567890');
+  assert.equal(sent.request?.hasFile, false);
+  assert.equal(sent.verified, null, 'a number alone gives no mark');
+  assert.deepEqual(state.told, ['reviewers']);
+  const own = await service.state(actor('member', MEMBER), { kind: 'own' });
+  assert.equal(own.request?.status, 'pending');
+  assert.equal(own.request?.documentNumber, null);
+  await assert.rejects(
+    () => service.file(actor('admin', ADMIN), CLIENT, 'r'),
+    code(404, 'VERIFICATION_NOT_FOUND'),
+  );
+  await assert.rejects(
+    () => service.submitNumber(actor('agent', SALMA), CLIENT, number, 'r'),
+    code(409, 'VERIFICATION_PENDING'),
+  );
+  await assert.rejects(
+    () => service.approve(actor('agent', SALMA), CLIENT, [], 'r'),
+    code(409, 'REVIEW_OWN_SUBMISSION'),
+  );
+  assert.ok((await service.approve(actor('admin', ADMIN), CLIENT, [], 'r')).verified);
+  assert.equal(files.size, 0);
+});
+
+await test('a number has the length its document has', () => {
+  const ok = (docType: string, number: string) =>
+    documentNumberInputSchema.safeParse({ docType, number }).success;
+  for (const length of [10, 13, 17]) assert.ok(ok('nid', '1'.repeat(length)));
+  for (const length of [9, 11, 18]) assert.ok(!ok('nid', '1'.repeat(length)));
+  assert.ok(ok('birth_certificate', '1'.repeat(17)));
+  assert.ok(!ok('birth_certificate', '123'));
+  assert.ok(!ok('nid', '12345abcde'));
+  assert.ok(!ok('passport', '1234567890'));
 });

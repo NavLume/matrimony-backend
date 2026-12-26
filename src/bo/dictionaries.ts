@@ -69,6 +69,27 @@ export const INCOME_BANDS = [
 ] as const;
 
 /** Lowest to highest. */
+/** Whether a parent is alive. */
+export const LIFE_STATUSES = ['living', 'deceased'] as const;
+
+/** How a relative stands to the person the biodata is about (owner, 26 December 2026). */
+export const RELATIVE_RELATIONS = [
+  'paternal_grandfather',
+  'paternal_grandmother',
+  'maternal_grandfather',
+  'maternal_grandmother',
+  'paternal_uncle',
+  'paternal_uncle_wife',
+  'paternal_aunt',
+  'paternal_aunt_husband',
+  'maternal_uncle',
+  'maternal_uncle_wife',
+  'maternal_aunt',
+  'maternal_aunt_husband',
+  'sibling_spouse',
+  'other',
+] as const;
+
 export const FAMILY_STATUSES = [
   'lower',
   'lower_middle',

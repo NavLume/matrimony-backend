@@ -629,7 +629,7 @@ await test('the platform panel on real PostgreSQL', async (t) => {
       `INSERT INTO matrimony.agencies(id,slug,hostname,name) VALUES ($1,$2,$3,'Agency seven')`,
       [seven, `seven-${tag}`, `seven-${tag}.localhost`],
     );
-    const first = await client(seven, 100, null, false, false); // in the search, ID not checked yet
+    const first = await client(seven, 100, null, false, false); // in the search, first payment not asked yet
     const second = await client(seven, 100, null); // matched, no after-match fee
     const third = await client(seven, 100, null, false, false);
     const set = (sql: string, params: unknown[]) =>
@@ -641,7 +641,7 @@ await test('the platform panel on real PostgreSQL', async (t) => {
     const team = await service.staff(seven);
     const person = (id: string) => team.staff.find((item) => item.id === id)!;
     assert.deepEqual(person(first.agent).steps, [
-      { step: 'identity', total: 1, waiting: 1 },
+      { step: 'payment', total: 1, waiting: 1 },
       { step: 'matched', total: 1, waiting: 0 },
     ]);
     assert.equal(person(first.agent).clients, 2);
@@ -657,14 +657,14 @@ await test('the platform panel on real PostgreSQL', async (t) => {
       return found.items.map((item) => [item.id, item.agent?.id ?? null, item.step.step]).sort();
     };
     const rows = {
-      first: [first.profile, first.agent, 'identity'],
+      first: [first.profile, first.agent, 'payment'],
       second: [second.profile, first.agent, 'matched'],
       third: [third.profile, null, 'paused'],
     };
     assert.deepEqual(await list(), [rows.first, rows.second, rows.third].sort());
     assert.deepEqual(await list({ agent: first.agent }), [rows.first, rows.second].sort());
     assert.deepEqual(await list({ agent: 'none' }), [rows.third]);
-    assert.deepEqual(await list({ step: 'identity' }), [rows.first]);
+    assert.deepEqual(await list({ step: 'payment' }), [rows.first]);
     // The agency's turn to act, as many as its team's counts say.
     assert.deepEqual(await list({ filter: 'waiting' }), [rows.first]);
     assert.deepEqual(await list({ filter: 'waiting', step: 'matched' }), []);

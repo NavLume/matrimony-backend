@@ -1,12 +1,12 @@
 // Where a client stands on the path to a match, and whose move it is, for the staff side
 // (owner request, 12 December 2026: an agent must see at a glance what each client needs).
-// It follows the member's own path (biodata, identity, payment, then matching) and uses the
+// It follows the member's own path (biodata, payment, identity, then matching; owner, 26 December 2026) and uses the
 // same activation rule as the member's journey (`service/journey-state.ts`).
 
 export const CLIENT_STEPS = [
   'biodata',
-  'identity',
   'payment',
+  'identity',
   'matching',
   'proposals',
   'meeting',
@@ -106,17 +106,17 @@ export function clientStep(f: ClientStepFacts): ClientStep {
   // The same activation rule as the member's journey: verified and the first fee paid, or let through.
   const feePaid = f.beforeMatch !== null && f.paidBefore >= f.beforeMatch;
   if (!f.override && !(f.verified && feePaid)) {
-    // 2. Identity.
-    if (!f.verified) {
-      if (f.verificationPending) return at('identity', 'you', 'check_id');
-      return f.assisted
-        ? at('identity', 'you', 'send_id')
-        : at('identity', 'client', 'client_sends_id');
+    // 2. Payment.
+    if (!feePaid) {
+      if (f.beforeMatch === null) return at('payment', 'you', 'set_fee');
+      if (f.claimPending) return at('payment', 'you', 'confirm_payment');
+      return at('payment', f.assisted ? 'you' : 'client', 'client_pays');
     }
-    // 3. Payment.
-    if (f.beforeMatch === null) return at('payment', 'you', 'set_fee');
-    if (f.claimPending) return at('payment', 'you', 'confirm_payment');
-    return at('payment', f.assisted ? 'you' : 'client', 'client_pays');
+    // 3. Identity, asked for only after the first payment.
+    if (f.verificationPending) return at('identity', 'you', 'check_id');
+    return f.assisted
+      ? at('identity', 'you', 'send_id')
+      : at('identity', 'client', 'client_sends_id');
   }
 
   // A proposal another family sent waits for this agent before the client may see it. It comes first, even when the

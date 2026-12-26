@@ -19,7 +19,7 @@ export const matchPageResponse = (page: MatchPage) => ({
   canSearchByCode: page.canSearchByCode,
 });
 
-/** The full view of one profile. The contact is only what the other person shared, never an address. */
+/** The full view of one profile. The contact is only what the other person shared, never the permanent address or an ID number. */
 export const profileDetailResponse = (detail: ProfileDetail) => ({
   profile: matchItemResponse(detail.profile),
   connection: detail.connection && {
@@ -36,6 +36,7 @@ export const profileDetailResponse = (detail: ProfileDetail) => ({
     relationship: detail.contact.relationship,
     phone: detail.contact.phone,
     email: detail.contact.email,
+    presentAddress: detail.contact.presentAddress,
   },
   visibleFields: detail.visibleFields,
   details: detail.details,

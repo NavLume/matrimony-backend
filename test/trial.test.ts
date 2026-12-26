@@ -275,14 +275,14 @@ function world(options: { facts?: JourneyStateFacts; pool?: TrialPoolEntry[] } =
 const rejects = (status: number, code: string) => (error: unknown) =>
   error instanceof AppError && error.status === status && error.code === code;
 
-await test('a member sees nothing while the trial is off, before verification, or before preferences', async () => {
+await test('a member sees nothing while the trial is off, before the biodata is sent, or before preferences', async () => {
   const off = world({ facts: facts({ trialEnabled: false }) });
   assert.deepEqual(await off.service.member(member), {
     trial: { enabled: false, open: false, cards: [], locked: [], more: null },
     lockedPhotoKeys: [],
   });
-  const unverified = world({ facts: facts({ verified: false }) });
-  assert.deepEqual((await unverified.service.member(member)).trial, {
+  const draft = world({ facts: facts({ verified: false, profileStatus: 'draft' }) });
+  assert.deepEqual((await draft.service.member(member)).trial, {
     enabled: true,
     open: false,
     cards: [],
@@ -293,6 +293,14 @@ await test('a member sees nothing while the trial is off, before verification, o
   assert.equal((await noPreferences.service.member(member)).trial.open, false);
   assert.equal(noPreferences.picks.size, 0, 'nothing is picked for a member who cannot see it');
   await assert.rejects(off.service.member(admin), rejects(403, 'FORBIDDEN'));
+});
+
+await test('the cards open before the identity check, with every photo blurred until then', async () => {
+  const { service } = world({ facts: facts({ verified: false, profileStatus: 'pending_review' }) });
+  const { trial } = await service.member(member);
+  assert.equal(trial.cards.length, 3);
+  assert.ok(trial.cards.every((card) => card.photo !== 'clear'));
+  assert.ok(trial.cards.some((card) => card.photo === 'blurred'));
 });
 
 await test('the cards stay once the fee is paid', async () => {

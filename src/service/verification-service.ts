@@ -7,6 +7,7 @@ import {
   MAX_DOCUMENT_BYTES,
   MEMBER_DOCUMENT_TYPES,
   type DocumentMime,
+  type DocumentNumberInput,
   type DocumentType,
   type ExtraDocumentType,
   type VerificationCheck,
@@ -83,20 +84,15 @@ export class VerificationService {
     if (!mime) throw new AppError(422, 'DOCUMENT_INVALID');
     const id = this.newId();
     // Checked first, so a file is not stored for a profile that cannot take it.
-    const profile = await this.db.inTransaction(actor.agencyId, async (unit) => {
-      const found = await this.profileOf(unit, actor, target);
-      if (found.status === 'closed') throw new AppError(409, 'PROFILE_CLOSED');
-      if (found.verifiedAt) throw new AppError(409, 'ALREADY_VERIFIED');
-      if ((await unit.latest(actor.agencyId, found.id))?.row.status === 'pending')
-        throw new AppError(409, 'VERIFICATION_PENDING');
-      return found;
-    });
+    const profile = await this.db.inTransaction(actor.agencyId, (unit) =>
+      this.openProfile(unit, actor, target),
+    );
     const key = `${actor.agencyId}/${profile.id}/verification-${id}.${DOCUMENT_EXTENSION[mime]}`;
     await this.storage.put(key, bytes, mime);
     try {
-      return await this.db.inTransaction(actor.agencyId, async (unit) => {
-        try {
-          await unit.insert(actor.agencyId, {
+      return await this.db.inTransaction(actor.agencyId, (unit) =>
+        this.request(unit, actor, profile, id, correlationId, () =>
+          unit.insert(actor.agencyId, {
             id,
             profileId: profile.id,
             docType,
@@ -104,21 +100,75 @@ export class VerificationService {
             mime,
             size: bytes.length,
             submittedBy: actor.accountId,
-          });
-        } catch (error) {
-          // The index that allows one waiting request: someone sent one at the same moment.
-          if ((error as { code?: string }).code === '23505')
-            throw new AppError(409, 'VERIFICATION_PENDING');
-          throw error;
-        }
-        await unit.tellReviewers(actor.agencyId, profile.id, actor.accountId);
-        await unit.appendEvent(this.event('verification.submitted', actor, id, correlationId));
-        return this.read(unit, actor, profile);
-      });
+          }),
+        ),
+      );
     } catch (error) {
       await this.removeFile(key);
       throw error;
     }
+  }
+
+  /**
+   * Staff record the number of the client's NID or birth certificate, with no file (owner, 26 December 2026). It waits
+   * for a decision like a document.
+   */
+  async submitNumber(
+    actor: ProfileActor,
+    profileId: string,
+    input: DocumentNumberInput,
+    correlationId: string,
+  ): Promise<VerificationState> {
+    if (actor.role === 'member') throw new AppError(403, 'ROLE_FORBIDDEN');
+    const id = this.newId();
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      const profile = await this.openProfile(unit, actor, { kind: 'client', profileId });
+      return this.request(unit, actor, profile, id, correlationId, () =>
+        unit.insertNumber(actor.agencyId, {
+          id,
+          profileId: profile.id,
+          docType: input.docType,
+          number: input.number,
+          submittedBy: actor.accountId,
+        }),
+      );
+    });
+  }
+
+  /** The profile, when a new request may be sent for it. */
+  private async openProfile(
+    unit: VerificationUnit,
+    actor: ProfileActor,
+    target: VerificationTarget,
+  ): Promise<VerificationProfile> {
+    const found = await this.profileOf(unit, actor, target);
+    if (found.status === 'closed') throw new AppError(409, 'PROFILE_CLOSED');
+    if (found.verifiedAt) throw new AppError(409, 'ALREADY_VERIFIED');
+    if ((await unit.latest(actor.agencyId, found.id))?.row.status === 'pending')
+      throw new AppError(409, 'VERIFICATION_PENDING');
+    return found;
+  }
+
+  /** Stores a new request and tells the staff who may decide it. */
+  private async request(
+    unit: VerificationUnit,
+    actor: ProfileActor,
+    profile: VerificationProfile,
+    id: string,
+    correlationId: string,
+    insert: () => Promise<void>,
+  ): Promise<VerificationState> {
+    try {
+      await insert();
+    } catch (error) {
+      // The index that allows one waiting request: someone sent one at the same moment.
+      if ((error as { code?: string }).code === '23505')
+        throw new AppError(409, 'VERIFICATION_PENDING');
+      throw error;
+    }
+    await unit.tellReviewers(actor.agencyId, profile.id, actor.accountId);
+    await unit.appendEvent(this.event('verification.submitted', actor, id, correlationId));
+    return this.read(unit, actor, profile);
   }
 
   /**
@@ -301,15 +351,16 @@ export class VerificationService {
     const found = await this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId });
       const request = await unit.latest(actor.agencyId, profile.id);
-      if (!request || request.row.status !== 'pending' || request.fileRemoved)
+      if (!request || request.row.status !== 'pending' || !request.fileKey)
         throw new AppError(404, 'VERIFICATION_NOT_FOUND');
+      if (request.fileRemoved) throw new AppError(404, 'VERIFICATION_NOT_FOUND');
       const mime = await unit.mimeOf(actor.agencyId, request.row.id);
       await unit.appendEvent(
         this.event('verification.file_viewed', actor, request.row.id, correlationId),
       );
-      return { request, mime };
+      return { key: request.fileKey, mime };
     });
-    const bytes = await this.storage.get(found.request.fileKey);
+    const bytes = await this.storage.get(found.key);
     if (!bytes || !found.mime) throw new AppError(404, 'VERIFICATION_NOT_FOUND');
     return { bytes, mime: found.mime };
   }
@@ -375,7 +426,7 @@ export class VerificationService {
 
   /** Deletes the documents once their request is closed, and records that they are gone. */
   private async dispose(agencyId: string, request: StoredRequest): Promise<void> {
-    const mainRemoved = await this.removeFile(request.fileKey);
+    const mainRemoved = request.fileKey !== null && (await this.removeFile(request.fileKey));
     let extrasRemoved = true;
     for (const key of request.extraKeys)
       extrasRemoved = (await this.removeFile(key)) && extrasRemoved;
@@ -416,7 +467,10 @@ export class VerificationService {
       verified: profile.verifiedAt
         ? { at: profile.verifiedAt, checks: profile.verifiedChecks as VerificationCheck[] }
         : null,
-      request: latest?.row ?? null,
+      request:
+        latest && actor.role === 'member'
+          ? { ...latest.row, documentNumber: null }
+          : (latest?.row ?? null),
     };
   }
 

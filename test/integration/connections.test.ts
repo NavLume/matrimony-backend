@@ -142,8 +142,11 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
               kind: 'brother',
               occupation: 'Teacher',
               maritalStatus: 'married',
+              seniority: 'elder',
             },
           ],
+          relatives: [{ relation: 'paternal_uncle', name: 'Uncle Karim', occupation: 'Banker' }],
+          motherEducation: 'LLB',
         },
         contact: {
           contactName: `${name} contact`,
@@ -152,6 +155,8 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
           contactPhone: '+8801722222222',
           email: `${name.toLowerCase().replace(/\W/g, '')}@example.com`,
           permanentAddress: `SECRET ADDRESS of ${name}`,
+          presentAddress: 'Flat 1, Road 2, Dhaka',
+          birthRegistrationNumber: 'SECRET 2001123',
         },
       }),
     );
@@ -416,6 +421,7 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
         relationship: 'self',
         phone: '+8801722222222',
         email: 'mahirone@example.com',
+        presentAddress: 'Flat 1, Road 2, Dhaka',
       });
       assert.equal(seenByM2.connection?.theyShared, true);
       assert.equal(seenByM2.connection?.iShared, false);
@@ -440,15 +446,35 @@ await test('connection requests and the inbox on real PostgreSQL', async (t) => 
       assert.notEqual(before.details, null);
       // Brothers and sisters are read without their names (owner, 25 December 2026).
       assert.deepEqual(before.details!.siblings, [
-        { kind: 'brother', occupation: 'Teacher', maritalStatus: 'married' },
+        {
+          kind: 'brother',
+          occupation: 'Teacher',
+          maritalStatus: 'married',
+          seniority: 'elder',
+          education: null,
+        },
       ]);
+      // Relatives are read with their names; the present address waits for the connection (owner, 26 December 2026).
+      assert.deepEqual(before.details!.relatives, [
+        {
+          relation: 'paternal_uncle',
+          name: 'Uncle Karim',
+          occupation: 'Banker',
+          deceased: false,
+          count: null,
+        },
+      ]);
+      assert.equal(before.details!.motherEducation, 'LLB');
       assert.equal(before.contact, null);
+      assert.equal(JSON.stringify(before).includes('Flat 1'), false);
       const sent = await ask(a.actor, b.profileId);
       await connections.respond(b.actor, sent.connectionId, true, 'c');
       const seenByA = await matches.detail(a.actor, b.profileId);
       const seenByB = await matches.detail(b.actor, a.profileId);
       // The number is the contact person's when there is one.
       assert.equal(seenByA.contact?.phone, '+8801722222222');
+      assert.equal(seenByA.contact?.presentAddress, 'Flat 1, Road 2, Dhaka');
+      assert.equal(JSON.stringify(seenByA).includes('SECRET'), false);
       assert.notEqual(seenByB.contact, null);
       assert.deepEqual([seenByA.connection?.iShared, seenByA.connection?.theyShared], [true, true]);
 

@@ -22,6 +22,7 @@ import {
   type ClaimReceipt,
   type ClaimDecision,
   type OfficePaymentInput,
+  type ReceivedPaymentInput,
   type ReversePaymentInput,
 } from '../bo/payment.js';
 import {
@@ -122,6 +123,8 @@ export function ledgerOf(
         ? p
         : {
             ...p,
+            // A note staff wrote about a payment is for the office.
+            note: null,
             amountChanges: [],
             voided: p.voided ? { at: p.voided.at, reason: null } : null,
           },
@@ -209,19 +212,26 @@ export class PaymentService {
   ): Promise<StaffPaymentLedger> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
-      const state = await this.feeState(unit, actor.agencyId, profile.id);
-      refuse(totalRefusal(state.summary, input.amount));
-      if (state.summary.total !== input.amount) {
-        await unit.setAgreement(actor.agencyId, profile.id, 'total', input.amount, actor.accountId);
-        // A membership package waiting for the fee starts today (docs/features/membership-packages.md).
-        await unit.startWaitingPackage(actor.agencyId, profile.id, this.now());
-        await this.followAgreements(unit, actor, profile.id, false);
-        await unit.appendEvent(
-          this.event('payment.agreement_set', actor, profile.id, correlationId),
-        );
-      }
+      await this.saveTotal(unit, actor, profile, input.amount, correlationId);
       return this.staffRead(unit, actor, profile);
     });
+  }
+
+  private async saveTotal(
+    unit: PaymentUnit,
+    actor: ProfileActor,
+    profile: PaymentProfile,
+    amount: number,
+    correlationId: string,
+  ) {
+    const state = await this.feeState(unit, actor.agencyId, profile.id);
+    refuse(totalRefusal(state.summary, amount));
+    if (state.summary.total === amount) return;
+    await unit.setAgreement(actor.agencyId, profile.id, 'total', amount, actor.accountId);
+    // A membership package waiting for the fee starts today (docs/features/membership-packages.md).
+    await unit.startWaitingPackage(actor.agencyId, profile.id, this.now());
+    await this.followAgreements(unit, actor, profile.id, false);
+    await unit.appendEvent(this.event('payment.agreement_set', actor, profile.id, correlationId));
   }
 
   /**
@@ -238,29 +248,43 @@ export class PaymentService {
   ): Promise<StaffPaymentLedger> {
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
-      const { agencyId, accountId } = actor;
-      const state = await this.feeState(unit, agencyId, profile.id);
-      refuse(askAmountRefusal(state.summary, input.amount));
-      if (state.rows.length >= MAX_PAYMENT_ASKS) throw new AppError(409, 'PAYMENT_ASK_LIMIT');
-      const matched = await unit.hasStandingMatch(agencyId, profile.id);
-      const stage = stageOfNewAsk(state.requests, matched);
-      const askId = await unit.insertInstalment(
-        agencyId,
-        profile.id,
-        {
-          position: state.rows.reduce((last, row) => Math.max(last, row.position), 0) + 1,
-          name: input.name,
-          amount: input.amount,
-          dueOn: input.dueOn ?? null,
-          beforeMatch: beforeMatchOfNewAsk(matched),
-        },
-        accountId,
-      );
+      const requestId = await this.saveAsk(unit, actor, profile, input);
       // The window's event is the client's "payment requested" line, with the ask's name and amount.
-      await this.openRequest(unit, actor, profile, stage, input.amount, askId, correlationId);
-      await this.followAgreements(unit, actor, profile.id, false);
+      await unit.appendEvent(
+        this.event('payment.request_created', actor, requestId, correlationId),
+      );
       return this.staffRead(unit, actor, profile);
     });
+  }
+
+  /** Adds one ask with its open payment window, and returns the window. The caller tells the client, or not. */
+  private async saveAsk(
+    unit: PaymentUnit,
+    actor: ProfileActor,
+    profile: PaymentProfile,
+    input: PaymentAskInput,
+  ) {
+    const { agencyId, accountId } = actor;
+    const state = await this.feeState(unit, agencyId, profile.id);
+    refuse(askAmountRefusal(state.summary, input.amount));
+    if (state.rows.length >= MAX_PAYMENT_ASKS) throw new AppError(409, 'PAYMENT_ASK_LIMIT');
+    const matched = await unit.hasStandingMatch(agencyId, profile.id);
+    const stage = stageOfNewAsk(state.requests, matched);
+    const askId = await unit.insertInstalment(
+      agencyId,
+      profile.id,
+      {
+        position: state.rows.reduce((last, row) => Math.max(last, row.position), 0) + 1,
+        name: input.name,
+        amount: input.amount,
+        dueOn: input.dueOn ?? null,
+        beforeMatch: beforeMatchOfNewAsk(matched),
+      },
+      accountId,
+    );
+    const requestId = await this.openRequest(unit, actor, profile, stage, input.amount, askId);
+    await this.followAgreements(unit, actor, profile.id, false);
+    return requestId;
   }
 
   /**
@@ -400,7 +424,6 @@ export class PaymentService {
     stage: 'registration' | 'success',
     amount: number,
     instalmentId: string | null,
-    correlationId: string,
   ) {
     const { agencyId, accountId } = actor;
     const letters = (await unit.agencyAppCode(agencyId))?.replace(/[^A-Z]/g, '').slice(0, 2);
@@ -418,7 +441,7 @@ export class PaymentService {
       );
     }
     if (!requestId) throw new AppError(503, 'PAYMENT_REFERENCE_UNAVAILABLE');
-    await unit.appendEvent(this.event('payment.request_created', actor, requestId, correlationId));
+    return requestId;
   }
 
   /**
@@ -449,13 +472,13 @@ export class PaymentService {
         throw new AppError(400, 'INVALID_REQUEST', {
           fields: [{ path: 'paidOn', code: 'invalid' }],
         });
-      const done = await unit.confirmCash(
+      const done = await unit.confirmReceived(
         actor.agencyId,
         profile.id,
         request,
         actor.accountId,
         actor.role as 'agent' | 'admin',
-        paidOn,
+        { paidOn, method: 'cash' },
       );
       if (!done) throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
       await unit.appendEvent(
@@ -465,6 +488,67 @@ export class PaymentService {
       return this.read(unit, actor, profile, true);
     });
     await this.afterPaid(actor.agencyId, profileId, correlationId);
+    return result;
+  }
+
+  /**
+   * A payment staff received, written down in one form and confirmed at once, whatever way it was paid; the receipt
+   * file is optional and follows through `attachInvoice` (owner, 26 December 2026: MSBD's older payments have none).
+   * It answers the open ask `requestId`, or a new ask is made for it without asking the client. `total` sets the total
+   * fee first. The same `submissionId` again returns the payment already made. 409 as in setTotalFee, createAsk and
+   * recordOfficePayment.
+   */
+  async recordReceived(
+    actor: ProfileActor,
+    profileId: string,
+    input: ReceivedPaymentInput,
+    correlationId: string,
+  ): Promise<{ paymentId: string; ledger: StaffPaymentLedger }> {
+    if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
+    const today = dhakaDate.format(this.now());
+    const paidOn = input.paidOn ?? today;
+    if (paidOn > today)
+      throw new AppError(400, 'INVALID_REQUEST', {
+        fields: [{ path: 'paidOn', code: 'invalid' }],
+      });
+    const { agencyId, accountId } = actor;
+    const result = await this.db.inTransaction(agencyId, async (unit) => {
+      const profile = await this.profileOf(unit, actor, { kind: 'client', profileId }, true);
+      const before = await unit.receivedBySubmission(agencyId, profile.id, input.submissionId);
+      if (before) return { paymentId: before, ledger: await this.staffRead(unit, actor, profile) };
+      if (input.total !== undefined)
+        await this.saveTotal(unit, actor, profile, input.total, correlationId);
+      const requestId =
+        input.requestId ??
+        (await this.saveAsk(unit, actor, profile, { name: input.name!, amount: input.amount }));
+      const request = (await unit.requests(agencyId, profile.id)).find(
+        (row) => row.id === requestId,
+      );
+      if (!request) throw new AppError(404, 'PAYMENT_REQUEST_NOT_FOUND');
+      if (request.status === 'claimed') throw new AppError(409, 'CLAIM_PENDING');
+      if (request.status !== 'open') throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+      if (input.amount !== request.amount) throw new AppError(409, 'CLAIM_AMOUNT_MISMATCH');
+      const done = await unit.confirmReceived(
+        agencyId,
+        profile.id,
+        request,
+        accountId,
+        actor.role as 'agent' | 'admin',
+        {
+          paidOn,
+          method: input.method,
+          submissionId: input.submissionId,
+          ...(input.note ? { note: input.note } : {}),
+        },
+      );
+      if (!done) throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+      await unit.appendEvent(
+        this.event('payment.office_payment', actor, done.paymentId, correlationId),
+      );
+      await unit.notifyClaimDecision(agencyId, profile, done.claimId, true);
+      return { paymentId: done.paymentId, ledger: await this.staffRead(unit, actor, profile) };
+    });
+    await this.afterPaid(agencyId, profileId, correlationId);
     return result;
   }
 

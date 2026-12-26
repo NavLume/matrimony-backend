@@ -497,8 +497,8 @@ export class CandidateService {
   }
 
   /**
-   * Finding candidates needs the identity check (or an admin's let-through). Releasing them also needs the first
-   * instalment confirmed (owner decision, 3 December 2026), so a client who has not paid sees nobody yet.
+   * Finding candidates needs the first payment (or an identity checked earlier, or an admin's let-through). Releasing
+   * them needs both the payment and the identity check, which comes after it (owner, 26 December 2026).
    */
   private async mustBeReady(
     unit: CandidateUnit,
@@ -507,7 +507,9 @@ export class CandidateService {
     forRelease = false,
   ) {
     const state = await unit.readiness(agencyId, clientId);
-    const ok = forRelease ? state.ready : state.verified || state.override !== null;
+    const ok = forRelease
+      ? state.ready
+      : state.feePaid || state.verified || state.override !== null;
     if (!ok)
       throw new AppError(409, 'MATCHING_NOT_READY', {
         agreementRecorded: state.agreementRecorded,

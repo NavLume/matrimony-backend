@@ -46,6 +46,7 @@ export class VerificationDbService {
       latest: (...a) => repo.latest(tx, ...a),
       byId: (...a) => repo.byId(tx, ...a),
       insert: (...a) => repo.insert(tx, ...a),
+      insertNumber: (...a) => repo.insertNumber(tx, ...a),
       mimeOf: (...a) => repo.mimeOf(tx, ...a),
       decide: (...a) => repo.decide(tx, ...a),
       markFileRemoved: (...a) => repo.markFileRemoved(tx, ...a),

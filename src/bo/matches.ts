@@ -179,12 +179,13 @@ export interface ConnectionLink extends ConnectionSummary {
   theyUseAdviser: boolean;
 }
 
-/** What another person chose to share, once a connection is accepted. Never the permanent address. */
+/** What another person chose to share, once a connection is accepted. Never the permanent address or an ID number. */
 export interface SharedContact {
   name: string | null;
   relationship: string | null;
   phone: string | null;
   email: string | null;
+  presentAddress: string | null;
 }
 
 /** The full view of one profile a client may look at. */
@@ -205,6 +206,7 @@ export interface FullDetails {
   bloodGroup: string | null;
   sectCode: string | null;
   countryCode: string | null;
+  nationalityCode: string | null;
   currentCity: string | null;
   institutionName: string | null;
   fieldOfStudy: string | null;
@@ -213,11 +215,17 @@ export interface FullDetails {
   employerName: string | null;
   fatherName: string | null;
   fatherOccupation: string | null;
+  fatherEducation: string | null;
+  fatherLifeStatus: 'living' | 'deceased' | null;
   motherName: string | null;
   motherOccupation: string | null;
+  motherEducation: string | null;
+  motherLifeStatus: 'living' | 'deceased' | null;
   siblingCount: number | null;
   /** Brothers and sisters one by one, without their names: those are for the agency. */
   siblings: Omit<Sibling, 'name'>[];
+  /** Grandparents, uncles, aunts and others, with their names (owner, 26 December 2026). */
+  relatives: Relative[];
   religiousPracticeCode: string | null;
   dietaryPreferenceCode: string | null;
   smokingCode: string | null;
@@ -250,7 +258,7 @@ export interface FullDetails {
 
 /** One released profile. Only the fields staff allowed are present; contact details never are. */
 import type { Operator } from './operator.js';
-import type { Sibling } from './profile.js';
+import type { Relative, Sibling } from './profile.js';
 
 export interface MatchItem {
   candidateId: string;
