@@ -120,6 +120,21 @@ await test('two people behind one address do not share a count once signed in', 
 await test('someone not signed in is still counted by address, with the usual allowance', async (t) => {
   const { app, asked } = await setup();
   t.after(() => app.close());
+  // Signing out has no allowance of its own, so it gets the usual one.
+  await app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/logout',
+    headers: { host: 'localhost' },
+    remoteAddress: '198.51.100.7',
+  });
+  const entry = asked.at(-1)!;
+  assert.ok(entry.key.includes('198.51.100.7'), entry.key);
+  assert.equal(entry.max, 120);
+});
+
+await test('which ways of signing in are on, read by every page, has the roomier allowance too', async (t) => {
+  const { app, asked } = await setup();
+  t.after(() => app.close());
   await app.inject({
     url: '/api/v1/auth/methods',
     headers: { host: 'localhost' },
@@ -127,7 +142,7 @@ await test('someone not signed in is still counted by address, with the usual al
   });
   const entry = asked.at(-1)!;
   assert.ok(entry.key.includes('198.51.100.7'), entry.key);
-  assert.equal(entry.max, 120);
+  assert.equal(entry.max, 1200);
 });
 
 await test('the agency lookup every page makes has a roomier allowance than other public calls', async (t) => {
