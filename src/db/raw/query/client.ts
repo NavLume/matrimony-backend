@@ -49,7 +49,11 @@ const STEP_FACTS = `p.owner_account_id IS NULL AS assisted,
      AND (i.sender_profile_id = p.id OR i.recipient_profile_id = p.id)
      AND t.status = 'done') AS meeting_done`;
 
-const ITEM = `p.id, p.member_code, p.full_name, p.status, p.service_mode, p.version, p.updated_at,
+// A member who registered for someone else with the short form has not named that person yet: until then staff see who
+// registered, so a row is never blank.
+const ITEM = `p.id, p.member_code,
+ COALESCE(NULLIF(p.full_name, ''), (SELECT o.display_name FROM matrimony.accounts o
+   WHERE o.agency_id = p.agency_id AND o.id = p.owner_account_id), '') AS full_name, p.status, p.service_mode, p.version, p.updated_at,
  to_char(p.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS position,
  p.assigned_agent_id, a.display_name AS agent_name, p.current_district_code,
  EXISTS (
@@ -75,7 +79,9 @@ export const clientListQuery = `SELECT ${ITEM}
    AND ($4::text IS NULL OR p.service_mode = $4)
    AND ($5::uuid IS NULL OR p.assigned_agent_id = $5)
    AND (NOT $6::boolean OR p.assigned_agent_id IS NULL)
-   AND ($7::text IS NULL OR p.full_name ILIKE $7 ESCAPE '\\' OR p.member_code ILIKE $7 ESCAPE '\\')
+   AND ($7::text IS NULL OR p.full_name ILIKE $7 ESCAPE '\\' OR p.member_code ILIKE $7 ESCAPE '\\'
+     OR (p.full_name = '' AND EXISTS (SELECT 1 FROM matrimony.accounts o
+       WHERE o.agency_id = p.agency_id AND o.id = p.owner_account_id AND o.display_name ILIKE $7 ESCAPE '\\')))
    AND ($8::timestamptz IS NULL OR (p.updated_at, p.id) < ($8::timestamptz, $9::uuid))
  ORDER BY p.updated_at DESC, p.id DESC
  LIMIT $10`;

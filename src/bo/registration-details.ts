@@ -23,6 +23,10 @@ import {
  * and the agency knows who they are talking to. They are the same fields as My Profile, with the
  * same codes; nothing is stored until the account exists. Validation messages are stable keys, as
  * elsewhere, so the frontend can translate them.
+ *
+ * Two forms send them (owner, 26 December 2026): the short one gives only who the profile is for and the number, and the
+ * rest is asked in My Profile; the four-step one gives everything. So the answers after `managedFor` come all together or
+ * not at all: once one of them is there, each missing one is `required`.
  */
 const fail = (key: string) => ({ error: key });
 const choice = <T extends string>(values: readonly T[]) => z.enum(values, fail('invalidOption'));
@@ -43,13 +47,21 @@ const detailsShape = {
     .optional(),
   /** Who the profile is for: the member, a child, a sibling, a relative or someone else. */
   managedFor: choice(MANAGED_FOR),
-  fullName: z.string(fail('required')).trim().min(1, fail('required')).max(100, fail('tooLong')),
+  fullName: z
+    .string(fail('required'))
+    .trim()
+    .min(1, fail('required'))
+    .max(100, fail('tooLong'))
+    .optional(),
   /** Checked against the age limits when the draft is made (see detailsToProfileInput). */
-  dateOfBirth: z.string(fail('required')).trim().min(1, fail('required')),
-  gender: choice(GENDERS),
-  maritalStatus: choice(MARITAL_STATUSES),
-  religionCode: choice(RELIGIONS),
-  countryCode: z.string(fail('invalidOption')).refine(isCountryCode, fail('invalidOption')),
+  dateOfBirth: z.string(fail('required')).trim().min(1, fail('required')).optional(),
+  gender: choice(GENDERS).optional(),
+  maritalStatus: choice(MARITAL_STATUSES).optional(),
+  religionCode: choice(RELIGIONS).optional(),
+  countryCode: z
+    .string(fail('invalidOption'))
+    .refine(isCountryCode, fail('invalidOption'))
+    .optional(),
   /** Asked only for Bangladesh. */
   districtCode: choice(DISTRICTS).optional(),
   /**
@@ -57,9 +69,9 @@ const detailsShape = {
    * district of origin; ignored for someone living in Bangladesh.
    */
   originDistrictCode: choice(DISTRICTS).optional(),
-  highestDegreeCode: choice(DEGREES),
+  highestDegreeCode: choice(DEGREES).optional(),
   /** The kind of work: salaried, business, student and so on. */
-  occupationCode: choice(OCCUPATIONS),
+  occupationCode: choice(OCCUPATIONS).optional(),
   /** What exactly the person does: required when the type of work is "other", ignored otherwise. */
   occupationDetail: z
     .string(fail('invalid'))
@@ -70,27 +82,46 @@ const detailsShape = {
   professionCode: choice(PROFESSIONS).optional(),
 };
 
-/** Without the number: the phone path already has it, proved by a code. */
-const checkDetails = (
-  value: {
-    countryCode: string;
-    districtCode?: string;
-    dateOfBirth: string;
-    gender: string;
-    occupationCode: string;
-    occupationDetail?: string;
-  },
-  ctx: z.RefinementCtx,
-) => {
+/** What the four-step form always asks after who the profile is for. */
+const FULL_ANSWERS = [
+  'fullName',
+  'dateOfBirth',
+  'gender',
+  'maritalStatus',
+  'religionCode',
+  'countryCode',
+  'highestDegreeCode',
+  'occupationCode',
+] as const;
+const FULL_EXTRAS = [
+  'districtCode',
+  'originDistrictCode',
+  'occupationDetail',
+  'professionCode',
+] as const;
+
+type Answers = Partial<
+  Record<(typeof FULL_ANSWERS)[number] | (typeof FULL_EXTRAS)[number], string>
+>;
+
+const checkDetails = (value: Answers, ctx: z.RefinementCtx) => {
+  // The short form: nothing more was asked, so nothing more is checked.
+  if (![...FULL_ANSWERS, ...FULL_EXTRAS].some((key) => value[key] !== undefined)) return;
+  for (const key of FULL_ANSWERS)
+    if (value[key] === undefined)
+      ctx.addIssue({ code: 'custom', message: 'required', path: [key] });
   if (value.occupationCode === 'other' && !value.occupationDetail)
     ctx.addIssue({ code: 'custom', message: 'required', path: ['occupationDetail'] });
   // Bangladesh's legal minimum marriage age: 21 for a groom, 18 for a bride.
-  const problem = dateOfBirthProblem(value.dateOfBirth, value.gender, new Date());
-  if (problem) ctx.addIssue({ code: 'custom', message: problem, path: ['dateOfBirth'] });
+  if (value.dateOfBirth !== undefined) {
+    const problem = dateOfBirthProblem(value.dateOfBirth, value.gender ?? null, new Date());
+    if (problem) ctx.addIssue({ code: 'custom', message: problem, path: ['dateOfBirth'] });
+  }
   if (value.countryCode === 'bangladesh' && !value.districtCode)
     ctx.addIssue({ code: 'custom', message: 'required', path: ['districtCode'] });
 };
 
+/** Without the number: the phone path already has it, proved by a code. */
 export const registrationDetailsBaseSchema = z
   .object(detailsShape)
   .strict()
@@ -104,12 +135,21 @@ export const registrationDetailsSchema = z
   .superRefine(checkDetails);
 export type RegistrationDetails = z.output<typeof registrationDetailsSchema>;
 
-/** The same answers as a profile to save, checked by the profile's own rules (the age limits). */
-export function detailsToProfileInput(details: RegistrationDetails, now: Date): ProfileInput {
-  return profileInputSchema(now).parse({
+/**
+ * The same answers as a profile to save, checked by the profile's own rules (the age limits). `accountName` is the name
+ * of the person registering. The short form asks no other name: for themselves it is the profile's name too; for
+ * someone else it is kept as the family contact, and the profile's name stays empty until it is given in My Profile.
+ */
+export function detailsToProfileInput(
+  details: RegistrationDetails,
+  now: Date,
+  accountName: string,
+): ProfileInput {
+  const other = details.managedFor !== 'self';
+  const input = profileInputSchema(now).parse({
     profile: {
       managedFor: details.managedFor,
-      fullName: details.fullName,
+      fullName: details.fullName ?? accountName,
       dateOfBirth: details.dateOfBirth,
       gender: details.gender,
       maritalStatus: details.maritalStatus,
@@ -123,6 +163,12 @@ export function detailsToProfileInput(details: RegistrationDetails, now: Date): 
       occupationDetail: details.occupationCode === 'other' ? details.occupationDetail : undefined,
       professionCode: details.professionCode,
     },
-    contact: { phone: details.phone, email: details.email },
+    contact: {
+      phone: details.phone,
+      email: details.email,
+      contactName: other ? accountName : undefined,
+    },
   });
+  if (other && !details.fullName) input.profile.fullName = '';
+  return input;
 }

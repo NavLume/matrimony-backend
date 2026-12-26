@@ -267,7 +267,7 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
       try {
         await profiles.save(
           { agencyId, accountId: account.id, role: 'member' },
-          detailsToProfileInput(details, new Date()),
+          detailsToProfileInput(details, new Date(), account.displayName),
         );
       } catch {
         logger.warn({ code: 'REGISTRATION_PROFILE_FAILED' }, 'Could not start the draft profile');

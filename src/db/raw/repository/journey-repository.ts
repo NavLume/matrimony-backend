@@ -24,6 +24,11 @@ export interface JourneyProfile {
   ownerAccountId: string | null;
 }
 
+// Until the person is named (registered for someone else with the short form), the one who registered.
+const PROFILE = `p.id, p.member_code, p.status, p.assigned_agent_id, p.owner_account_id,
+ COALESCE(NULLIF(p.full_name, ''), (SELECT o.display_name FROM matrimony.accounts o
+   WHERE o.agency_id = p.agency_id AND o.id = p.owner_account_id), '') AS full_name`;
+
 const profileOf = (row: Row | undefined): JourneyProfile | null =>
   row
     ? {
@@ -262,8 +267,8 @@ export class JourneyRepository {
 
   async profileById(tx: Transaction, agencyId: string, profileId: string) {
     const result = await tx.query(
-      `SELECT id, member_code, full_name, status, assigned_agent_id, owner_account_id
-         FROM matrimony.member_profiles WHERE agency_id = $1 AND id = $2`,
+      `SELECT ${PROFILE}
+         FROM matrimony.member_profiles p WHERE agency_id = $1 AND id = $2`,
       [agencyId, profileId],
     );
     return profileOf(result.rows[0] as Row | undefined);
@@ -271,8 +276,8 @@ export class JourneyRepository {
 
   async ownProfile(tx: Transaction, agencyId: string, accountId: string) {
     const result = await tx.query(
-      `SELECT id, member_code, full_name, status, assigned_agent_id, owner_account_id
-         FROM matrimony.member_profiles WHERE agency_id = $1 AND owner_account_id = $2`,
+      `SELECT ${PROFILE}
+         FROM matrimony.member_profiles p WHERE agency_id = $1 AND owner_account_id = $2`,
       [agencyId, accountId],
     );
     return profileOf(result.rows[0] as Row | undefined);

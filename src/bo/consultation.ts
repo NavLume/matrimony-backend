@@ -172,6 +172,24 @@ const ISO_OF: Record<string, string> = {
   france: 'FR',
 };
 
+/** The dialling codes of the same countries, longest first where one begins another. */
+const DIAL_OF: readonly (readonly [string, string])[] = [
+  ['+966', 'SA'],
+  ['+971', 'AE'],
+  ['+974', 'QA'],
+  ['+965', 'KW'],
+  ['+968', 'OM'],
+  ['+60', 'MY'],
+  ['+65', 'SG'],
+  ['+44', 'GB'],
+  ['+61', 'AU'],
+  ['+81', 'JP'],
+  ['+39', 'IT'],
+  ['+49', 'DE'],
+  ['+33', 'FR'],
+  ['+1', 'US'],
+];
+
 /**
  * The enquiry a registration by email leaves (Shammo Bhai, 28 November 2026): the person registering (their own name,
  * not the profile's when it is for a son or daughter), the mobile number and the email, as a call request. Null when the
@@ -180,10 +198,14 @@ const ISO_OF: Record<string, string> = {
 export function leadFromRegistration(input: RegistrationInput): UnverifiedInput | null {
   const phone = input.details?.phone;
   if (!phone) return null;
+  // The short form does not ask the country: then a foreign number's own country is read from the number.
+  const lives = input.details?.countryCode ?? '';
   const country = phone.startsWith('+880')
     ? 'BD'
-    : (ISO_OF[input.details?.countryCode ?? ''] ??
-      (/^[A-Z]{2}$/.test(input.details?.countryCode ?? '') ? input.details!.countryCode : 'BD'));
+    : (ISO_OF[lives] ??
+      (/^[A-Z]{2}$/.test(lives)
+        ? lives
+        : (DIAL_OF.find(([code]) => phone.startsWith(code))?.[1] ?? 'BD')));
   return {
     name: input.displayName.slice(0, 80),
     phone,

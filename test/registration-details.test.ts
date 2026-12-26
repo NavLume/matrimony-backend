@@ -70,6 +70,7 @@ await test('someone living abroad may give a home district; it becomes the distr
       originDistrictCode: 'sylhet',
     }),
     now,
+    'Rahim',
   );
   assert.equal(abroad.profile.currentDistrictCode, null);
   assert.equal(abroad.profile.originDistrictCode, 'sylhet');
@@ -77,6 +78,7 @@ await test('someone living abroad may give a home district; it becomes the distr
   const home = detailsToProfileInput(
     registrationDetailsSchema.parse({ ...details, originDistrictCode: 'sylhet' }),
     now,
+    'Rahim',
   );
   assert.equal(home.profile.currentDistrictCode, 'dhaka');
   assert.equal(home.profile.originDistrictCode, null);
@@ -102,6 +104,7 @@ await test('"other" work needs what exactly the person does; it is kept for "oth
       occupationDetail: ' Tailor ',
     }),
     now,
+    'Rahim',
   );
   assert.equal(other.profile.occupationCode, 'other');
   assert.equal(other.profile.occupationDetail, 'Tailor');
@@ -109,6 +112,7 @@ await test('"other" work needs what exactly the person does; it is kept for "oth
   const salaried = detailsToProfileInput(
     registrationDetailsSchema.parse({ ...details, occupationDetail: 'Tailor' }),
     now,
+    'Rahim',
   );
   assert.equal(salaried.profile.occupationDetail, null);
 });
@@ -124,6 +128,7 @@ await test('the answers become a draft profile: the person, the place, the numbe
   const input = detailsToProfileInput(
     registrationDetailsSchema.parse(details),
     new Date('2026-10-28T00:00:00Z'),
+    'Rahim',
   );
   assert.equal(input.profile.managedFor, 'child');
   assert.equal(input.profile.fullName, 'Nusrat Jahan');
@@ -134,6 +139,7 @@ await test('the answers become a draft profile: the person, the place, the numbe
   const abroad = detailsToProfileInput(
     registrationDetailsSchema.parse({ ...details, countryCode: 'canada' }),
     new Date('2026-10-28T00:00:00Z'),
+    'Rahim',
   );
   assert.equal(abroad.profile.currentDistrictCode, null);
 });
@@ -204,4 +210,46 @@ await test('the draft profile is started once the account exists, and only when 
   const lost = setup(false);
   await lost.service.createVerified(agency, verified(true), 'r');
   assert.deepEqual(lost.started, []);
+});
+
+await test('the short form gives only who it is for and the number; one more answer asks for all of them', () => {
+  assert.deepEqual(issues({ managedFor: 'self', phone: '01712345678' }), []);
+  assert.deepEqual(issues({ managedFor: 'self' }), ['phone:required']);
+  assert.deepEqual(issues({ phone: '01712345678' }), ['managedFor:invalidOption']);
+  assert.equal(registrationDetailsBaseSchema.safeParse({ managedFor: 'child' }).success, true);
+  assert.deepEqual(issues({ managedFor: 'self', phone: '01712345678', fullName: 'Rahim' }), [
+    'dateOfBirth:required',
+    'gender:required',
+    'maritalStatus:required',
+    'religionCode:required',
+    'countryCode:required',
+    'highestDegreeCode:required',
+    'occupationCode:required',
+  ]);
+  // An extra answer alone is not the short form either.
+  assert.ok(
+    issues({ managedFor: 'self', phone: '01712345678', professionCode: 'teacher' }).includes(
+      'fullName:required',
+    ),
+  );
+});
+
+await test('from the short form, the account name starts the profile, or the family contact for someone else', () => {
+  const now = new Date('2026-12-26T00:00:00Z');
+  const start = (managedFor: string) =>
+    detailsToProfileInput(
+      registrationDetailsSchema.parse({ managedFor, phone: '01712345678' }),
+      now,
+      'Rahim Uddin',
+    );
+  const own = start('self');
+  assert.equal(own.profile.fullName, 'Rahim Uddin');
+  assert.equal(own.contact.contactName, null);
+  assert.equal(own.contact.phone, '+8801712345678');
+  assert.equal(own.profile.gender, null);
+  const child = start('child');
+  assert.equal(child.profile.managedFor, 'child');
+  // Never the parent's name on the child's biodata.
+  assert.equal(child.profile.fullName, '');
+  assert.equal(child.contact.contactName, 'Rahim Uddin');
 });
