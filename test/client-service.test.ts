@@ -270,6 +270,22 @@ await test("the list can keep only the clients whose next move is the staff's, o
   );
 });
 
+await test('the list can keep only the clients with one kind of next move', async () => {
+  const t = setup();
+  const inOffice = {
+    ...row(2),
+    step: { step: 'payment', owner: 'you', action: 'client_pays' },
+  } as const;
+  t.setRows([row(1), inOffice, row(3)]);
+  const page = await t.service.list(t.asAdmin, query({ owner: 'you', action: 'set_fee' }));
+  assert.deepEqual(
+    page.items.map((i) => i.fullName),
+    ['Client 1', 'Client 3'],
+  );
+  assert.ok((t.calls[0]?.page as { limit: number }).limit > 20);
+  assert.throws(() => clientListQuerySchema.parse({ action: 'dance' }));
+});
+
 await test("an agent's new client is assigned to that agent, and has no login", async () => {
   const t = setup();
   const { id, detail } = await t.service.create(t.asAbir, input(), 'req-1');

@@ -12,6 +12,8 @@ declare module 'fastify' {
     public?: boolean;
     roles?: Principal['role'][];
     tenantRequired?: boolean;
+    /** The public site's own page: `tenant` carries the published stories and may be half a minute old. */
+    publicSite?: boolean;
     /** A route of the platform owners' panel: part of signing in, or for a signed-in operator. */
     platform?: 'sign-in' | 'operator';
   }

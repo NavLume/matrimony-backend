@@ -7482,6 +7482,12 @@ paths:
             schema: { type: string, enum: [you, client] },
             description: Only clients whose next move is the staff's (you) or the client's (client).,
           }
+        - {
+            name: action,
+            in: query,
+            schema: { $ref: '#/components/schemas/ClientStepAction' },
+            description: Only clients whose next move is exactly this one.,
+          }
       responses:
         '200':
           description: One page of clients.
@@ -18320,7 +18326,8 @@ components:
                 PROFILE_EDIT_REQUIRES_REVIEW, PROFILE_STATE_INVALID, PROFILE_INCOMPLETE,
                 NO_PENDING_REVIEW, NO_CHANGES, MEMBER_CODE_UNAVAILABLE, and for photos:
                 PHOTO_NOT_FOUND, PHOTO_LIMIT_REACHED, PHOTO_DUPLICATE, PHOTO_NOT_APPROVED, PHOTO_INVALID,
-                PHOTO_TYPE_UNSUPPORTED, PHOTO_TOO_SMALL, PAYLOAD_TOO_LARGE,
+                PHOTO_TYPE_UNSUPPORTED, PHOTO_TOO_SMALL, IMAGE_BUSY (503: many pictures are being uploaded at
+                once and this one waited 20 seconds; nothing was saved, try again), PAYLOAD_TOO_LARGE,
                 UNSUPPORTED_MEDIA_TYPE, and for signing in and email links: INVALID_CREDENTIALS,
                 TOO_MANY_ATTEMPTS (with details.retryAfter, seconds), EMAIL_RATE_LIMITED (with
                 details.retryAfter, seconds), LINK_INVALID_OR_EXPIRED, and

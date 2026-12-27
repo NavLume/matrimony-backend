@@ -1,4 +1,4 @@
-import { CLIENT_STEPS, type ClientStep } from './client-step.js';
+import { CLIENT_STEPS, STEP_ACTIONS, type ClientStep } from './client-step.js';
 import { z } from 'zod';
 import { profileInputSchema } from './profile.js';
 import { DEFAULT_PAGE, MAX_PAGE } from './review.js';
@@ -43,6 +43,8 @@ export const clientListQuerySchema = z
     step: z.enum(CLIENT_STEPS, fail('invalidOption')).optional(),
     /** Only clients whose next move is this side's: `you` (the staff) or `client` (13 December 2026). */
     owner: z.enum(['you', 'client'], fail('invalidOption')).optional(),
+    /** Only clients whose next move is exactly this one (27 December 2026: a dashboard line opens just its people). */
+    action: z.enum(STEP_ACTIONS, fail('invalidOption')).optional(),
   })
   .strict();
 export type ClientListQuery = z.output<typeof clientListQuerySchema>;

@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { CV_TYPES, MAX_CV_BYTES, type CvType } from '../bo/cv.js';
 import { AppError } from '../exception/app-error.js';
+import { inImageQueue } from './image-queue.js';
 import { assertPdf } from './pdf-check.js';
 
 /**
@@ -37,11 +38,14 @@ export async function checkBiodataFile(
       }
       let clean: Buffer;
       try {
-        clean = await reencode(bytes, type);
+        clean = await inImageQueue(() => reencode(bytes, type));
         // Writing a picture again can make it bigger than it came (a palette PNG, a lightly compressed JPEG).
         // A page of text stays readable at this size, and the stored file must stay under the limit.
-        if (clean.length > MAX_CV_BYTES) clean = await reencode(bytes, type, FALLBACK_SIDE);
-      } catch {
+        if (clean.length > MAX_CV_BYTES)
+          clean = await inImageQueue(() => reencode(bytes, type, FALLBACK_SIDE));
+      } catch (error) {
+        // The queue was too long: the picture itself was never looked at.
+        if (error instanceof AppError) throw error;
         throw new AppError(422, 'CV_IMAGE_INVALID');
       }
       if (clean.length > MAX_CV_BYTES) throw new AppError(413, 'CV_TOO_LARGE');

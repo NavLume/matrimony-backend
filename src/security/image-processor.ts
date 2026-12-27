@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { MIN_SIDE_PX, PHOTO_VARIANTS, UPLOAD_TYPES } from '../bo/photo.js';
 import { AppError } from '../exception/app-error.js';
+import { inImageQueue } from './image-queue.js';
 
 export interface ProcessedImage {
   full: Buffer;
@@ -17,7 +18,10 @@ const FORMATS: Record<string, (typeof UPLOAD_TYPES)[number]> = {
 const MAX_PIXELS = 40_000_000;
 
 /** Re-encode a QR without resampling or lossy compression. Keep the file's pixels and drop its metadata. */
-export async function processReceivingQr(input: Buffer): Promise<Buffer> {
+export const processReceivingQr = (input: Buffer): Promise<Buffer> =>
+  inImageQueue(() => convertReceivingQr(input));
+
+async function convertReceivingQr(input: Buffer): Promise<Buffer> {
   const image = sharp(input, { limitInputPixels: 4_000_000, failOn: 'error' });
   try {
     const meta = await image.metadata();
@@ -41,7 +45,10 @@ export async function processReceivingQr(input: Buffer): Promise<Buffer> {
  * pixels: location and camera details (EXIF), embedded profiles and anything hidden after the
  * image data. The photo's orientation is applied first, so it still looks right.
  */
-export async function processImage(input: Buffer): Promise<ProcessedImage> {
+export const processImage = (input: Buffer): Promise<ProcessedImage> =>
+  inImageQueue(() => convertImage(input));
+
+async function convertImage(input: Buffer): Promise<ProcessedImage> {
   const open = () =>
     sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'error', sequentialRead: true });
 
@@ -73,8 +80,9 @@ export async function processImage(input: Buffer): Promise<ProcessedImage> {
         })
         .webp({ quality: PHOTO_VARIANTS[variant].quality })
         .toBuffer();
-    const [full, thumb] = await Promise.all([make('full'), make('thumb')]);
-    return { full, thumb };
+    // One after the other: with two pictures at once that leaves threads free for sign-ins and file reads.
+    const full = await make('full');
+    return { full, thumb: await make('thumb') };
   } catch {
     // A file with a valid header but damaged picture data fails here.
     throw new AppError(422, 'PHOTO_INVALID');
@@ -89,7 +97,10 @@ const SITE_IMAGE_MIN_SIDE = 200;
  * most 1920 pixels on the longest side, turned upright, with no metadata (a phone photo's location is
  * dropped). The file's own bytes decide what it is; an SVG is refused.
  */
-export async function processSiteImage(input: Buffer): Promise<Buffer> {
+export const processSiteImage = (input: Buffer): Promise<Buffer> =>
+  inImageQueue(() => convertSiteImage(input));
+
+async function convertSiteImage(input: Buffer): Promise<Buffer> {
   const open = () =>
     sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'error', sequentialRead: true });
   let format: string | undefined;
@@ -139,7 +150,10 @@ const LOGO_MIN_SIDE = 32;
  * transparency. Like a photo, the file's own bytes decide what it is, and nothing but pixels is kept
  * (an SVG, which can carry script, is refused as an unsupported type).
  */
-export async function processLogo(input: Buffer): Promise<Buffer> {
+export const processLogo = (input: Buffer): Promise<Buffer> =>
+  inImageQueue(() => convertLogo(input));
+
+async function convertLogo(input: Buffer): Promise<Buffer> {
   const open = () =>
     sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'error', sequentialRead: true });
   let format: string | undefined;

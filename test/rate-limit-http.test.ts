@@ -40,8 +40,13 @@ function countingRedis() {
   return { redis, asked };
 }
 
-async function setup(appConfig = config, withSiteContent = false) {
+async function setup(
+  appConfig = config,
+  withSiteContent = false,
+  role: 'member' | 'admin' = 'member',
+) {
   const { redis, asked } = countingRedis();
+  const looked = { count: 0 };
   const app = await buildApp({
     config: appConfig,
     logger: pino({ level: 'silent' }),
@@ -59,15 +64,18 @@ async function setup(appConfig = config, withSiteContent = false) {
     live: { subscribe: () => null, unread: async () => 0 },
     registrations: { signInMethods: async () => null },
     identities: {
-      tenant: async () => ({
-        id: agency,
-        hostname: 'localhost',
-        name: 'MSBD',
-        locale: 'bn',
-        publicConfig: { branches: [], successStories: [] },
-      }),
+      tenant: async () => {
+        looked.count += 1;
+        return {
+          id: agency,
+          hostname: 'localhost',
+          name: 'MSBD',
+          locale: 'bn',
+          publicConfig: { branches: [], successStories: [] },
+        };
+      },
     },
-    auth: authFor(async () => ({ ...account, role: 'member' as const })),
+    auth: authFor(async () => ({ ...account, role })),
     access: unusedAccess,
     // Only what the public picture routes read; every other method is not reached by these tests.
     ...(withSiteContent
@@ -81,7 +89,7 @@ async function setup(appConfig = config, withSiteContent = false) {
         }
       : {}),
   });
-  return { app, asked };
+  return { app, asked, looked };
 }
 
 const signedIn = { host: 'localhost', authorization: 'Bearer valid.jwt.token' };
@@ -154,6 +162,26 @@ await test('the agency lookup every page makes has a roomier allowance than othe
     remoteAddress: '198.51.100.7',
   });
   assert.equal(asked.at(-1)!.max, 1200);
+});
+
+await test('a crowd on the public site looks the agency up once; an admin change shows at once', async (t) => {
+  const { app, looked } = await setup(config, true, 'admin');
+  t.after(() => app.close());
+  const visit = () => app.inject({ url: '/api/v1/public/tenant', headers: { host: 'localhost' } });
+  const answers = await Promise.all(Array.from({ length: 20 }, visit));
+  assert.ok(answers.every((answer) => answer.statusCode === 200 && answer.json().name === 'MSBD'));
+  assert.equal(looked.count, 1);
+
+  // Any other route asks afresh, so an agency that is turned off is out at once.
+  await app.inject({ url: '/api/v1/me/profile', headers: signedIn });
+  assert.equal(looked.count, 2);
+  await visit();
+  assert.equal(looked.count, 2);
+
+  await app.inject({ method: 'DELETE', url: '/api/v1/admin/branding/logo', headers: signedIn });
+  const before = looked.count;
+  await visit();
+  assert.equal(looked.count, before + 1);
 });
 
 await test('the public pictures and the draft a preview reads have a roomier allowance too', async (t) => {

@@ -86,7 +86,9 @@ import type { PhotoProcess } from '../process/photo-process.js';
 import type { CvProcess } from '../process/cv-process.js';
 import { fieldProblems } from '../io/http/validation.js';
 import type { ProfileService } from '../service/profile-service.js';
+import type { Tenant } from '../bo/identity.js';
 import './context.js';
+import { RecentAnswers } from './recent-answers.js';
 export interface AppDependencies {
   reviews: Pick<ReviewProcess, 'list' | 'pendingCount' | 'detail' | 'approve' | 'reject' | 'photo'>;
   clients: Pick<
@@ -310,6 +312,16 @@ export async function buildApp(deps: AppDependencies) {
           : req.ip,
     nameSpace: 'matrimony:rate:',
   });
+  // The agency with its public words and stories, which every public page asks for (27 December 2026).
+  const recentSites = new RecentAnswers<Tenant>();
+  const siteOf = async (hostname: string): Promise<Tenant> => {
+    const tenant = await deps.identities.tenant(hostname);
+    if (!deps.siteContent) return tenant;
+    return {
+      ...tenant,
+      publicConfig: await deps.siteContent.withStories(tenant.id, tenant.publicConfig),
+    };
+  };
   app.decorateRequest('tenant', null);
   app.decorateRequest('principal', null);
   app.decorateRequest('operator', null);
@@ -325,7 +337,10 @@ export async function buildApp(deps: AppDependencies) {
     const hostname = host.split(':')[0]!;
     if (config.NODE_ENV === 'production' && host !== hostname)
       throw new AppError(400, 'HOST_INVALID');
-    req.tenant = await deps.identities.tenant(hostname);
+    // Everything but the public site's own page asks afresh, so an agency that is turned off is out at once.
+    req.tenant = req.routeOptions.config.publicSite
+      ? await recentSites.get(hostname, () => siteOf(hostname))
+      : await deps.identities.tenant(hostname);
     req.canonicalOrigin = `${config.NODE_ENV === 'production' ? 'https' : 'http'}://${host}`;
     if (req.routeOptions.config.public === true) return;
     const parsed = bearerSchema.safeParse(req.headers.authorization);
@@ -347,6 +362,13 @@ export async function buildApp(deps: AppDependencies) {
       }))
     )
       throw new AppError(403, 'AGREEMENT_REQUIRED');
+  });
+  // An admin (or the platform owners) changed something: the next visitor sees it, without waiting for the memory
+  // to run out. Before the answer is sent, so the page the admin looks at next is already the new one.
+  app.addHook('onSend', async (req) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return;
+    if (req.principal?.role !== 'admin' && !req.operator) return;
+    recentSites.clear();
   });
   app.setErrorHandler((error, req, reply) => {
     const known = error instanceof AppError;
@@ -414,15 +436,15 @@ export async function buildApp(deps: AppDependencies) {
   // visitor address is passed on) must not be able to take the whole site down by browsing.
   app.get(
     '/api/v1/public/tenant',
-    { config: { public: true, rateLimit: { max: 1200, timeWindow: 60000 } } },
+    {
+      config: { public: true, publicSite: true, rateLimit: { max: 1200, timeWindow: 60000 } },
+    },
     async (req) => ({
       id: req.tenant!.id,
       name: req.tenant!.name,
       locale: req.tenant!.locale,
       isTest: req.tenant!.isTest === true,
-      content: deps.siteContent
-        ? await deps.siteContent.withStories(req.tenant!.id, req.tenant!.publicConfig)
-        : req.tenant!.publicConfig,
+      content: req.tenant!.publicConfig,
     }),
   );
   app.get('/api/v1/me', { schema: { response: { 200: selfResponseSchema } } }, async (req) =>
