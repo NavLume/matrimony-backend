@@ -2,6 +2,7 @@ import type { Transaction } from '../../config/database.js';
 import type {
   ChosenOption,
   Intent,
+  AskedFrom,
   HeardFrom,
   LeadMatch,
   LeadSource,
@@ -45,6 +46,7 @@ export interface NewConsultation {
   agentId: string | null;
   intent: Intent;
   heardFrom: HeardFrom | null;
+  askedFrom: AskedFrom | null;
   email: string | null;
   country: string | null;
   whatsapp: string | null;
@@ -57,7 +59,7 @@ const STAFF_SELECT = `SELECT l.id, l.kind, l.reference, l.name, l.phone_e164, l.
        l.country_code, l.whatsapp_e164, l.status, l.note, l.created_at,
        l.last_verified_at, l.visits, l.office, l.callback_requested_at, l.call_clicked_at,
        l.assigned_agent_id, ag.display_name AS agent_name, hb.display_name AS handled_by_name, l.handled_at,
-       l.intent, l.for_whom, l.heard_from, l.verified_at, l.visit_requested_at, l.visit_time, l.whatsapp_opened_at,
+       l.intent, l.for_whom, l.heard_from, l.asked_from, l.verified_at, l.visit_requested_at, l.visit_time, l.whatsapp_opened_at,
        l.chosen_option, l.option_chosen_at,
        l.source, l.utm_source, l.utm_medium, l.utm_campaign, l.utm_content, l.referrer_host, l.landing_path,
        l.first_seen_at, l.click_id, l.code_sent_at, l.registration_started_at, l.profile_id, m.member_code,
@@ -133,6 +135,7 @@ const staffLead = (row: Row): StaffLead => ({
   intent: text(row.intent) as StaffLead['intent'],
   forWhom: text(row.for_whom) as StaffLead['forWhom'],
   heardFrom: text(row.heard_from) as StaffLead['heardFrom'],
+  askedFrom: text(row.asked_from) as StaffLead['askedFrom'],
   verifiedAt: iso(row.verified_at),
   codeSentAt: iso(row.code_sent_at),
   registrationStartedAt: iso(row.registration_started_at),
@@ -301,13 +304,13 @@ export class ConsultationRepository {
          (agency_id, kind, reference, name, phone_e164, profile_id, source, utm_source, utm_medium, utm_campaign,
           utm_content, referrer_host, landing_path, first_seen_at, office, assigned_agent_id, ticket_hash, intent,
           click_id, last_verified_at, verified_at, callback_requested_at, code_sent_at, heard_from, email,
-          country_code, whatsapp_e164)
+          country_code, whatsapp_e164, asked_from)
        VALUES ($1, 'consultation', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
                CASE WHEN $19::text = 'verified' THEN now() END,
                CASE WHEN $19::text = 'verified' THEN now() END,
                CASE WHEN $19::text = 'callback' THEN now() END,
                CASE WHEN $19::text = 'code' THEN now() END,
-               $20, $21, $22, $23)
+               $20, $21, $22, $23, $24)
        ON CONFLICT (agency_id, reference) WHERE reference IS NOT NULL DO NOTHING
        RETURNING id`,
       [
@@ -334,6 +337,7 @@ export class ConsultationRepository {
         lead.email,
         lead.country,
         lead.whatsapp,
+        lead.askedFrom,
       ],
     );
     return ((result.rows[0] as Row | undefined)?.id as string | undefined) ?? null;

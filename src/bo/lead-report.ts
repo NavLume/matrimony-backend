@@ -25,6 +25,19 @@ export const leadFunnelQuerySchema = z
 /** A visit the browser reports: the same origin fields an enquiry carries. */
 export const visitInputSchema = z.object({ origin: z.unknown() }).strict();
 
+/** The free biodata maker's designs and files. The website keeps the same lists. */
+export const BIODATA_DESIGNS = ['gold', 'column', 'garden', 'plain'] as const;
+export const BIODATA_KINDS = ['pdf', 'picture'] as const;
+
+/** One biodata downloaded on the public site: which design and file, and nothing else. */
+export const biodataDownloadSchema = z
+  .object({
+    design: z.enum(BIODATA_DESIGNS, fail('invalidOption')),
+    kind: z.enum(BIODATA_KINDS, fail('invalidOption')),
+  })
+  .strict();
+export type BiodataDownload = z.infer<typeof biodataDownloadSchema>;
+
 export interface FunnelCounts {
   visits: number;
   leads: number;
@@ -40,6 +53,8 @@ export interface LeadFunnel {
   from: string;
   to: string;
   total: FunnelCounts;
+  /** Biodatas downloaded from the free biodata maker in the period. */
+  biodataDownloads: number;
   bySource: (FunnelCounts & { source: LeadSource })[];
   /** Staff-made links (and any tagged campaign), most enquiries first, at most 30. */
   byCampaign: (FunnelCounts & { campaign: string; source: LeadSource | null })[];

@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bySourceOf, leadFunnelQuerySchema, splitShare } from '../src/bo/lead-report.js';
+import {
+  biodataDownloadSchema,
+  bySourceOf,
+  leadFunnelQuerySchema,
+  splitShare,
+} from '../src/bo/lead-report.js';
 import type { LeadReportUnit } from '../src/db/service/lead-report-db-service.js';
 import { AppError } from '../src/exception/app-error.js';
 import { LeadReportService } from '../src/service/lead-report-service.js';
@@ -49,6 +54,8 @@ function setup(now = new Date('2026-11-21T20:00:00Z')) {
   const unit = {
     settings: async () => ({ leads: { oldSiteHosts: ['msbd-old.test'] } }),
     addVisit: async (...args: unknown[]) => void calls.push(['visit', ...args]),
+    addBiodataDownload: async (...args: unknown[]) => void calls.push(['download', ...args]),
+    biodataDownloads: async () => 7,
     visits: async () => [
       { source: 'qr', campaign: 'wedding-fair', visits: 12 },
       { source: 'facebook', campaign: '', visits: 30 },
@@ -101,6 +108,18 @@ void test('the funnel reads the last 30 days by default, adds the visits, and on
   assert.equal(funnel.bySource[0]!.visits, 12);
   assert.equal(funnel.bySource[0]!.paid, 8000);
   assert.equal(funnel.total.visits, 42);
+  assert.equal(funnel.biodataDownloads, 7);
   assert.equal(funnel.byCampaign[0]!.visits, 12);
   await assert.rejects(service.funnel(agent, {}), (e: AppError) => e.status === 403);
+});
+
+void test('a biodata download is counted on its Bangladesh day by design and file, and carries nothing else', async () => {
+  const { calls, service } = setup();
+  await service.recordBiodataDownload(
+    AGENCY,
+    biodataDownloadSchema.parse({ design: 'gold', kind: 'pdf' }),
+  );
+  assert.deepEqual(calls, [['download', AGENCY, '2026-11-22', { design: 'gold', kind: 'pdf' }]]);
+  assert.throws(() => biodataDownloadSchema.parse({ design: 'blue', kind: 'pdf' }));
+  assert.throws(() => biodataDownloadSchema.parse({ design: 'gold', kind: 'pdf', name: 'x' }));
 });

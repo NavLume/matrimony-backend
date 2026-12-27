@@ -1,6 +1,6 @@
 import type { Transaction } from '../../config/database.js';
 import type { LeadSource } from '../../../bo/consultation.js';
-import type { FunnelCounts } from '../../../bo/lead-report.js';
+import type { BiodataDownload, FunnelCounts } from '../../../bo/lead-report.js';
 
 type Row = Record<string, unknown>;
 
@@ -68,6 +68,36 @@ export class LeadReportRepository {
        ON CONFLICT (agency_id, day, source, campaign) DO UPDATE SET visits = site_visits.visits + 1`,
       [agencyId, day, source, campaign],
     );
+  }
+
+  /** One more biodata downloaded that day in this design and kind of file. */
+  async addBiodataDownload(
+    tx: Transaction,
+    agencyId: string,
+    day: string,
+    { design, kind }: BiodataDownload,
+  ) {
+    await tx.query(
+      `INSERT INTO matrimony.biodata_downloads (agency_id, day, design, kind, downloads)
+       VALUES ($1, $2::date, $3, $4, 1)
+       ON CONFLICT (agency_id, day, design, kind)
+       DO UPDATE SET downloads = biodata_downloads.downloads + 1`,
+      [agencyId, day, design, kind],
+    );
+  }
+
+  async biodataDownloads(
+    tx: Transaction,
+    agencyId: string,
+    from: string,
+    to: string,
+  ): Promise<number> {
+    const result = await tx.query(
+      `SELECT coalesce(sum(downloads), 0)::int AS downloads FROM matrimony.biodata_downloads
+        WHERE agency_id = $1 AND day BETWEEN $2::date AND $3::date`,
+      [agencyId, from, to],
+    );
+    return num((result.rows[0] as Row).downloads);
   }
 
   async visits(

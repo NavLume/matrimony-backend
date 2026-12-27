@@ -505,6 +505,7 @@ export class ConsultationService {
         agentId: extra.agentId,
         intent: input.intent,
         heardFrom: input.heardFrom ?? null,
+        askedFrom: input.askedFrom ?? null,
         email: input.email ?? null,
         country: input.country ?? null,
         whatsapp: input.whatsapp ?? null,

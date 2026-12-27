@@ -58,6 +58,9 @@ export const HEARD_FROM = [
   'other',
 ] as const;
 export type HeardFrom = (typeof HEARD_FROM)[number];
+/** Where on the site the number was left, when it was not the Talk to us form: after a free biodata download. */
+export const ASKED_FROM = ['biodata_maker'] as const;
+export type AskedFrom = (typeof ASKED_FROM)[number];
 /**
  * What a visitor does once the enquiry is saved: `adviser` (picked "talk to an adviser": the number was dialled on a
  * phone or shown on a computer), `call` (pressed the number to dial it), `whatsapp` (opened WhatsApp). `callback` and
@@ -149,7 +152,9 @@ export const consultationInputSchema = z
 export type ConsultationInput = z.output<typeof consultationInputSchema>;
 
 /** The code never arrived: the same details without a code, kept as an unverified call request. */
-export const unverifiedInputSchema = z.object(detailsShape).strict();
+export const unverifiedInputSchema = z
+  .object({ ...detailsShape, askedFrom: z.enum(ASKED_FROM, fail('invalidOption')).optional() })
+  .strict();
 export type UnverifiedInput = z.output<typeof unverifiedInputSchema>;
 
 /** The place step's country (profile codes) as two letters, for the enquiry a registration leaves. */
@@ -425,6 +430,8 @@ export interface StaffLead {
   forWhom: (typeof FOR_WHOM)[number] | null;
   /** What the visitor said about where they heard of the agency. */
   heardFrom: HeardFrom | null;
+  /** Where on the site the number was left, when it was not the Talk to us form. */
+  askedFrom: AskedFrom | null;
   /** When the number was first proved; null for an unverified call request or a code never typed. */
   verifiedAt: string | null;
   /** When a code was last asked for. With no verifiedAt and no callbackRequestedAt: a code never typed. */

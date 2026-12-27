@@ -1,6 +1,11 @@
 import { parseSettings } from '../bo/agency-settings.js';
 import { originSchema, sourceOf } from '../bo/consultation.js';
-import { bySourceOf, emptyCounts, type LeadFunnel } from '../bo/lead-report.js';
+import {
+  bySourceOf,
+  emptyCounts,
+  type BiodataDownload,
+  type LeadFunnel,
+} from '../bo/lead-report.js';
 import type { LeadReportDbService } from '../db/service/lead-report-db-service.js';
 import { AppError } from '../exception/app-error.js';
 import type { ProfileActor } from './profile-service.js';
@@ -38,6 +43,13 @@ export class LeadReportService {
     });
   }
 
+  /** Counts one biodata downloaded from the free biodata maker (nothing about the person). */
+  async recordBiodataDownload(agencyId: string, download: BiodataDownload): Promise<void> {
+    await this.db.inTransaction(agencyId, (unit) =>
+      unit.addBiodataDownload(agencyId, bdDay(this.now()), download),
+    );
+  }
+
   /** The funnel by source and by campaign for enquiries made from `from` to `to` (default: the last 30 days). */
   async funnel(actor: ProfileActor, query: { from?: string; to?: string }): Promise<LeadFunnel> {
     this.adminOnly(actor);
@@ -62,7 +74,8 @@ export class LeadReportService {
         ...row,
         visits: campaignVisits.get(row.campaign) ?? 0,
       }));
-      return { from, to, total, bySource, byCampaign };
+      const biodataDownloads = await unit.biodataDownloads(actor.agencyId, from, to);
+      return { from, to, total, biodataDownloads, bySource, byCampaign };
     });
   }
 

@@ -1035,6 +1035,24 @@ void test('where the visitor says they heard of us is kept beside the origin, ne
   );
 });
 
+void test('a number left after a biodata download is a call request that says so', async () => {
+  const { state, service } = setup();
+  const details = unverifiedInputSchema.parse({
+    name: 'Rahima',
+    phone: '01712345678',
+    askedFrom: 'biodata_maker',
+  });
+  await service.requestUnverified(AGENCY, details, null);
+  assert.equal(state.rows[0]!.askedFrom, 'biodata_maker');
+  assert.equal(state.rows[0]!.mode, 'callback');
+  assert.equal(state.rows[0]!.verified, false);
+  assert.throws(() => unverifiedInputSchema.parse({ ...details, askedFrom: 'elsewhere' }));
+  // The Talk to us form leaves it empty.
+  const plain = setup();
+  await plain.service.requestUnverified(AGENCY, input, null);
+  assert.equal(plain.state.rows[0]!.askedFrom, null);
+});
+
 void test('an email is optional on every path, kept when given, and updated by a returning visitor', async () => {
   const { state, service } = setup();
   // An empty box is no address; a bad one is refused; a good one is kept in lower case.

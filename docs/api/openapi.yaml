@@ -4552,6 +4552,12 @@ paths:
                     maxLength: 40,
                     description: 'Optional WhatsApp number (not proved).',
                   }
+                askedFrom:
+                  {
+                    type: string,
+                    enum: [biodata_maker],
+                    description: 'Where on the site the number was left, when it was not the Talk to us form (after a free biodata download). Kept on a new enquiry only.',
+                  }
       responses:
         '201':
           description: Kept. The reference, a ticket for the next step and the agency's two numbers.
@@ -4831,6 +4837,25 @@ paths:
               additionalProperties: false
               properties:
                 origin: { $ref: '#/components/schemas/LeadOrigin' }
+      responses:
+        '204': { description: Counted. }
+
+  /api/v1/public/biodata-downloads:
+    post:
+      tags: [Consultations]
+      summary: Count one biodata downloaded from the free biodata maker
+      description: Public, same-origin, 60 a minute per address. The biodata itself is made in the visitor's browser and never sent; only a count per Bangladesh day, design and kind of file is kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [design, kind]
+              properties:
+                design: { type: string, enum: [gold, column, garden, plain] }
+                kind: { type: string, enum: [pdf, picture] }
       responses:
         '204': { description: Counted. }
 
@@ -15171,11 +15196,14 @@ components:
         paid: { type: integer, description: 'Whole taka.' }
     LeadFunnel:
       type: object
-      required: [from, to, total, bySource, byCampaign]
+      required: [from, to, total, biodataDownloads, bySource, byCampaign]
       properties:
         from: { type: string, format: date }
         to: { type: string, format: date }
         total: { $ref: '#/components/schemas/FunnelCounts' }
+        biodataDownloads:
+          type: integer
+          description: Biodatas downloaded from the free biodata maker in the period.
         bySource:
           type: array
           items:
@@ -15227,6 +15255,7 @@ components:
           intent,
           forWhom,
           heardFrom,
+          askedFrom,
           verifiedAt,
           codeSentAt,
           registrationStartedAt,
@@ -15278,6 +15307,11 @@ components:
                 type: string,
                 enum: [facebook, google, youtube, whatsapp, friend, event, office, other],
               }
+            - type: 'null'
+        askedFrom:
+          description: Where on the site the number was left, when it was not the Talk to us form.
+          anyOf:
+            - { type: string, enum: [biodata_maker] }
             - type: 'null'
         verifiedAt:
           type: [string, 'null']
