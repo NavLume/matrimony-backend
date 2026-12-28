@@ -4681,11 +4681,36 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MatchLinkView' }
 
+  /api/v1/public/match-links/{token}/visits:
+    post:
+      tags: [Consultations]
+      summary: The first answers of a visitor on a match link made for many people
+      description: Makes a visit of their own under the link and returns the people who fit, with the visit's token in `visit`. The page keeps that token and uses it in place of the link's for `open` and `answers` from then on. 404 when the link is unknown, closed, past its days or made for one person. A hundred an hour per address.
+      security: []
+      parameters:
+        - {
+            name: token,
+            in: path,
+            required: true,
+            schema: { type: string, pattern: '^[a-z0-9]{12}$' },
+          }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchAnswers' }
+      responses:
+        '201':
+          description: The people who fit, and the visitor's own token.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchLinkView' }
+
   /api/v1/public/match-links/{token}/answers:
     post:
       tags: [Consultations]
       summary: The visitor says whom they look for and sees up to three who fit
-      description: No name is ever shown and every photo is blurred. The answers may be given three times in all (409 MATCH_LINK_USED_UP after that); the same answers again return the same people and use nothing up.
+      description: No name is ever shown and every photo is blurred. The answers may be given three times in all (409 MATCH_LINK_USED_UP after that); the same answers again return the same people and use nothing up. On a link made for many, use `visits` first (404 here).
       security: []
       parameters:
         - {
@@ -4723,8 +4748,8 @@ paths:
                   links: { type: array, items: { $ref: '#/components/schemas/MatchLink' } }
     post:
       tags: [Consultations]
-      summary: Make a match link for one person
-      description: Agents and admins. The link works for seven days.
+      summary: Make a match link for one person or for many
+      description: Agents and admins. A link for one person works for seven days, one for many (`shared`) for thirty.
       requestBody:
         required: true
         content:
@@ -4742,6 +4767,12 @@ paths:
                     description: Whom it is for; never shown to the visitor.,
                   }
                 locale: { type: string, enum: [bn, en], default: bn }
+                shared:
+                  {
+                    type: boolean,
+                    default: false,
+                    description: 'For many people, for a group post or an email to a list.',
+                  }
       responses:
         '201':
           description: The new link.
@@ -14530,6 +14561,7 @@ components:
           answers,
           shown,
           lead,
+          visits,
         ]
       properties:
         id: { type: string, format: uuid }
@@ -14558,14 +14590,39 @@ components:
         shown: { type: integer, minimum: 0, maximum: 3 }
         lead:
           anyOf:
+            - { $ref: '#/components/schemas/MatchLinkLead' }
+            - { type: 'null' }
+        visits:
+          description: Only for a link made for many people, else null.
+          anyOf:
             - type: object
               additionalProperties: false
-              required: [reference, name, registered]
+              required: [opened, looked, leads, people]
               properties:
-                reference: { type: string }
-                name: { type: string }
-                registered: { type: boolean, description: It came from the registration form. }
+                opened:
+                  { type: integer, description: Openings before any answer; a reload counts again. }
+                looked: { type: integer, description: People who answered. }
+                leads: { type: integer, description: People who left a number or registered. }
+                people:
+                  type: array
+                  maxItems: 50
+                  description: Those who left a number or registered, newest first.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [lead, answers]
+                    properties:
+                      lead: { $ref: '#/components/schemas/MatchLinkLead' }
+                      answers: { $ref: '#/components/schemas/MatchAnswers' }
             - { type: 'null' }
+    MatchLinkLead:
+      type: object
+      additionalProperties: false
+      required: [reference, name, registered]
+      properties:
+        reference: { type: string }
+        name: { type: string }
+        registered: { type: boolean, description: It came from the registration form. }
     MatchLinkCard:
       type: object
       additionalProperties: false
@@ -14603,9 +14660,16 @@ components:
     MatchLinkView:
       type: object
       additionalProperties: false
-      required: [adviser, seeking, answersLeft, cards, others, more]
+      required: [adviser, shared, visit, seeking, answersLeft, cards, others, more]
       properties:
         adviser: { type: [string, 'null'], description: The agent who sent the link. }
+        shared:
+          { type: boolean, description: Made for many people; the first answers go to `visits`. }
+        visit:
+          {
+            type: [string, 'null'],
+            description: "The visitor's own token, returned by `visits` only.",
+          }
         seeking: { type: [string, 'null'], enum: [bride, groom, null] }
         answersLeft: { type: integer, minimum: 0, maximum: 3 }
         cards: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/MatchLinkCard' } }

@@ -38,6 +38,7 @@ export class MatchLinkDbService {
       forgetOld: (...a) => repo.forgetOld(tx, ...a),
       lockByToken: (...a) => repo.lockByToken(tx, ...a),
       markOpened: (...a) => repo.markOpened(tx, ...a),
+      countOpening: (...a) => repo.countOpening(tx, ...a),
       saveAnswers: (...a) => repo.saveAnswers(tx, ...a),
       fits: (...a) => repo.fits(tx, ...a),
       stillShown: (...a) => repo.stillShown(tx, ...a),

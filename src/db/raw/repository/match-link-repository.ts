@@ -1,9 +1,11 @@
 import {
   MATCH_CARDS,
+  PEOPLE_LISTED,
   matchLinkPath,
   matchLinkState,
   type MatchAnswers,
   type MatchLink,
+  type MatchLinkLead,
 } from '../../../bo/match-link.js';
 import type { Transaction } from '../../config/database.js';
 
@@ -19,6 +21,8 @@ export interface MatchLinkRow {
   expiresAt: string;
   closedAt: string | null;
   openedAt: string | null;
+  locale: 'bn' | 'en';
+  shared: boolean;
   answerCount: number;
   answers: MatchAnswers | null;
   shown: string[];
@@ -28,10 +32,23 @@ const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : n
 
 const SELECT = `SELECT k.id, k.token, k.label, k.locale, k.created_by, k.created_at, k.expires_at, k.closed_at,
        k.opened_at, k.answered_at, k.answers, cardinality(k.shown) AS shown_count, a.display_name AS created_by_name,
-       l.reference, l.name AS lead_name, l.registration_started_at IS NOT NULL AS registered
+       l.reference, l.name AS lead_name, l.registration_started_at IS NOT NULL AS registered,
+       k.shared, k.open_count, v.looked, v.leads, v.people
   FROM matrimony.match_links k
   LEFT JOIN matrimony.accounts a ON a.agency_id = k.agency_id AND a.id = k.created_by
-  LEFT JOIN matrimony.website_leads l ON l.agency_id = k.agency_id AND l.id = k.lead_id`;
+  LEFT JOIN matrimony.website_leads l ON l.agency_id = k.agency_id AND l.id = k.lead_id
+  LEFT JOIN LATERAL (
+    SELECT count(*)::int AS looked, count(c.lead_id)::int AS leads,
+           (SELECT json_agg(p.person ORDER BY p.answered_at DESC) FROM (
+              SELECT o.answered_at, json_build_object('answers', o.answers, 'lead', json_build_object(
+                       'reference', w.reference, 'name', coalesce(w.name, ''),
+                       'registered', w.registration_started_at IS NOT NULL)) AS person
+                FROM matrimony.match_links o
+                JOIN matrimony.website_leads w ON w.agency_id = o.agency_id AND w.id = o.lead_id
+               WHERE o.agency_id = k.agency_id AND o.parent_id = k.id
+               ORDER BY o.answered_at DESC LIMIT ${PEOPLE_LISTED}) p) AS people
+      FROM matrimony.match_links c
+     WHERE c.agency_id = k.agency_id AND c.parent_id = k.id) v ON k.shared`;
 
 const toLink = (row: Row, now: Date): MatchLink => {
   const expiresAt = iso(row.expires_at)!;
@@ -56,6 +73,15 @@ const toLink = (row: Row, now: Date): MatchLink => {
           registered: row.registered === true,
         }
       : null,
+    visits:
+      row.shared === true
+        ? {
+            opened: Number(row.open_count),
+            looked: Number(row.looked),
+            leads: Number(row.leads),
+            people: (row.people as { lead: MatchLinkLead; answers: MatchAnswers }[] | null) ?? [],
+          }
+        : null,
   };
 };
 
@@ -82,7 +108,7 @@ export class MatchLinkRepository {
     now: Date,
   ): Promise<MatchLink[]> {
     const result = await tx.query(
-      `${SELECT} WHERE k.agency_id = $1 AND ($2::uuid IS NULL OR k.created_by = $2)
+      `${SELECT} WHERE k.agency_id = $1 AND k.parent_id IS NULL AND ($2::uuid IS NULL OR k.created_by = $2)
         ORDER BY k.created_at DESC, k.id LIMIT 500`,
       [agencyId, madeBy],
     );
@@ -90,7 +116,10 @@ export class MatchLinkRepository {
   }
 
   async one(tx: Transaction, agencyId: string, id: string, now: Date): Promise<MatchLink | null> {
-    const result = await tx.query(`${SELECT} WHERE k.agency_id = $1 AND k.id = $2`, [agencyId, id]);
+    const result = await tx.query(
+      `${SELECT} WHERE k.agency_id = $1 AND k.id = $2 AND k.parent_id IS NULL`,
+      [agencyId, id],
+    );
     const row = result.rows[0] as Row | undefined;
     return row ? toLink(row, now) : null;
   }
@@ -99,20 +128,39 @@ export class MatchLinkRepository {
   async insert(
     tx: Transaction,
     agencyId: string,
-    link: { token: string; label: string; locale: string; createdBy: string; expiresAt: Date },
+    link: {
+      token: string;
+      label: string;
+      locale: string;
+      createdBy: string;
+      expiresAt: Date;
+      shared: boolean;
+      /** The link for many a visit belongs to. */
+      parentId?: string;
+    },
   ): Promise<string | null> {
     const result = await tx.query(
-      `INSERT INTO matrimony.match_links (agency_id, token, label, locale, created_by, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (token) DO NOTHING RETURNING id`,
-      [agencyId, link.token, link.label, link.locale, link.createdBy, link.expiresAt],
+      `INSERT INTO matrimony.match_links (agency_id, token, label, locale, created_by, expires_at, shared, parent_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (token) DO NOTHING RETURNING id`,
+      [
+        agencyId,
+        link.token,
+        link.label,
+        link.locale,
+        link.createdBy,
+        link.expiresAt,
+        link.shared,
+        link.parentId ?? null,
+      ],
     );
     return ((result.rows[0] as Row | undefined)?.id as string | undefined) ?? null;
   }
 
+  /** Stops a link, and the visits of a link for many with it. */
   async close(tx: Transaction, agencyId: string, id: string) {
     await tx.query(
       `UPDATE matrimony.match_links SET closed_at = coalesce(closed_at, now())
-        WHERE agency_id = $1 AND id = $2`,
+        WHERE agency_id = $1 AND (id = $2 OR parent_id = $2)`,
       [agencyId, id],
     );
   }
@@ -120,7 +168,9 @@ export class MatchLinkRepository {
   /** Forgets links that stopped before `before` and brought nobody. */
   async forgetOld(tx: Transaction, agencyId: string, before: Date) {
     await tx.query(
-      `DELETE FROM matrimony.match_links WHERE agency_id = $1 AND expires_at < $2 AND lead_id IS NULL`,
+      `DELETE FROM matrimony.match_links k WHERE k.agency_id = $1 AND k.expires_at < $2 AND k.lead_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM matrimony.match_links c
+                           WHERE c.agency_id = k.agency_id AND c.parent_id = k.id AND c.lead_id IS NOT NULL)`,
       [agencyId, before],
     );
   }
@@ -148,10 +198,21 @@ export class MatchLinkRepository {
       expiresAt: iso(row.expires_at)!,
       closedAt: iso(row.closed_at),
       openedAt: iso(row.opened_at),
+      locale: row.locale as 'bn' | 'en',
+      shared: row.shared === true,
       answerCount: Number(row.answer_count),
       answers: (row.answers as MatchAnswers | null) ?? null,
       shown: row.shown as string[],
     };
+  }
+
+  /** A link for many counts every opening; one made for a person only notes the first. */
+  async countOpening(tx: Transaction, agencyId: string, id: string) {
+    await tx.query(
+      `UPDATE matrimony.match_links SET opened_at = coalesce(opened_at, now()), open_count = open_count + 1
+        WHERE agency_id = $1 AND id = $2`,
+      [agencyId, id],
+    );
   }
 
   async markOpened(tx: Transaction, agencyId: string, id: string) {

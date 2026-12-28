@@ -46,6 +46,8 @@ function fake(start: Partial<MatchLinkRow> = {}) {
     expiresAt: '2027-01-04T06:00:00.000Z',
     closedAt: null,
     openedAt: null,
+    locale: 'bn',
+    shared: false,
     answerCount: 0,
     answers: null,
     shown: [],
@@ -57,6 +59,9 @@ function fake(start: Partial<MatchLinkRow> = {}) {
     hidden: new Set<string>(),
     events: [] as string[],
     tokens: [] as string[],
+    opened: 0,
+    visits: [] as Record<string, unknown>[],
+    expiresAt: null as Date | null,
     listedFor: undefined as string | null | undefined,
   };
   const link = (): MatchLink => ({
@@ -73,6 +78,7 @@ function fake(start: Partial<MatchLinkRow> = {}) {
     answers: row.answers,
     shown: row.shown.length,
     lead: null,
+    visits: null,
   });
   const unit = {
     list: async (_a: string, madeBy: string | null) => {
@@ -80,8 +86,16 @@ function fake(start: Partial<MatchLinkRow> = {}) {
       return [link()];
     },
     one: async (_a: string, id: string) => (id === LINK ? link() : null),
-    insert: async (_a: string, input: { token: string }) => {
+    insert: async (
+      _a: string,
+      input: { token: string; expiresAt: Date; parentId?: string; createdBy: string },
+    ) => {
       state.tokens.push(input.token);
+      state.expiresAt = input.expiresAt;
+      if (input.parentId) {
+        state.visits.push({ ...input });
+        return `visit-${state.visits.length}`;
+      }
       return state.tokens.length === 1 ? null : LINK; // the first token is taken
     },
     close: async () => {
@@ -92,7 +106,11 @@ function fake(start: Partial<MatchLinkRow> = {}) {
     markOpened: async () => {
       row.openedAt = NOW.toISOString();
     },
-    saveAnswers: async (_a: string, _i: string, answers: MatchAnswers, shown: string[]) => {
+    countOpening: async () => {
+      state.opened += 1;
+    },
+    saveAnswers: async (_a: string, id: string, answers: MatchAnswers, shown: string[]) => {
+      if (id !== LINK) return void Object.assign(state.visits.at(-1)!, { answers, shown });
       Object.assign(row, { answers, shown, answerCount: row.answerCount + 1 });
     },
     fits: async (_a: string, answers: MatchAnswers, limit: number) => {
@@ -135,7 +153,11 @@ void test('the answers are checked: real codes, adult ages, the lower age first'
 
 void test('staff make a link with a fresh token; an agent reads only their own, an admin all, a member none', async () => {
   const { state, service } = fake();
-  const link = await service.create(actor('agent', AGENT), { label: 'Rafi', locale: 'bn' }, 'c');
+  const link = await service.create(
+    actor('agent', AGENT),
+    { label: 'Rafi', locale: 'bn', shared: false },
+    'c',
+  );
   assert.equal(link.id, LINK);
   assert.equal(state.tokens.length, 2);
   for (const token of state.tokens) assert.match(token, /^[a-z2-9]{12}$/);
@@ -210,4 +232,42 @@ void test('the storage key of a photo never reaches the visitor, also when the p
   assert.equal(view.cards[0]!.photo, null);
   assert.deepEqual(view.others, []);
   assert.ok(!JSON.stringify(view).includes('photos/'));
+});
+
+void test('a link for many lasts longer, and each visitor gets a visit and a token of their own', async () => {
+  const made = fake();
+  await made.service.create(
+    actor('agent', AGENT),
+    { label: 'Email list', locale: 'bn', shared: true },
+    'c',
+  );
+  assert.equal(made.state.expiresAt!.toISOString(), '2027-01-27T06:00:00.000Z');
+
+  const { service, state } = fake({ shared: true });
+  for (let i = 0; i < 2; i++) {
+    const empty = await service.open(AGENCY, TOKEN);
+    assert.deepEqual([empty.shared, empty.seeking, empty.answersLeft], [true, null, 3]);
+  }
+  assert.equal(state.opened, 2);
+  const first = await service.visit(AGENCY, TOKEN, ANSWERS);
+  const second = await service.visit(AGENCY, TOKEN, { ...ANSWERS, seeking: 'groom' });
+  assert.deepEqual([first.cards.length, second.cards.length], [3, 0]);
+  assert.deepEqual([first.shared, first.answersLeft], [false, 2]);
+  assert.match(first.visit!, /^[a-z2-9]{12}$/);
+  assert.notEqual(first.visit, second.visit);
+  // The visits belong to the same agent and end with the link; the link itself keeps no answers.
+  for (const visit of state.visits)
+    assert.deepEqual([visit.parentId, visit.createdBy], [LINK, AGENT]);
+  assert.equal((state.visits[0]!.expiresAt as Date).toISOString(), state.row.expiresAt);
+  assert.equal(state.row.answers, null);
+});
+
+void test('a link for many takes no answers itself, and one for a person makes no visits', async () => {
+  await assert.rejects(
+    fake({ shared: true }).service.answer(AGENCY, TOKEN, ANSWERS),
+    code('NOT_FOUND'),
+  );
+  await assert.rejects(fake().service.visit(AGENCY, TOKEN, ANSWERS), code('NOT_FOUND'));
+  const closed = fake({ shared: true, closedAt: NOW.toISOString() });
+  await assert.rejects(closed.service.visit(AGENCY, TOKEN, ANSWERS), code('NOT_FOUND'));
 });

@@ -7,12 +7,16 @@ import type { FileStorage } from '../storage/service/file-storage.js';
 /** The visitor's side of a match link: the service's rules, plus the pictures, blurred here so no clear one leaves. */
 export class MatchLinkProcess {
   constructor(
-    private readonly links: Pick<MatchLinkService, 'open' | 'answer'>,
+    private readonly links: Pick<MatchLinkService, 'open' | 'visit' | 'answer'>,
     private readonly storage: FileStorage,
   ) {}
 
   async open(agencyId: string, token: string): Promise<MatchLinkView> {
     return this.withPictures(await this.links.open(agencyId, token));
+  }
+
+  async visit(agencyId: string, token: string, answers: MatchAnswers): Promise<MatchLinkView> {
+    return this.withPictures(await this.links.visit(agencyId, token, answers));
   }
 
   async answer(agencyId: string, token: string, answers: MatchAnswers): Promise<MatchLinkView> {

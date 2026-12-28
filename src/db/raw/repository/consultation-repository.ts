@@ -304,11 +304,11 @@ export class ConsultationRepository {
     return row ? { id: row.id as string, agentId: (row.agent_id as string | null) ?? null } : null;
   }
 
-  /** The first enquiry a match link brought is kept on it. */
+  /** The first enquiry a match link brought is kept on it (a link for many keeps them on its visits). */
   async joinMatchLink(tx: Transaction, agencyId: string, linkId: string, leadId: string) {
     await tx.query(
       `UPDATE matrimony.match_links SET lead_id = $3
-        WHERE agency_id = $1 AND id = $2 AND lead_id IS NULL`,
+        WHERE agency_id = $1 AND id = $2 AND lead_id IS NULL AND NOT shared`,
       [agencyId, linkId, leadId],
     );
   }

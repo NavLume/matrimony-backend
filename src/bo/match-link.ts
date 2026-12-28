@@ -15,11 +15,17 @@ import type { TrialDetails } from './trial.js';
  * - The same link always shows the same three. The answers may be corrected twice, no more, so a link cannot be used
  *   to walk through the clients.
  * - Only people who may be seen beyond their adviser's own introductions are shown (see `mayAppearInTrial`).
+ * - A link can also be made for many people (a group post, an email to a list). It works longer, everybody gets an
+ *   empty form, and the first answers make a visit of their own, with its own token, that follows the rules above.
  * - A number left there, or a registration, becomes an enquiry of the person who sent the link.
  */
 const fail = (key: string) => ({ error: key });
 
 export const MATCH_LINK_DAYS = 7;
+/** A link for many: people open an email or a post days later. */
+export const SHARED_LINK_DAYS = 30;
+/** The people a link for many brought, listed for staff (newest first); the counts cover everybody. */
+export const PEOPLE_LISTED = 50;
 export const MATCH_CARDS = 3;
 export const MAX_ANSWERS = 3;
 /** Links nobody left a number on are deleted this long after they stop. */
@@ -31,6 +37,7 @@ export const matchLinkInputSchema = z
   .object({
     label: z.string(fail('required')).trim().min(2, fail('required')).max(80, fail('tooLong')),
     locale: z.enum(REGISTRATION_LOCALES, fail('invalidOption')).default('bn'),
+    shared: z.boolean(fail('invalidOption')).default(false),
   })
   .strict();
 export type MatchLinkInput = z.output<typeof matchLinkInputSchema>;
@@ -69,6 +76,13 @@ export function matchLinkState(
 export const matchLinkPath = (link: { token: string; locale: string }) =>
   `/${link.locale}/m/${link.token}`;
 
+/** The enquiry a link brought; `registered` when it came from the registration form. */
+export interface MatchLinkLead {
+  reference: string;
+  name: string;
+  registered: boolean;
+}
+
 /** A link as staff see it. */
 export interface MatchLink {
   id: string;
@@ -84,8 +98,14 @@ export interface MatchLink {
   answers: MatchAnswers | null;
   /** How many clients were shown (0 to 3). */
   shown: number;
-  /** The enquiry it brought; `registered` when it came from the registration form. */
-  lead: { reference: string; name: string; registered: boolean } | null;
+  lead: MatchLinkLead | null;
+  /** Only for a link made for many people: how far they got, and who left a number or registered. */
+  visits: {
+    opened: number;
+    looked: number;
+    leads: number;
+    people: { lead: MatchLinkLead; answers: MatchAnswers }[];
+  } | null;
 }
 
 /**
@@ -108,6 +128,10 @@ export interface MatchLinkCard extends TrialDetails {
 export interface MatchLinkView {
   /** The adviser who sent the link; null when an admin did. */
   adviser: string | null;
+  /** Made for many: the first answers go to `visits`, and the page goes on with the token that returns. */
+  shared: boolean;
+  /** The visitor's own token, returned once by `visits`. */
+  visit: string | null;
   seeking: MatchAnswers['seeking'] | null;
   answersLeft: number;
   cards: MatchLinkCard[];

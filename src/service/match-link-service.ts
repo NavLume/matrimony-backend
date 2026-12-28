@@ -6,6 +6,7 @@ import {
   MATCH_CARDS,
   MATCH_LINK_DAYS,
   MAX_ANSWERS,
+  SHARED_LINK_DAYS,
   matchLinkState,
   type FitReason,
   type MatchAnswers,
@@ -59,18 +60,14 @@ export class MatchLinkService {
     const now = this.now();
     return this.db.inTransaction(actor.agencyId, async (unit) => {
       await unit.forgetOld(actor.agencyId, new Date(now.getTime() - KEEP_ENDED_DAYS * DAY));
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const id = await unit.insert(actor.agencyId, {
-          ...input,
-          token: this.token(),
-          createdBy: actor.accountId,
-          expiresAt: new Date(now.getTime() + MATCH_LINK_DAYS * DAY),
-        });
-        if (!id) continue;
-        await unit.appendEvent(this.event(actor, id, 'match_link.created', correlationId));
-        return (await unit.one(actor.agencyId, id, now))!;
-      }
-      throw new AppError(503, 'TRY_AGAIN');
+      const days = input.shared ? SHARED_LINK_DAYS : MATCH_LINK_DAYS;
+      const { id } = await this.insert(unit, actor.agencyId, {
+        ...input,
+        createdBy: actor.accountId,
+        expiresAt: new Date(now.getTime() + days * DAY),
+      });
+      await unit.appendEvent(this.event(actor, id, 'match_link.created', correlationId));
+      return (await unit.one(actor.agencyId, id, now))!;
     });
   }
 
@@ -94,8 +91,40 @@ export class MatchLinkService {
   async open(agencyId: string, token: string): Promise<MatchLinkDraft> {
     return this.db.inTransaction(agencyId, async (unit) => {
       const link = await this.working(unit, agencyId, token);
-      if (!link.openedAt) await unit.markOpened(agencyId, link.id);
+      if (link.shared) await unit.countOpening(agencyId, link.id);
+      else if (!link.openedAt) await unit.markOpened(agencyId, link.id);
       return this.view(unit, agencyId, link);
+    });
+  }
+
+  /**
+   * The first answers of somebody on a link for many: a visit of their own under it, whose token the page keeps. It
+   * ends with the link, and belongs to the same member of staff.
+   */
+  async visit(agencyId: string, token: string, answers: MatchAnswers): Promise<MatchLinkDraft> {
+    return this.db.inTransaction(agencyId, async (unit) => {
+      const link = await this.working(unit, agencyId, token);
+      if (!link.shared) throw new AppError(404, 'NOT_FOUND');
+      const visit = await this.insert(unit, agencyId, {
+        label: link.label,
+        locale: link.locale,
+        createdBy: link.createdBy,
+        expiresAt: new Date(link.expiresAt),
+        shared: false,
+        parentId: link.id,
+      });
+      const { ids: shown } = await unit.fits(agencyId, answers, MATCH_CARDS);
+      await unit.markOpened(agencyId, visit.id);
+      await unit.saveAnswers(agencyId, visit.id, answers, shown);
+      const view = await this.view(unit, agencyId, {
+        ...link,
+        id: visit.id,
+        shared: false,
+        answers,
+        shown,
+        answerCount: 1,
+      });
+      return { ...view, visit: visit.token };
     });
   }
 
@@ -103,6 +132,7 @@ export class MatchLinkService {
   async answer(agencyId: string, token: string, answers: MatchAnswers): Promise<MatchLinkDraft> {
     return this.db.inTransaction(agencyId, async (unit) => {
       const link = await this.working(unit, agencyId, token);
+      if (link.shared) throw new AppError(404, 'NOT_FOUND');
       const same =
         link.answers !== null &&
         (Object.keys(answers) as (keyof MatchAnswers)[]).every(
@@ -128,6 +158,8 @@ export class MatchLinkService {
   ): Promise<MatchLinkDraft> {
     const base = {
       adviser: link.adviser,
+      shared: link.shared,
+      visit: null,
       seeking: link.answers?.seeking ?? null,
       answersLeft: MAX_ANSWERS - link.answerCount,
     };
@@ -154,6 +186,20 @@ export class MatchLinkService {
       if (key) otherKeys.push(key);
     }
     return { ...base, cards, otherKeys, more: fitCountOf(Math.max(0, all.total - cards.length)) };
+  }
+
+  /** Stores a link or a visit under a token nobody has. */
+  private async insert(
+    unit: MatchLinkUnit,
+    agencyId: string,
+    link: Omit<Parameters<MatchLinkUnit['insert']>[1], 'token'>,
+  ): Promise<{ id: string; token: string }> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const token = this.token();
+      const id = await unit.insert(agencyId, { ...link, token });
+      if (id) return { id, token };
+    }
+    throw new AppError(503, 'TRY_AGAIN');
   }
 
   private async working(unit: MatchLinkUnit, agencyId: string, token: string) {

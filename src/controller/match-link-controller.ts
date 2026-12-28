@@ -11,6 +11,8 @@ const staffOnly = { roles: ['admin' as const, 'agent' as const] };
 const write = { rateLimit: { max: 30, timeWindow: 60000 } };
 // Per address: phones on one mobile network share an address, so it is wide; a link has about 59 random bits.
 const visitor = { public: true, rateLimit: { max: 300, timeWindow: 600000 } };
+// Every visit on a link for many brings three new answers, so an address gets fewer of those.
+const visits = { public: true, rateLimit: { max: 100, timeWindow: 3600000 } };
 const idParams = z.object({ id: z.uuid() });
 const tokenParams = z.object({ token: matchTokenSchema });
 
@@ -18,7 +20,7 @@ const tokenParams = z.object({ token: matchTokenSchema });
 export function registerMatchLinkController(
   app: FastifyInstance,
   service: Pick<MatchLinkService, 'list' | 'create' | 'close'>,
-  process: Pick<MatchLinkProcess, 'open' | 'answer'>,
+  process: Pick<MatchLinkProcess, 'open' | 'visit' | 'answer'>,
 ) {
   const actor = (req: {
     principal: { agencyId: string; id: string; role: ProfileActor['role'] } | null;
@@ -46,6 +48,15 @@ export function registerMatchLinkController(
     return reply
       .header('cache-control', 'no-store')
       .send(await process.answer(req.tenant!.id, token, matchAnswersSchema.parse(req.body)));
+  });
+
+  app.post('/api/v1/public/match-links/:token/visits', { config: visits }, async (req, reply) => {
+    sameOrigin(req);
+    const { token } = tokenParams.parse(req.params);
+    return reply
+      .code(201)
+      .header('cache-control', 'no-store')
+      .send(await process.visit(req.tenant!.id, token, matchAnswersSchema.parse(req.body)));
   });
 
   app.get('/api/v1/staff/match-links', { config: staffOnly }, async (req) => ({
