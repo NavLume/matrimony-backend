@@ -58,8 +58,11 @@ export const HEARD_FROM = [
   'other',
 ] as const;
 export type HeardFrom = (typeof HEARD_FROM)[number];
-/** Where on the site the number was left, when it was not the Talk to us form: after a free biodata download. */
-export const ASKED_FROM = ['biodata_maker'] as const;
+/**
+ * Where on the site the number was left, when it was not the Talk to us form: after a free biodata download, or on a
+ * private page of matches a member of staff sent (bo/match-link.ts).
+ */
+export const ASKED_FROM = ['biodata_maker', 'match_link'] as const;
 export type AskedFrom = (typeof ASKED_FROM)[number];
 /**
  * What a visitor does once the enquiry is saved: `adviser` (picked "talk to an adviser": the number was dialled on a

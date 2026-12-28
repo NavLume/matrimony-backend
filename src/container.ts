@@ -76,6 +76,10 @@ import { ConsultationRepository } from './db/raw/repository/consultation-reposit
 import { ConsultationProcess } from './process/consultation-process.js';
 import { LeadEmailCodes } from './process/lead-email-codes.js';
 import { CampaignLinkService } from './service/campaign-link-service.js';
+import { MatchLinkService } from './service/match-link-service.js';
+import { MatchLinkDbService } from './db/service/match-link-db-service.js';
+import { MatchLinkRepository } from './db/raw/repository/match-link-repository.js';
+import { MatchLinkProcess } from './process/match-link-process.js';
 import { BlogService } from './service/blog-service.js';
 import { BlogDbService } from './db/service/blog-db-service.js';
 import { BlogRepository } from './db/raw/repository/blog-repository.js';
@@ -464,6 +468,14 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
     const consultations = new ConsultationService(
       new ConsultationDbService(db, new ConsultationRepository(), new EventRepository()),
     );
+    const matchLinks = new MatchLinkService(
+      new MatchLinkDbService(
+        db,
+        new MatchLinkRepository(),
+        new TrialRepository(),
+        new EventRepository(),
+      ),
+    );
     // A registration by email is a lead from the moment the form is sent, even if the link is never opened.
     access.afterRegistrationStarted = async (context, input) => {
       const lead = leadFromRegistration(input);
@@ -563,6 +575,8 @@ export async function createApiContainer(config: AppConfig, logger: Logger) {
         new LeadEmailCodes(new PhoneCodeRepository(redis), throttle, box, mailer, logger),
       ),
       leadReports: new LeadReportService(new LeadReportDbService(db, new LeadReportRepository())),
+      matchLinks,
+      matchLinkProcess: new MatchLinkProcess(matchLinks, storage),
       campaignLinks: new CampaignLinkService(
         new CampaignLinkDbService(db, new CampaignLinkRepository(), new EventRepository()),
       ),

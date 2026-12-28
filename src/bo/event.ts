@@ -159,6 +159,8 @@ export const eventSchema = z
       'campaign_link.created',
       'campaign_link.archived',
       'campaign_link.restored',
+      'match_link.created',
+      'match_link.closed',
       'staff.work_phone_changed',
       'blog.created',
       'blog.updated',

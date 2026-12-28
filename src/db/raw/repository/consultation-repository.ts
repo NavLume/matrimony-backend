@@ -287,6 +287,32 @@ export class ConsultationRepository {
     return ((result.rows[0] as Row | undefined)?.id as string | undefined) ?? null;
   }
 
+  /** The match link a visitor came through, with its maker when they are an active agent (bo/match-link.ts). */
+  async matchLink(
+    tx: Transaction,
+    agencyId: string,
+    token: string,
+  ): Promise<{ id: string; agentId: string | null } | null> {
+    const result = await tx.query(
+      `SELECT k.id, CASE WHEN a.role = 'agent' AND a.status = 'active' THEN a.id END AS agent_id
+         FROM matrimony.match_links k
+         JOIN matrimony.accounts a ON a.agency_id = k.agency_id AND a.id = k.created_by
+        WHERE k.agency_id = $1 AND k.token = $2`,
+      [agencyId, token],
+    );
+    const row = result.rows[0] as Row | undefined;
+    return row ? { id: row.id as string, agentId: (row.agent_id as string | null) ?? null } : null;
+  }
+
+  /** The first enquiry a match link brought is kept on it. */
+  async joinMatchLink(tx: Transaction, agencyId: string, linkId: string, leadId: string) {
+    await tx.query(
+      `UPDATE matrimony.match_links SET lead_id = $3
+        WHERE agency_id = $1 AND id = $2 AND lead_id IS NULL`,
+      [agencyId, linkId, leadId],
+    );
+  }
+
   /** Whether the account is still an active agent or admin (an enquiry keeps its agent only while they are). */
   async isActiveStaff(tx: Transaction, agencyId: string, accountId: string): Promise<boolean> {
     const result = await tx.query(

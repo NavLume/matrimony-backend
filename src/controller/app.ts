@@ -35,6 +35,7 @@ import { registerSiteContentController } from './site-content-controller.js';
 import { registerShowcaseController } from './showcase-controller.js';
 import { registerConsultationController } from './consultation-controller.js';
 import { registerCampaignLinkController } from './campaign-link-controller.js';
+import { registerMatchLinkController } from './match-link-controller.js';
 import { registerBlogController } from './blog-controller.js';
 import { registerPackageController } from './package-controller.js';
 import { registerFaqController } from './faq-controller.js';
@@ -209,6 +210,8 @@ export interface AppDependencies {
   consultations?: Parameters<typeof registerConsultationController>[1];
   consultationProcess?: Parameters<typeof registerConsultationController>[2];
   campaignLinks?: Parameters<typeof registerCampaignLinkController>[1];
+  matchLinks?: Parameters<typeof registerMatchLinkController>[1];
+  matchLinkProcess?: Parameters<typeof registerMatchLinkController>[2];
   blog?: Parameters<typeof registerBlogController>[1];
   packages?: Parameters<typeof registerPackageController>[1];
   faq?: Parameters<typeof registerFaqController>[1];
@@ -486,6 +489,8 @@ export async function buildApp(deps: AppDependencies) {
   if (deps.consultations && deps.consultationProcess)
     registerConsultationController(app, deps.consultations, deps.consultationProcess, human);
   if (deps.campaignLinks) registerCampaignLinkController(app, deps.campaignLinks);
+  if (deps.matchLinks && deps.matchLinkProcess)
+    registerMatchLinkController(app, deps.matchLinks, deps.matchLinkProcess);
   if (deps.blog) registerBlogController(app, deps.blog);
   if (deps.packages) registerPackageController(app, deps.packages);
   if (deps.faq) registerFaqController(app, deps.faq);

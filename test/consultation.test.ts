@@ -205,6 +205,7 @@ function setup(
     events: [] as WorkflowEvent[],
     active: new Set(opts.agents ?? [AGENT]),
     clients: [] as Client[],
+    matchLinks: [] as { id: string; token: string; agentId: string | null; leadId?: string }[],
     lookups: [] as { reference: string | null; phone: string | null }[],
   };
   const row = (id: string) => state.rows.find((r) => r.id === id)!;
@@ -240,6 +241,11 @@ function setup(
     },
     chooseAdviser: async () => [...state.active][0] ?? null,
     isActiveStaff: async (_a: string, id: string) => state.active.has(id),
+    matchLink: async (_a: string, token: string) =>
+      state.matchLinks.find((link) => link.token === token) ?? null,
+    joinMatchLink: async (_a: string, linkId: string, leadId: string) => {
+      state.matchLinks.find((link) => link.id === linkId)!.leadId ??= leadId;
+    },
     insert: async (_a: string, lead: NewConsultation) => {
       if (state.rows.some((r) => r.reference === lead.reference)) return null;
       const id = `lead-${state.rows.length + 1}`;
@@ -459,6 +465,23 @@ void test('the same number again continues the same enquiry and keeps where it f
   assert.equal(state.rows[0]!.visits, 2);
   assert.notEqual(again.ticket, first.ticket);
   assert.equal(state.notes.length, 1, 'a returning visitor does not tell the agent again');
+});
+
+void test('a number left on a match link goes to the agent who sent it, and is joined to the link', async () => {
+  const { state, service } = setup({ mode: 'manual', agents: [AGENT, OTHER] });
+  state.matchLinks.push({ id: 'link-1', token: 'abcdefghjk23', agentId: OTHER });
+  const origin = { utmSource: 'link', utmMedium: 'match_link', utmCampaign: 'abcdefghjk23' };
+  await service.requestUnverified(AGENCY, { ...input, origin, askedFrom: 'match_link' }, null);
+  assert.equal(state.rows[0]!.agentId, OTHER);
+  assert.equal(state.rows[0]!.askedFrom, 'match_link');
+  assert.equal(state.matchLinks[0]!.leadId, state.rows[0]!.id);
+  // The same campaign word without the page's own tag is an ordinary enquiry.
+  await service.requestUnverified(
+    AGENCY,
+    { ...input, phone: '+8801812345678', origin: { utmCampaign: 'abcdefghjk23' } },
+    null,
+  );
+  assert.equal(state.rows[1]!.agentId, null);
 });
 
 void test('a returning enquiry whose agent left gets a new one', async () => {

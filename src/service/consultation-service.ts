@@ -18,6 +18,7 @@ import {
   type UnverifiedInput,
 } from '../bo/consultation.js';
 import { followUpState, type LeadCallInput } from '../bo/lead-follow-up.js';
+import { MATCH_LINK_MEDIUM } from '../bo/match-link.js';
 import { normalizePhone } from '../bo/phone-number.js';
 import { parsePublicConfig } from '../bo/public-config.js';
 import type {
@@ -200,8 +201,13 @@ export class ConsultationService {
     ownHost: string | null,
     ticketHash: string | null = null,
   ): Promise<{ id: string; reference: string }> {
+    const link =
+      input.origin?.utmMedium === MATCH_LINK_MEDIUM && input.origin.utmCampaign
+        ? await unit.matchLink(agencyId, input.origin.utmCampaign)
+        : null;
     const open = await unit.openByPhone(agencyId, input.phone, REPEAT_WINDOW_DAYS);
     if (open) {
+      if (link) await unit.joinMatchLink(agencyId, link.id, open.id);
       await unit.requestAgain(agencyId, open.id);
       if (input.email) await unit.setEmail(agencyId, open.id, input.email);
       if (ticketHash && !open.verified)
@@ -212,7 +218,8 @@ export class ConsultationService {
       return { id: open.id, reference: open.reference };
     }
     const { manual, officeName, oldSiteHosts } = await this.agency(unit, agencyId, input.office);
-    const agentId = manual ? null : await unit.chooseAdviser(agencyId);
+    // Somebody a member of staff sent a match link to stays with that agent, also when the admin gives out enquiries.
+    const agentId = link?.agentId ?? (manual ? null : await unit.chooseAdviser(agencyId));
     const { id, reference } = await this.insert(unit, agencyId, input, ownHost, {
       agentId,
       officeName,
@@ -220,6 +227,7 @@ export class ConsultationService {
       mode: 'callback',
       ticketHash,
     });
+    if (link) await unit.joinMatchLink(agencyId, link.id, id);
     await this.tellStaff(unit, agencyId, agentId, 'lead.callback', reference);
     await unit.appendEvent(this.event(agencyId, null, id, 'lead.created'));
     return { id, reference };

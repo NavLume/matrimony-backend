@@ -4555,7 +4555,7 @@ paths:
                 askedFrom:
                   {
                     type: string,
-                    enum: [biodata_maker],
+                    enum: [biodata_maker, match_link],
                     description: 'Where on the site the number was left, when it was not the Talk to us form (after a free biodata download). Kept on a new enquiry only.',
                   }
       responses:
@@ -4660,6 +4660,116 @@ paths:
                 required: [link]
                 properties:
                   link: { $ref: '#/components/schemas/CampaignLink' }
+
+  /api/v1/public/match-links/{token}/open:
+    post:
+      tags: [Consultations]
+      summary: A visitor opens the private page of matches staff sent them
+      description: Notes the first opening and returns what the link already shows. 404 when the link is unknown, closed or past its days (the same answer for all three).
+      security: []
+      parameters:
+        - {
+            name: token,
+            in: path,
+            required: true,
+            schema: { type: string, pattern: '^[a-z0-9]{12}$' },
+          }
+      responses:
+        '200':
+          description: The page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchLinkView' }
+
+  /api/v1/public/match-links/{token}/answers:
+    post:
+      tags: [Consultations]
+      summary: The visitor says whom they look for and sees up to three who fit
+      description: No name is ever shown and every photo is blurred. The answers may be given three times in all (409 MATCH_LINK_USED_UP after that); the same answers again return the same people and use nothing up.
+      security: []
+      parameters:
+        - {
+            name: token,
+            in: path,
+            required: true,
+            schema: { type: string, pattern: '^[a-z0-9]{12}$' },
+          }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchAnswers' }
+      responses:
+        '200':
+          description: The people who fit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchLinkView' }
+
+  /api/v1/staff/match-links:
+    get:
+      tags: [Consultations]
+      summary: Match links, newest first
+      description: An agent gets their own links, an admin every link of the agency.
+      responses:
+        '200':
+          description: The links.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [links]
+                properties:
+                  links: { type: array, items: { $ref: '#/components/schemas/MatchLink' } }
+    post:
+      tags: [Consultations]
+      summary: Make a match link for one person
+      description: Agents and admins. The link works for seven days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [label]
+              properties:
+                label:
+                  {
+                    type: string,
+                    minLength: 2,
+                    maxLength: 80,
+                    description: Whom it is for; never shown to the visitor.,
+                  }
+                locale: { type: string, enum: [bn, en], default: bn }
+      responses:
+        '201':
+          description: The new link.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [link]
+                properties:
+                  link: { $ref: '#/components/schemas/MatchLink' }
+
+  /api/v1/staff/match-links/{id}/close:
+    post:
+      tags: [Consultations]
+      summary: Stop a match link at once
+      description: An admin, or the agent who made it (404 for another agent).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The link.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [link]
+                properties:
+                  link: { $ref: '#/components/schemas/MatchLink' }
 
   /api/v1/staff/leads/{id}/calls:
     post:
@@ -14391,6 +14501,129 @@ components:
       type: string
       enum: [facebook_ad, facebook_post, whatsapp, old_site, event_qr, office_qr, other]
       description: 'Where the link is put. Tags (utm_source / utm_medium): facebook_ad facebook/ad, facebook_post facebook/post, whatsapp whatsapp/share, old_site old_site/button, event_qr qr/event, office_qr qr/office, other link/other.'
+    MatchAnswers:
+      type: object
+      additionalProperties: false
+      required: [seeking, age, ageMin, ageMax, religionCode, districtCode]
+      properties:
+        seeking: { type: string, enum: [bride, groom] }
+        age: { type: integer, minimum: 18, maximum: 100 }
+        ageMin: { type: integer, minimum: 18, maximum: 100 }
+        ageMax: { type: integer, minimum: 18, maximum: 100 }
+        religionCode: { type: string }
+        districtCode: { type: string }
+    MatchLink:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          label,
+          locale,
+          path,
+          createdBy,
+          createdAt,
+          expiresAt,
+          state,
+          openedAt,
+          answeredAt,
+          answers,
+          shown,
+          lead,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        locale: { type: string, enum: [bn, en] }
+        path:
+          {
+            type: string,
+            description: "Path on the agency's site; the page adds the site's address.",
+          }
+        createdBy:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        state: { type: string, enum: [open, closed, expired] }
+        openedAt: { type: [string, 'null'], format: date-time }
+        answeredAt: { type: [string, 'null'], format: date-time }
+        answers:
+          anyOf:
+            - { $ref: '#/components/schemas/MatchAnswers' }
+            - { type: 'null' }
+        shown: { type: integer, minimum: 0, maximum: 3 }
+        lead:
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [reference, name, registered]
+              properties:
+                reference: { type: string }
+                name: { type: string }
+                registered: { type: boolean, description: It came from the registration form. }
+            - { type: 'null' }
+    MatchLinkCard:
+      type: object
+      additionalProperties: false
+      description: One person who fits, with the same facts as a public Meet our members card. No name, code or id.
+      required:
+        [
+          ageBand,
+          professionCode,
+          districtCode,
+          religionCode,
+          countryCode,
+          educationCode,
+          wants,
+          photo,
+          fits,
+        ]
+      properties:
+        ageBand:
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [min, max]
+              properties:
+                min: { type: integer }
+                max: { type: integer }
+            - { type: 'null' }
+        professionCode: { type: [string, 'null'] }
+        districtCode: { type: [string, 'null'] }
+        religionCode: { type: [string, 'null'] }
+        countryCode: { type: string }
+        educationCode: { type: [string, 'null'] }
+        wants: { $ref: '#/components/schemas/CardWants' }
+        photo: { type: [string, 'null'], description: A blurred picture as a data URL. }
+        fits: { type: array, items: { type: string, enum: [age, district, religion] } }
+    MatchLinkView:
+      type: object
+      additionalProperties: false
+      required: [adviser, seeking, answersLeft, cards, others, more]
+      properties:
+        adviser: { type: [string, 'null'], description: The agent who sent the link. }
+        seeking: { type: [string, 'null'], enum: [bride, groom, null] }
+        answersLeft: { type: integer, minimum: 0, maximum: 3 }
+        cards: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/MatchLinkCard' } }
+        others:
+          {
+            type: array,
+            maxItems: 3,
+            items: { type: string },
+            description: Blurred pictures of further fits.,
+          }
+        more:
+          type: object
+          additionalProperties: false
+          description: How many more fit beyond the cards; one to four is only `few`, never counted exactly.
+          required: [count, few]
+          properties:
+            count: { type: [integer, 'null'] }
+            few: { type: boolean }
     CampaignLink:
       type: object
       additionalProperties: false
@@ -15311,7 +15544,7 @@ components:
         askedFrom:
           description: Where on the site the number was left, when it was not the Talk to us form.
           anyOf:
-            - { type: string, enum: [biodata_maker] }
+            - { type: string, enum: [biodata_maker, match_link] }
             - type: 'null'
         verifiedAt:
           type: [string, 'null']
