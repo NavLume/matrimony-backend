@@ -24,7 +24,7 @@ function answersStatus(facts: JourneyStateFacts): JourneyAnswers {
   if (profileStatus === 'rejected') return { status: 'needs_change' };
   if (profileStatus === 'active' || profileStatus === 'paused' || profileStatus === 'matched')
     return { status: 'approved' };
-  const requiredPaths = missingRequired(data);
+  const requiredPaths = missingRequired(data, !facts.hasAccount);
   if (requiredPaths.length === 0) return { status: 'complete' };
   // Registration can supply a name and phone, and the profile has defaults before any answer.
   const { fullName, managedFor, nationalityCode, ...answers } = data.profile;

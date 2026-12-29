@@ -7810,6 +7810,7 @@ paths:
     post:
       tags: [Clients]
       summary: Publish an assisted client's draft (no review)
+      description: Height and current district may be empty for a client staff keep; every other required answer is needed.
       security:
         - bearerAuth: []
       parameters:
@@ -7851,6 +7852,7 @@ paths:
     post:
       tags: [Clients]
       summary: Change a published assisted client (applied at once)
+      description: Height and current district may be empty; no other required answer may be emptied.
       security:
         - bearerAuth: []
       parameters:

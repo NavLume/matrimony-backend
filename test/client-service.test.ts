@@ -376,6 +376,27 @@ await test("staff edit a client's draft and send it: it goes live at once and th
   );
 });
 
+await test('staff may publish and change a client with no height or district, but nothing else may be empty', async () => {
+  const t = setup();
+  const none = { heightCm: null, currentDistrictCode: null };
+  const { id, detail } = await t.service.create(t.asAbir, input(undefined, none), 'c');
+  const live = await t.service.submit(t.asAbir, id, detail.state.profile!.version, 'c');
+  assert.equal(live.state.profile?.status, 'active');
+
+  const version = live.state.profile!.version;
+  const edit = input(version, { ...none, aboutMe: 'Hello' });
+  const changed = await t.service.requestEdit(t.asAbir, id, edit, 'c');
+  assert.equal(changed.state.profile?.data.profile?.aboutMe, 'Hello');
+
+  const noDegree = input(undefined, { highestDegreeCode: null });
+  const other = await t.service.create(t.asAbir, noDegree, 'c');
+  await rejects(
+    t.service.submit(t.asAbir, other.id, other.detail.state.profile!.version, 'c'),
+    422,
+    'PROFILE_INCOMPLETE',
+  );
+});
+
 await test("staff change a published client's biodata directly, recorded as an approved change", async () => {
   const t = setup();
   const { id, detail } = await t.service.create(t.asAbir, input(), 'c');

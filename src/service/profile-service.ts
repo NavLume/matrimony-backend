@@ -373,7 +373,7 @@ export class ProfileService {
     if (current.status !== 'draft' && current.status !== 'rejected') {
       throw new AppError(409, 'PROFILE_STATE_INVALID');
     }
-    this.requireComplete(current.data);
+    this.requireComplete(current.data, current.serviceMode === 'assisted');
 
     await unit.setStatus(actor.agencyId, current.id, 'pending_review');
     // The status change raised the version; the review is based on the version it will be judged against.
@@ -406,7 +406,7 @@ export class ProfileService {
     if (current.status !== 'draft' && current.status !== 'rejected') {
       throw new AppError(409, 'PROFILE_STATE_INVALID');
     }
-    this.requireComplete(current.data);
+    this.requireComplete(current.data, current.serviceMode === 'assisted');
 
     await unit.insertApprovedReview(
       actor.agencyId,
@@ -444,7 +444,7 @@ export class ProfileService {
     const changes = diffProfileData(current.data, proposed);
     if (isEmptyChange(changes)) throw new AppError(422, 'NO_CHANGES');
     const merged = applyChanges(current.data, changes);
-    this.requireComplete(merged);
+    this.requireComplete(merged, current.serviceMode === 'assisted');
 
     await unit.insertApprovedReview(
       actor.agencyId,
@@ -477,7 +477,7 @@ export class ProfileService {
     const changes = diffProfileData(current.data, proposed);
     if (isEmptyChange(changes)) throw new AppError(422, 'NO_CHANGES');
     // A published profile must stay complete, so a change cannot empty a required field.
-    this.requireComplete(proposed);
+    this.requireComplete(proposed, current.serviceMode === 'assisted');
 
     await unit.insertReview(
       actor.agencyId,
@@ -549,8 +549,8 @@ export class ProfileService {
     }
   }
 
-  private requireComplete(data: ProfileData) {
-    const missing = missingRequired(data);
+  private requireComplete(data: ProfileData, assisted: boolean) {
+    const missing = missingRequired(data, assisted);
     if (missing.length > 0) {
       throw new AppError(422, 'PROFILE_INCOMPLETE', {
         fields: missing.map((path) => ({ path, code: 'required' })),

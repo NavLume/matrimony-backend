@@ -613,9 +613,21 @@ export const REQUIRED_WHEN_FOR_SOMEONE_ELSE = [
   'contact.contactRelationship',
 ] as const;
 
-/** The paths this profile needs before it can be submitted. */
-export function requiredPaths(data: ProfileData): readonly string[] {
-  const paths: string[] = [...REQUIRED_FOR_SUBMISSION];
+/**
+ * What staff may leave empty for a client they entered themselves (owner, 29 December 2026): a paper biodata often has
+ * neither, and the client should still go live. A member who fills in their own biodata gives both. An empty one counts
+ * as "not known" in matching, never as a mismatch.
+ */
+export const OPTIONAL_WHEN_ASSISTED: readonly string[] = [
+  'profile.heightCm',
+  'profile.currentDistrictCode',
+];
+
+/** The paths this profile needs before it can be submitted. `assisted`: staff keep it, the client has no login. */
+export function requiredPaths(data: ProfileData, assisted = false): readonly string[] {
+  const paths: string[] = REQUIRED_FOR_SUBMISSION.filter(
+    (path) => !assisted || !OPTIONAL_WHEN_ASSISTED.includes(path),
+  );
   if (data.profile.managedFor && data.profile.managedFor !== 'self')
     paths.push(...REQUIRED_WHEN_FOR_SOMEONE_ELSE);
   // "Other" alone says nothing about the person's work, so what they do is asked too (owner, 1 Dec 2026).
@@ -624,8 +636,8 @@ export function requiredPaths(data: ProfileData): readonly string[] {
 }
 
 /** The required paths that are still empty. */
-export function missingRequired(data: ProfileData): string[] {
-  return requiredPaths(data).filter((path) => {
+export function missingRequired(data: ProfileData, assisted = false): string[] {
+  return requiredPaths(data, assisted).filter((path) => {
     const value = valueAt(data, path);
     return (
       value === null || value === undefined || (typeof value === 'string' && value.trim() === '')

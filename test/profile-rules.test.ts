@@ -299,6 +299,14 @@ await test('a profile is ready to submit only when the required fields are fille
     REQUIRED_FOR_SUBMISSION.filter((path) => path !== 'profile.fullName'),
   );
 
+  // A client staff keep may go live without a height or a district; a member gives both.
+  const bare = schema.parse({
+    ...complete,
+    profile: { ...complete.profile, heightCm: null, currentDistrictCode: null },
+  }) as ProfileData;
+  assert.deepEqual(missingRequired(bare), ['profile.heightCm', 'profile.currentDistrictCode']);
+  assert.deepEqual(missingRequired(bare, true), []);
+
   const noPhone = schema.parse({ ...complete, contact: {} }) as ProfileData;
   assert.deepEqual(missingRequired(noPhone), ['contact.phone']);
 });

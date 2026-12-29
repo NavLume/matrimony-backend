@@ -159,7 +159,9 @@ export class ReviewService {
         }
         if (review.kind === 'initial_submission') {
           if (profile.status !== 'pending_review') throw new AppError(409, 'REVIEW_OUT_OF_DATE');
-          if (outcome === 'approved') this.requireComplete(profile.data);
+          if (outcome === 'approved') {
+            this.requireComplete(profile.data, profile.serviceMode === 'assisted');
+          }
           await unit.setProfileStatus(
             actor.agencyId,
             profile.id,
@@ -169,7 +171,7 @@ export class ReviewService {
           if (!LIVE_STATUSES.includes(profile.status))
             throw new AppError(409, 'REVIEW_OUT_OF_DATE');
           const merged = applyChanges(profile.data, (review.proposed ?? {}) as ProposedChanges);
-          this.requireComplete(merged);
+          this.requireComplete(merged, profile.serviceMode === 'assisted');
           await unit.saveProfileContent(actor.agencyId, profile.id, profile.status, merged);
         }
         // Rejecting a change request leaves the published profile exactly as it was.
@@ -277,8 +279,8 @@ export class ReviewService {
     if (!isStaff(actor.role)) throw new AppError(403, 'ROLE_FORBIDDEN');
   }
 
-  private requireComplete(data: ProfileData) {
-    const missing = missingRequired(data);
+  private requireComplete(data: ProfileData, assisted: boolean) {
+    const missing = missingRequired(data, assisted);
     if (missing.length > 0) {
       throw new AppError(422, 'PROFILE_INCOMPLETE', {
         fields: missing.map((path) => ({ path, code: 'required' })),
