@@ -432,6 +432,61 @@ await test('a request without the siblings or the contact number keeps the saved
   assert.equal(cleared.profile?.data.contact.contactPhone, null);
 });
 
+await test('an older app that knows only the date keeps a year-only birth date, and changes it to a whole one', async () => {
+  const { service, member } = setup();
+  let version: number | undefined;
+  const save = async (profile: Record<string, unknown>) => {
+    const state = await service.save(
+      member,
+      parse({ version, profile: { fullName: 'A', ...profile } }),
+    );
+    version = state.profile?.version;
+    const saved = state.profile?.data.profile;
+    return [saved?.dateOfBirth, saved?.dateOfBirthPrecision];
+  };
+  assert.deepEqual(await save({ dateOfBirth: '1994-07-01', dateOfBirthPrecision: 'year' }), [
+    '1994-07-01',
+    'year',
+  ]);
+  assert.deepEqual(await save({ dateOfBirth: '1994-07-01' }), ['1994-07-01', 'year']);
+  assert.deepEqual(await save({ dateOfBirth: '1994-10-05' }), ['1994-10-05', 'day']);
+  assert.deepEqual(await save({ dateOfBirth: '1994-07-01', dateOfBirthPrecision: 'day' }), [
+    '1994-07-01',
+    'day',
+  ]);
+  assert.deepEqual(await save({ dateOfBirth: null }), [null, 'day']);
+
+  // 20 or 21 by the year: enough for a bride. The older app then says groom, and the year still decides, although
+  // the date it sends back would pass as a whole one.
+  const wide = profileInputSchema();
+  const limit = `${new Date().getUTCFullYear() - 21}-07-01`;
+  version = (
+    await service.save(
+      member,
+      wide.parse({
+        version,
+        profile: {
+          fullName: 'A',
+          gender: 'female',
+          dateOfBirth: limit,
+          dateOfBirthPrecision: 'year',
+        },
+      }),
+    )
+  ).profile?.version;
+  const now = new Date();
+  // Only before 31 December, and after 1 July, do the two answers differ.
+  const lastDay = now.getUTCMonth() === 11 && now.getUTCDate() === 31;
+  if (now.getUTCMonth() >= 6 && !lastDay)
+    await assert.rejects(
+      service.save(
+        member,
+        wide.parse({ version, profile: { fullName: 'A', gender: 'male', dateOfBirth: limit } }),
+      ),
+      (error: unknown) => error instanceof AppError && error.status === 400,
+    );
+});
+
 await test('relatives and the other answers of a paper biodata are optional, kept when left out and cleared when empty', async () => {
   const { service, member } = setup();
   const uncle = {
@@ -575,7 +630,7 @@ await test('the answers families write on their own biodata are optional, kept w
 await test('the validation schema and the database column list describe exactly the same fields', () => {
   // The newer ones are left out when a request leaves them out, so they are named here.
   const parsed = parse({
-    profile: { fullName: 'A', ...NEWER_FIELDS.profile },
+    profile: { fullName: 'A', dateOfBirthPrecision: 'day', ...NEWER_FIELDS.profile },
     contact: NEWER_FIELDS.contact,
     preferences: NEWER_FIELDS.preferences,
   });

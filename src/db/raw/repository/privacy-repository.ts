@@ -17,6 +17,10 @@ const PROFILE_HIDDEN = [
   'matching_override_reason',
 ];
 
+/** The date of birth as far as the family gave it: "1994", "1994-10" or the whole date (never the day kept for it). */
+const KNOWN_BIRTH_DATE = `to_char(p.date_of_birth, CASE p.date_of_birth_precision
+  WHEN 'year' THEN 'YYYY' WHEN 'month' THEN 'YYYY-MM' ELSE 'YYYY-MM-DD' END)`;
+
 const without = (alias: string, hidden: string[]) =>
   `to_jsonb(${alias}) ${hidden.map((column) => `- '${column}'`).join(' ')}`;
 
@@ -134,7 +138,8 @@ export class PrivacyRepository {
         )
       : null;
     const profile = await one(
-      `SELECT ${without('p', PROFILE_HIDDEN)} AS v FROM matrimony.member_profiles p
+      `SELECT ${without('p', PROFILE_HIDDEN)} || jsonb_build_object('date_of_birth', ${KNOWN_BIRTH_DATE}) AS v
+         FROM matrimony.member_profiles p
         WHERE p.agency_id = $1 AND p.id = $2`,
       A,
     );

@@ -13,6 +13,8 @@ export interface ColumnSpec {
   kind: ColumnKind;
   /** NOT NULL in the database. */
   required?: boolean;
+  /** What a field the client left out is stored as, when that is not simply nothing. */
+  empty?: string;
 }
 
 const text = (key: string, column: string, required = false): ColumnSpec => ({
@@ -34,6 +36,7 @@ export const PROFILE_COLUMNS: readonly ColumnSpec[] = [
   text('fullName', 'full_name', true),
   text('nickname', 'nickname'),
   { key: 'dateOfBirth', column: 'date_of_birth', kind: 'date' },
+  { ...text('dateOfBirthPrecision', 'date_of_birth_precision', true), empty: 'day' },
   text('gender', 'gender'),
   text('maritalStatus', 'marital_status'),
   int('heightCm', 'height_cm'),
@@ -125,5 +128,5 @@ export const isJsonColumn = (spec: ColumnSpec) =>
   ['siblings', 'relatives', 'education', 'jobs'].includes(spec.kind);
 
 /** The value to store for a field the client left out: an empty list or nothing. */
-export const emptyValue = (spec: ColumnSpec): null | never[] =>
-  spec.kind === 'list' || isJsonColumn(spec) ? [] : null;
+export const emptyValue = (spec: ColumnSpec): null | string | never[] =>
+  spec.kind === 'list' || isJsonColumn(spec) ? [] : (spec.empty ?? null);

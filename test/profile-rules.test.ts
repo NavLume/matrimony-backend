@@ -117,6 +117,40 @@ await test('dateOfBirthProblem and minimumAgeFor give the same rule to every cal
   assert.equal(dateOfBirthProblem('1900-01-01', 'male', today), 'tooOld');
 });
 
+await test('a year, or a year and month, is enough; the middle of the period is kept', () => {
+  const kept = (dateOfBirth: string, dateOfBirthPrecision?: string) => {
+    const { profile } = schema.parse({
+      profile: { fullName: 'A', dateOfBirth, dateOfBirthPrecision },
+    });
+    return [profile.dateOfBirth, profile.dateOfBirthPrecision];
+  };
+  assert.deepEqual(kept('1994-07-01', 'year'), ['1994-07-01', 'year']);
+  assert.deepEqual(kept('1994-03-09', 'year'), ['1994-07-01', 'year'], 'the day sent is not kept');
+  assert.deepEqual(kept('1994-10-02', 'month'), ['1994-10-15', 'month']);
+  assert.deepEqual(kept('1994-10-02', 'day'), ['1994-10-02', 'day']);
+  assert.deepEqual(kept('1994-10-02'), ['1994-10-02', undefined]);
+  assert.deepEqual(
+    problems({
+      profile: { fullName: 'A', dateOfBirth: '1994-07-01', dateOfBirthPrecision: 'week' },
+    }),
+    ['profile.dateOfBirthPrecision: invalidOption'],
+  );
+});
+
+await test('the age limit counts from the last day the person can have been born on', () => {
+  const dob = (value: string, dateOfBirthPrecision: string, gender?: string) =>
+    problems({ profile: { fullName: 'A', dateOfBirth: value, dateOfBirthPrecision, gender } });
+  const under = ['profile.dateOfBirth: underAge'];
+  // Today is 6 October 2026: someone born in 2008 may still be 17, someone born in 2007 is 18.
+  assert.deepEqual(dob('2008-07-01', 'year', 'female'), under);
+  assert.deepEqual(dob('2008-07-01', 'year'), under);
+  assert.deepEqual(dob('2007-07-01', 'year', 'female'), []);
+  assert.deepEqual(dob('2005-07-01', 'year', 'male'), under);
+  assert.deepEqual(dob('2004-07-01', 'year', 'male'), []);
+  assert.deepEqual(dob('2005-10-01', 'month', 'male'), under);
+  assert.deepEqual(dob('2005-09-15', 'month', 'male'), []);
+});
+
 await test('profession, smoking, children and relocation are coded; preferences take lists of them', () => {
   const parsed = schema.parse({
     profile: {
@@ -407,6 +441,34 @@ await test('the reviewer is shown each changed field with its old and new value'
     ],
   );
   assert.deepEqual(describeChanges(current, {}), []);
+});
+
+await test('a reviewer gets how much of the date is known, only when it is not a whole date', () => {
+  const current = emptyData();
+  current.profile.dateOfBirth = '1994-07-01';
+  current.profile.dateOfBirthPrecision = 'year';
+  assert.deepEqual(
+    describeChanges(current, {
+      profile: { dateOfBirth: '1994-10-05', dateOfBirthPrecision: 'day' },
+    }),
+    [
+      { path: 'profile.dateOfBirth', before: '1994-07-01', after: '1994-10-05' },
+      { path: 'profile.dateOfBirthPrecision', before: 'year', after: 'day' },
+    ],
+  );
+  // The day turns out to be the first of July: only how much is known changes, and the date still goes along.
+  assert.deepEqual(describeChanges(current, { profile: { dateOfBirthPrecision: 'day' } }), [
+    { path: 'profile.dateOfBirth', before: '1994-07-01', after: '1994-07-01' },
+    { path: 'profile.dateOfBirthPrecision', before: 'year', after: 'day' },
+  ]);
+  current.profile.dateOfBirthPrecision = 'day';
+  assert.deepEqual(describeChanges(current, { profile: { dateOfBirth: '1995-01-02' } }), [
+    { path: 'profile.dateOfBirth', before: '1994-07-01', after: '1995-01-02' },
+  ]);
+  const paths = () => describeContent(current).map((change) => change.path);
+  assert.ok(!paths().includes('profile.dateOfBirthPrecision'));
+  current.profile.dateOfBirthPrecision = 'year';
+  assert.ok(paths().includes('profile.dateOfBirthPrecision'));
 });
 
 await test('a first submission is shown as everything that is filled in, and nothing that is empty', () => {

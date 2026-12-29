@@ -3,8 +3,10 @@ import { canManage, isStaff, STATUS_MOVES } from '../bo/access.js';
 import type { WorkflowEvent } from '../bo/event.js';
 import {
   applyChanges,
+  birthPrecisionOf,
   diffProfileData,
   isEmptyChange,
+  mayBeUnderAge,
   missingRequired,
   NEWER_FIELDS,
   newMemberCode,
@@ -44,9 +46,30 @@ function keepLeftOut<T extends object>(given: T, saved: T | undefined, newer: ob
   return out as T;
 }
 
+/**
+ * How much of the date of birth is known. When an older app left it out, the age limit is checked here once more: only
+ * now is it known that the date it sent back stands for a whole year or month.
+ */
+function knownBirthPrecision(given: ProfileInput['profile'], saved?: ProfileData['profile']) {
+  const precision = birthPrecisionOf(given, saved);
+  if (
+    given.dateOfBirth !== null &&
+    !given.dateOfBirthPrecision &&
+    precision !== 'day' &&
+    mayBeUnderAge(given.dateOfBirth, precision, given.gender, new Date())
+  )
+    throw new AppError(400, 'INVALID_REQUEST', {
+      fields: [{ path: 'profile.dateOfBirth', code: 'underAge' }],
+    });
+  return precision;
+}
+
 /** The content a request asks for. What an older app does not know, and so leaves out, is kept as saved. */
 const dataOf = (input: ProfileInput, current?: ProfileData): ProfileData => ({
-  profile: keepLeftOut(input.profile, current?.profile, NEWER_FIELDS.profile),
+  profile: {
+    ...keepLeftOut(input.profile, current?.profile, NEWER_FIELDS.profile),
+    dateOfBirthPrecision: knownBirthPrecision(input.profile, current?.profile),
+  },
   contact: keepLeftOut(input.contact, current?.contact, NEWER_FIELDS.contact),
   preferences: keepLeftOut(input.preferences, current?.preferences, NEWER_FIELDS.preferences),
 });

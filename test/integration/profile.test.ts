@@ -174,6 +174,22 @@ await test('member profiles on real PostgreSQL', async (t) => {
     );
   });
 
+  await t.test('a birth year alone is kept as the middle of that year', async () => {
+    const [id] = await accounts(agency, 1);
+    const one: ProfileActor = { agencyId: agency, accountId: id!, role: 'member' };
+    const saved = await service.save(
+      one,
+      input(undefined, { dateOfBirth: '1994-01-01', dateOfBirthPrecision: 'year' }),
+    );
+    assert.equal(saved.profile?.data.profile.dateOfBirth, '1994-07-01');
+    assert.equal(saved.profile?.data.profile.dateOfBirthPrecision, 'year');
+    await assert.rejects(
+      admin.query(`UPDATE matrimony.member_profiles SET date_of_birth='1994-07-02' WHERE id=$1`, [
+        saved.profile!.id,
+      ]),
+    );
+  });
+
   await t.test('only one first save wins when two arrive at once', async () => {
     const racer = actorFor(agency, two!);
     const results = await Promise.allSettled([

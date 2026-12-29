@@ -133,6 +133,41 @@ export function ageOn(dateOfBirth: string, today: Date): number | null {
   return age;
 }
 
+/**
+ * How much of a date of birth is known (owner, 29 December 2026): many paper biodatas give only the year. The date
+ * itself is then the middle of the known period, so an age is a fair estimate; that day is never shown to anyone.
+ */
+export const BIRTH_DATE_PRECISIONS = ['day', 'month', 'year'] as const;
+export type BirthDatePrecision = (typeof BIRTH_DATE_PRECISIONS)[number];
+
+/** The date kept for what is known: 1 July of a year, the 15th of a month, or the date itself. */
+export function storedBirthDate(date: string, precision: BirthDatePrecision): string {
+  if (precision === 'year') return `${date.slice(0, 4)}-07-01`;
+  if (precision === 'month') return `${date.slice(0, 7)}-15`;
+  return date;
+}
+
+/** The last day the person can have been born on, going by what is known. */
+export function latestBirthDate(date: string, precision: BirthDatePrecision): string {
+  if (precision === 'year') return `${date.slice(0, 4)}-12-31`;
+  if (precision === 'month') {
+    const last = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0));
+    return `${date.slice(0, 7)}-${String(last.getUTCDate()).padStart(2, '0')}`;
+  }
+  return date;
+}
+
+/** Whether someone born in the known period may still be below the legal minimum age. */
+export function mayBeUnderAge(
+  date: string,
+  precision: BirthDatePrecision,
+  gender: string | null | undefined,
+  now: Date,
+): boolean {
+  const age = ageOn(latestBirthDate(date, precision), now);
+  return age !== null && age < minimumAgeFor(gender);
+}
+
 const E164 = /^\+[1-9][0-9]{7,14}$/;
 
 /** The longest "what exactly do you do?" answer, for a type of work of "other". The database holds the same limit. */
@@ -285,6 +320,8 @@ export function profileInputSchema(now: Date = new Date()) {
       /** For the agency only. */
       nickname: newerText(60),
       dateOfBirth,
+      /** Left out by an older app: the saved one stays while the date does (`birthPrecisionOf`). */
+      dateOfBirthPrecision: newerCode(BIRTH_DATE_PRECISIONS),
       gender: optionalCode(GENDERS),
       maritalStatus: optionalCode(MARITAL_STATUSES),
       heightCm: wholeNumber(100, 250),
@@ -348,12 +385,21 @@ export function profileInputSchema(now: Date = new Date()) {
     })
     .strict()
     .superRefine((value, ctx) => {
-      if (value.dateOfBirth === null || value.gender === null) return;
+      if (value.dateOfBirth === null) return;
       // Only what the field's own check above cannot see, so a problem is never reported twice.
       if (dateOfBirthProblem(value.dateOfBirth, null, now) !== null) return;
-      if (dateOfBirthProblem(value.dateOfBirth, value.gender, now) === 'underAge')
+      if (mayBeUnderAge(value.dateOfBirth, value.dateOfBirthPrecision ?? 'day', value.gender, now))
         ctx.addIssue({ code: 'custom', message: 'underAge', path: ['dateOfBirth'] });
     })
+    // Only what is known is kept: a day sent with "year" is not.
+    .transform((value) =>
+      value.dateOfBirth === null
+        ? value
+        : {
+            ...value,
+            dateOfBirth: storedBirthDate(value.dateOfBirth, value.dateOfBirthPrecision ?? 'day'),
+          },
+    )
     // The work detail belongs to "other" only: a changed type of work never keeps an old detail.
     .transform((value) =>
       value.occupationCode === 'other' ? value : { ...value, occupationDetail: null },
@@ -509,6 +555,19 @@ export const NEWER_FIELDS = {
   preferences: { partnerNote: null },
 } as const;
 
+/**
+ * How much of the date is known once a request is saved. An older app sends the date alone: the same date keeps
+ * what was saved, another date is a whole one.
+ */
+export const birthPrecisionOf = (
+  given: Pick<ProfileContent, 'dateOfBirth' | 'dateOfBirthPrecision'>,
+  saved?: Pick<ProfileContent, 'dateOfBirth' | 'dateOfBirthPrecision'>,
+): BirthDatePrecision => {
+  if (given.dateOfBirth === null) return 'day';
+  if (given.dateOfBirthPrecision) return given.dateOfBirthPrecision;
+  return (given.dateOfBirth === saved?.dateOfBirth && saved.dateOfBirthPrecision) || 'day';
+};
+
 /** The editable content of a profile, as saved and as shown back to its owner. */
 export interface ProfileData {
   profile: ProfileContent;
@@ -614,6 +673,29 @@ const isEmptyValue = (value: unknown) =>
   value === '' ||
   (Array.isArray(value) && value.length === 0);
 
+const BIRTH_DATE_KEYS = ['dateOfBirth', 'dateOfBirthPrecision'];
+
+/**
+ * A changed date of birth. How much of it is known goes with it whenever it is not a whole date on both sides, and
+ * the date goes with a change of that alone, so the reviewer's page can always write out just what is known.
+ */
+function birthDateChange(current: ProfileData, { profile }: ProposedChanges): FieldChange[] {
+  if (!profile || !BIRTH_DATE_KEYS.some((key) => key in profile)) return [];
+  const before = current.profile;
+  const after = { ...before, ...profile };
+  const known = [before.dateOfBirthPrecision ?? 'day', after.dateOfBirthPrecision ?? 'day'];
+  return [
+    {
+      path: 'profile.dateOfBirth',
+      before: before.dateOfBirth ?? null,
+      after: after.dateOfBirth ?? null,
+    },
+    ...(known.some((one) => one !== 'day')
+      ? [{ path: 'profile.dateOfBirthPrecision', before: known[0], after: known[1] }]
+      : []),
+  ];
+}
+
 /** The fields a request changes, each with the published value and the proposed one. */
 export function describeChanges(current: ProfileData, changes: ProposedChanges): FieldChange[] {
   const out: FieldChange[] = [];
@@ -621,10 +703,11 @@ export function describeChanges(current: ProfileData, changes: ProposedChanges):
     const before = current[section] as Record<string, unknown>;
     const proposed = (changes[section] ?? {}) as Record<string, unknown>;
     for (const [key, after] of Object.entries(proposed)) {
+      if (section === 'profile' && BIRTH_DATE_KEYS.includes(key)) continue;
       out.push({ path: `${section}.${key}`, before: before[key] ?? null, after });
     }
   }
-  return out;
+  return [...birthDateChange(current, changes), ...out];
 }
 
 /** Everything filled in on a profile, for a first submission where nothing was published before. */
@@ -632,6 +715,7 @@ export function describeContent(data: ProfileData): FieldChange[] {
   const out: FieldChange[] = [];
   for (const section of ['profile', 'contact', 'preferences'] as const) {
     for (const [key, value] of Object.entries(data[section] as Record<string, unknown>)) {
+      if (key === 'dateOfBirthPrecision' && value === 'day') continue;
       if (!isEmptyValue(value)) out.push({ path: `${section}.${key}`, before: null, after: value });
     }
   }

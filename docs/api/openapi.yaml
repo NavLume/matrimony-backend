@@ -15926,6 +15926,12 @@ components:
             format: date,
             description: 'YYYY-MM-DD. The person must be 18 to 100 years old, and at least 21 when the gender is male (Bangladeshi law). A failure is `underAge`.',
           }
+        dateOfBirthPrecision:
+          {
+            type: [string, 'null'],
+            enum: [day, month, year, null],
+            description: "How much of `dateOfBirth` is known. For `month` and `year` the date is kept as the middle of that period (the 15th, or 1 July): show only the known part, never that day. The age limit then counts from the last day of the period. Left out of a request: an unchanged date keeps what is saved, a changed one is a whole date (`day`). Always `day`, `month` or `year` in a response.",
+          }
         gender: { anyOf: [{ $ref: '#/components/schemas/Gender' }, { type: 'null' }] }
         maritalStatus: { anyOf: [{ $ref: '#/components/schemas/MaritalStatus' }, { type: 'null' }] }
         heightCm: { type: [integer, 'null'], minimum: 100, maximum: 250 }
