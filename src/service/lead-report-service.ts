@@ -3,6 +3,7 @@ import { originSchema, sourceOf } from '../bo/consultation.js';
 import {
   bySourceOf,
   emptyCounts,
+  type BiodataChoice,
   type BiodataDownload,
   type LeadFunnel,
 } from '../bo/lead-report.js';
@@ -50,6 +51,13 @@ export class LeadReportService {
     );
   }
 
+  /** Counts one choice made after the download (nothing about the person). */
+  async recordBiodataChoice(agencyId: string, choice: BiodataChoice): Promise<void> {
+    await this.db.inTransaction(agencyId, (unit) =>
+      unit.addBiodataChoice(agencyId, bdDay(this.now()), choice),
+    );
+  }
+
   /** The funnel by source and by campaign for enquiries made from `from` to `to` (default: the last 30 days). */
   async funnel(actor: ProfileActor, query: { from?: string; to?: string }): Promise<LeadFunnel> {
     this.adminOnly(actor);
@@ -75,7 +83,8 @@ export class LeadReportService {
         visits: campaignVisits.get(row.campaign) ?? 0,
       }));
       const biodataDownloads = await unit.biodataDownloads(actor.agencyId, from, to);
-      return { from, to, total, biodataDownloads, bySource, byCampaign };
+      const biodataResults = await unit.biodataResults(actor.agencyId, from, to);
+      return { from, to, total, biodataDownloads, biodataResults, bySource, byCampaign };
     });
   }
 

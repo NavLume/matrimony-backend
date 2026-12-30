@@ -13,6 +13,7 @@ import {
   rejectClaimSchema,
   agreementInputSchema,
   receivingAccountSchema,
+  receivingWalletsSchema,
   deletePaymentSchema,
   paymentInputSchema,
   stageParamSchema,
@@ -84,6 +85,7 @@ export function registerPaymentController(
     | 'retiredPlanRoute'
     | 'getReceivingAccount'
     | 'saveReceivingAccount'
+    | 'saveReceivingWallets'
     | 'saveReceivingQr'
     | 'receivingQrFile'
     | 'record'
@@ -177,6 +179,14 @@ export function registerPaymentController(
     return payments.saveReceivingAccount(
       actor(req),
       receivingAccountSchema.parse(req.body),
+      req.id,
+    );
+  });
+  app.put(`${receiving}/wallets`, { config: adminOnly }, async (req, reply) => {
+    reply.header('cache-control', 'private, no-store');
+    return payments.saveReceivingWallets(
+      actor(req),
+      receivingWalletsSchema.parse(req.body),
       req.id,
     );
   });

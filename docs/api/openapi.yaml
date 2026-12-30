@@ -1432,6 +1432,26 @@ paths:
         '400': { $ref: '#/components/responses/Error400' }
         '403': { $ref: '#/components/responses/Error403' }
 
+  /api/v1/admin/settings/receiving-account/wallets:
+    put:
+      tags: [Payments]
+      summary: Save the agency's bKash and Nagad numbers (admin only)
+      description: Both are always sent. Null means the agency does not take money that way, and clients do not see it.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReceivingWallets' }
+      responses:
+        '200':
+          description: The receiving account as it now stands.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminReceivingAccount' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+
   /api/v1/admin/settings/receiving-account/qr:
     get:
       tags: [Payments]
@@ -2177,7 +2197,7 @@ paths:
     post:
       tags: [Payments]
       summary: Confirm an exact bank credit manually
-      description: Verify only the submitted version. The actual bank credit must equal the claimed and requested amounts.
+      description: Verify only the submitted version. The actual bank credit must equal the claimed and requested amounts. For bkash and nagad, `bankRef` left out means the claim's own transaction ID.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: claimId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -2252,7 +2272,7 @@ paths:
         the total fee first. `paidOn` defaults to today in Dhaka and may not be in the future. `note` is for the
         office only. The same `submissionId` again returns the payment already made. 409 `TOTAL_FEE_NOT_SET`,
         `TOTAL_BELOW_PAID`, `TOTAL_BELOW_ASKED`, `ASK_OVER_REMAINING`, `PAYMENT_ASK_LIMIT`, `CLAIM_PENDING`,
-        `CLAIM_REQUEST_CLOSED`.
+        `CLAIM_REQUEST_CLOSED`, `BANK_REFERENCE_USED` (the bKash or Nagad transaction ID is already on a payment).
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -2270,9 +2290,12 @@ paths:
                 total: { type: integer, minimum: 1, maximum: 100000000 }
                 name: { type: string, maxLength: 60 }
                 amount: { type: integer, minimum: 1, maximum: 100000000 }
-                method: { type: string, enum: [cash, bank, bkash, bangla_qr, other] }
+                method: { type: string, enum: [cash, bank, bkash, nagad, bangla_qr, other] }
                 paidOn: { type: string, format: date }
                 note: { type: string, maxLength: 300 }
+                txnRef:
+                  { type: string, maxLength: 60, description: Optional; bkash and nagad only. }
+                senderNumber: { type: string, description: Optional; bkash and nagad only. }
       responses:
         '200':
           description: The payment and the client's ledger.
@@ -2458,7 +2481,7 @@ paths:
                 stage: { type: string, enum: [registration, success] }
                 amount: { type: integer, minimum: 1, maximum: 100000000 }
                 paidOn: { type: string, format: date }
-                method: { type: string, enum: [cash, bank, bkash, other] }
+                method: { type: string, enum: [cash, bank, bkash, nagad, other] }
                 reference: { type: string, maxLength: 60 }
                 note: { type: string, maxLength: 300 }
                 connectionId: { type: string, format: uuid }
@@ -4555,8 +4578,8 @@ paths:
                 askedFrom:
                   {
                     type: string,
-                    enum: [biodata_maker, match_link],
-                    description: 'Where on the site the number was left, when it was not the Talk to us form (after a free biodata download). Kept on a new enquiry only.',
+                    enum: [biodata_maker, biodata_help, match_link],
+                    description: 'Where on the site the number was left, when it was not the Talk to us form (after a free biodata download, to look for a match or to have the biodata improved). Kept on a new enquiry only.',
                   }
       responses:
         '201':
@@ -4997,6 +5020,24 @@ paths:
               properties:
                 design: { type: string, enum: [gold, column, garden, plain] }
                 kind: { type: string, enum: [pdf, picture] }
+      responses:
+        '204': { description: Counted. }
+
+  /api/v1/public/biodata-choices:
+    post:
+      tags: [Consultations]
+      summary: Count what a person chose after the free biodata download
+      description: Public, same-origin, 60 a minute per address. Only a count per Bangladesh day and choice is kept, nothing about the person. `registered` means the registration form was sent after coming from the biodata maker.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [choice]
+              properties:
+                choice: { type: string, enum: [find, improve, file_only, registered] }
       responses:
         '204': { description: Counted. }
 
@@ -11395,7 +11436,12 @@ components:
         stage: { type: string, enum: [registration, success] }
         amount: { type: integer, description: Whole taka. }
         paidOn: { type: string, format: date }
-        method: { type: string, enum: [cash, bank, bkash, other, bangla_qr] }
+        method: { type: string, enum: [cash, bank, bkash, nagad, other, bangla_qr] }
+        senderNumber:
+          {
+            type: string,
+            description: 'The number a bKash or Nagad payment came from, when written down.',
+          }
         instalment:
           { type: string, description: "The instalment's name, when the payment went through one." }
         receipt:
@@ -13698,10 +13744,20 @@ components:
       additionalProperties: false
       required: [method, submissionId]
       properties:
-        method: { type: string, enum: [bank_transfer, bangla_qr] }
+        method: { type: string, enum: [bank_transfer, bangla_qr, bkash, nagad] }
         amount: { type: integer, minimum: 1, maximum: 100000000 }
         paidOn: { type: string, format: date }
-        txnRef: { type: string, maxLength: 60 }
+        txnRef:
+          {
+            type: string,
+            maxLength: 60,
+            description: 'Required for bkash and nagad: 6 to 20 letters and digits.',
+          }
+        senderNumber:
+          {
+            type: string,
+            description: 'The Bangladeshi mobile number the money came from. Required for bkash and nagad, refused otherwise.',
+          }
         submissionId: { type: string, format: uuid }
         previousSubmissionId: { type: string, format: uuid }
     PaymentClaim:
@@ -13716,6 +13772,7 @@ components:
           amount,
           paidOn,
           txnRef,
+          senderNumber,
           receipt,
           submissionId,
           submittedAt,
@@ -13725,10 +13782,12 @@ components:
         id: { type: string, format: uuid }
         requestId: { type: string, format: uuid }
         status: { type: string, enum: [pending, confirmed, rejected, not_found] }
-        method: { type: string, enum: [bank_transfer, bangla_qr] }
+        method: { type: string, enum: [bank_transfer, bangla_qr, bkash, nagad] }
         amount: { type: integer, minimum: 1, maximum: 100000000 }
         paidOn: { type: string, format: date }
         txnRef: { type: [string, 'null'] }
+        senderNumber:
+          { type: [string, 'null'], description: 'The number a bKash or Nagad payment came from.' }
         receipt:
           type: object
           required: [mime, size]
@@ -13747,8 +13806,13 @@ components:
         paymentId: { type: [string, 'null'], format: uuid }
     StaffPaymentClaim:
       type: object
-      required: [claim, request, profile]
+      required: [claim, txnRefUsed, request, profile]
       properties:
+        txnRefUsed:
+          {
+            type: boolean,
+            description: 'The transaction number is already on a confirmed payment or on another waiting claim.',
+          }
         claim: { $ref: '#/components/schemas/PaymentClaim' }
         request: { $ref: '#/components/schemas/PaymentRequest' }
         profile:
@@ -13768,11 +13832,35 @@ components:
         branch: { type: string, minLength: 1, maxLength: 120 }
         accountNumber: { type: string, minLength: 1, maxLength: 40 }
         routingNumber: { type: string, minLength: 1, maxLength: 40 }
+    ReceivingWallet:
+      type: object
+      additionalProperties: false
+      required: [number, kind]
+      properties:
+        number:
+          {
+            type: string,
+            description: 'A Bangladeshi mobile number, kept and returned as `01712345678`.',
+          }
+        kind:
+          type: string
+          enum: [personal, merchant, agent]
+          description: What the client presses in their app (Send Money, Payment or Cash Out).
+    ReceivingWallets:
+      type: object
+      additionalProperties: false
+      required: [bkash, nagad]
+      properties:
+        bkash:
+          oneOf: [{ $ref: '#/components/schemas/ReceivingWallet' }, { type: 'null' }]
+        nagad:
+          oneOf: [{ $ref: '#/components/schemas/ReceivingWallet' }, { type: 'null' }]
     AdminReceivingAccount:
       type: object
       additionalProperties: false
-      required: [details, hasQr]
+      required: [details, wallets, hasQr]
       properties:
+        wallets: { $ref: '#/components/schemas/ReceivingWallets' }
         details:
           oneOf:
             - $ref: '#/components/schemas/ReceivingAccountDetails'
@@ -13814,6 +13902,11 @@ components:
                 accountNumber: { type: string }
                 routingNumber: { type: string }
                 hasQr: { type: boolean }
+            - { type: 'null' }
+        receivingWallets:
+          description: Present only in a member ledger. The agency's bKash and Nagad numbers; null unless a request is open or claimed.
+          oneOf:
+            - $ref: '#/components/schemas/ReceivingWallets'
             - { type: 'null' }
         profile:
           type: object
@@ -15495,7 +15588,7 @@ components:
         paid: { type: integer, description: 'Whole taka.' }
     LeadFunnel:
       type: object
-      required: [from, to, total, biodataDownloads, bySource, byCampaign]
+      required: [from, to, total, biodataDownloads, biodataResults, bySource, byCampaign]
       properties:
         from: { type: string, format: date }
         to: { type: string, format: date }
@@ -15503,6 +15596,19 @@ components:
         biodataDownloads:
           type: integer
           description: Biodatas downloaded from the free biodata maker in the period.
+        biodataResults:
+          type: object
+          description: What people did after the download. The first choice counts; the numbers are enquiries.
+          required: [find, improve, fileOnly, registered, findNumbers, improveNumbers]
+          properties:
+            find: { type: integer }
+            improve: { type: integer }
+            fileOnly: { type: integer }
+            registered:
+              { type: integer, description: Registration forms sent from the biodata maker. }
+            findNumbers: { type: integer, description: Numbers left to look for a match. }
+            improveNumbers:
+              { type: integer, description: Numbers left to have the biodata improved. }
         bySource:
           type: array
           items:
@@ -15610,7 +15716,7 @@ components:
         askedFrom:
           description: Where on the site the number was left, when it was not the Talk to us form.
           anyOf:
-            - { type: string, enum: [biodata_maker, match_link] }
+            - { type: string, enum: [biodata_maker, biodata_help, match_link] }
             - type: 'null'
         verifiedAt:
           type: [string, 'null']
@@ -15932,7 +16038,7 @@ components:
           {
             type: [string, 'null'],
             enum: [day, month, year, null],
-            description: "How much of `dateOfBirth` is known. For `month` and `year` the date is kept as the middle of that period (the 15th, or 1 July): show only the known part, never that day. The age limit then counts from the last day of the period. Left out of a request: an unchanged date keeps what is saved, a changed one is a whole date (`day`). Always `day`, `month` or `year` in a response.",
+            description: 'How much of `dateOfBirth` is known. For `month` and `year` the date is kept as the middle of that period (the 15th, or 1 July): show only the known part, never that day. The age limit then counts from the last day of the period. Left out of a request: an unchanged date keeps what is saved, a changed one is a whole date (`day`). Always `day`, `month` or `year` in a response.',
           }
         gender: { anyOf: [{ $ref: '#/components/schemas/Gender' }, { type: 'null' }] }
         maritalStatus: { anyOf: [{ $ref: '#/components/schemas/MaritalStatus' }, { type: 'null' }] }

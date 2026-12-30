@@ -9,7 +9,7 @@ import type {
   ReceivingAccountDetails,
 } from '../src/bo/payment.js';
 import type { PaymentUnit } from '../src/db/service/payment-db-service.js';
-import { amountChangeSchema } from '../src/bo/payment.js';
+import { amountChangeSchema, NO_WALLETS } from '../src/bo/payment.js';
 import { AppError } from '../src/exception/app-error.js';
 import { agency, accountId, otherAgency } from './fixtures.js';
 
@@ -175,7 +175,7 @@ function fixture() {
     removeInstalment: async (_a: string, id: string) => {
       instalments.find((row) => row.id === id)!.removed = true;
     },
-    receivingAccount: async () => ({ details, qrKey }),
+    receivingAccount: async () => ({ details, wallets: NO_WALLETS, qrKey }),
     setReceivingAccount: async (_a: string, next: ReceivingAccountDetails) => {
       details = next;
     },

@@ -1,6 +1,11 @@
 import type { Transaction } from '../../config/database.js';
 import type { LeadSource } from '../../../bo/consultation.js';
-import type { BiodataDownload, FunnelCounts } from '../../../bo/lead-report.js';
+import type {
+  BiodataChoice,
+  BiodataDownload,
+  BiodataResults,
+  FunnelCounts,
+} from '../../../bo/lead-report.js';
 
 type Row = Record<string, unknown>;
 
@@ -98,6 +103,50 @@ export class LeadReportRepository {
       [agencyId, from, to],
     );
     return num((result.rows[0] as Row).downloads);
+  }
+
+  /** One more person who made this choice after a download that day. */
+  async addBiodataChoice(tx: Transaction, agencyId: string, day: string, choice: BiodataChoice) {
+    await tx.query(
+      `INSERT INTO matrimony.biodata_choices (agency_id, day, choice, people)
+       VALUES ($1, $2::date, $3, 1)
+       ON CONFLICT (agency_id, day, choice) DO UPDATE SET people = biodata_choices.people + 1`,
+      [agencyId, day, choice],
+    );
+  }
+
+  /** The choices of the period, and the enquiries that came of them. */
+  async biodataResults(
+    tx: Transaction,
+    agencyId: string,
+    from: string,
+    to: string,
+  ): Promise<BiodataResults> {
+    const chosen = await tx.query(
+      `SELECT choice, sum(people)::int AS n FROM matrimony.biodata_choices
+        WHERE agency_id = $1 AND day BETWEEN $2::date AND $3::date
+        GROUP BY choice`,
+      [agencyId, from, to],
+    );
+    const left = await tx.query(
+      `SELECT l.asked_from AS choice, count(*)::int AS n FROM matrimony.website_leads l
+        WHERE l.agency_id = $1 AND l.asked_from IN ('biodata_maker', 'biodata_help')
+          AND ${BD_DAY('l.created_at')} BETWEEN $2::date AND $3::date
+        GROUP BY l.asked_from`,
+      [agencyId, from, to],
+    );
+    const count = new Map(
+      [...(chosen.rows as Row[]), ...(left.rows as Row[])].map((row) => [row.choice, num(row.n)]),
+    );
+    const of = (key: string) => count.get(key) ?? 0;
+    return {
+      find: of('find'),
+      improve: of('improve'),
+      fileOnly: of('file_only'),
+      registered: of('registered'),
+      findNumbers: of('biodata_maker'),
+      improveNumbers: of('biodata_help'),
+    };
   }
 
   async visits(

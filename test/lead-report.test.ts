@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  biodataChoiceSchema,
   biodataDownloadSchema,
   bySourceOf,
   leadFunnelQuerySchema,
@@ -49,6 +50,15 @@ void test('the report periods are read strictly', () => {
   assert.throws(() => leadFunnelQuerySchema.parse({ from: 'yesterday' }));
 });
 
+const RESULTS = {
+  find: 3,
+  improve: 2,
+  fileOnly: 4,
+  registered: 1,
+  findNumbers: 2,
+  improveNumbers: 1,
+};
+
 function setup(now = new Date('2026-11-21T20:00:00Z')) {
   const calls: unknown[][] = [];
   const unit = {
@@ -56,6 +66,8 @@ function setup(now = new Date('2026-11-21T20:00:00Z')) {
     addVisit: async (...args: unknown[]) => void calls.push(['visit', ...args]),
     addBiodataDownload: async (...args: unknown[]) => void calls.push(['download', ...args]),
     biodataDownloads: async () => 7,
+    addBiodataChoice: async (...args: unknown[]) => void calls.push(['choice', ...args]),
+    biodataResults: async () => RESULTS,
     visits: async () => [
       { source: 'qr', campaign: 'wedding-fair', visits: 12 },
       { source: 'facebook', campaign: '', visits: 30 },
@@ -109,6 +121,7 @@ void test('the funnel reads the last 30 days by default, adds the visits, and on
   assert.equal(funnel.bySource[0]!.paid, 8000);
   assert.equal(funnel.total.visits, 42);
   assert.equal(funnel.biodataDownloads, 7);
+  assert.deepEqual(funnel.biodataResults, RESULTS);
   assert.equal(funnel.byCampaign[0]!.visits, 12);
   await assert.rejects(service.funnel(agent, {}), (e: AppError) => e.status === 403);
 });
@@ -122,4 +135,12 @@ void test('a biodata download is counted on its Bangladesh day by design and fil
   assert.deepEqual(calls, [['download', AGENCY, '2026-11-22', { design: 'gold', kind: 'pdf' }]]);
   assert.throws(() => biodataDownloadSchema.parse({ design: 'blue', kind: 'pdf' }));
   assert.throws(() => biodataDownloadSchema.parse({ design: 'gold', kind: 'pdf', name: 'x' }));
+});
+
+void test('a choice after the download is counted on its Bangladesh day, and carries nothing else', async () => {
+  const { calls, service } = setup();
+  await service.recordBiodataChoice(AGENCY, biodataChoiceSchema.parse({ choice: 'find' }).choice);
+  assert.deepEqual(calls, [['choice', AGENCY, '2026-11-22', 'find']]);
+  assert.throws(() => biodataChoiceSchema.parse({ choice: 'buy' }));
+  assert.throws(() => biodataChoiceSchema.parse({ choice: 'find', phone: '01700000000' }));
 });

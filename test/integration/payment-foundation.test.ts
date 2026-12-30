@@ -142,7 +142,11 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
     { ...current, attention: { ...current.attention, reviewDays: 6 } },
     'test',
   );
-  assert.deepEqual(await payment.getReceivingAccount(admin), { details, hasQr: true });
+  assert.deepEqual(await payment.getReceivingAccount(admin), {
+    details,
+    wallets: { bkash: null, nagad: null },
+    hasQr: true,
+  });
   assert.deepEqual(await payment.receivingQrFile(member), await payment.receivingQrFile(admin));
 
   const privacy = new PrivacyRepository();

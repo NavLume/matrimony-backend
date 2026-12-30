@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
+  biodataChoiceSchema,
   biodataDownloadSchema,
   leadFunnelQuerySchema,
   visitInputSchema,
@@ -14,7 +15,10 @@ const adminOnly = { roles: ['admin' as const] };
 /** The lead funnel (admin), and the public visit counter (bo/lead-report.ts). */
 export function registerLeadReportController(
   app: FastifyInstance,
-  reports: Pick<LeadReportService, 'recordVisit' | 'recordBiodataDownload' | 'funnel'>,
+  reports: Pick<
+    LeadReportService,
+    'recordVisit' | 'recordBiodataDownload' | 'recordBiodataChoice' | 'funnel'
+  >,
 ) {
   const actor = (req: {
     principal: { agencyId: string; id: string; role: ProfileActor['role'] } | null;
@@ -53,6 +57,17 @@ export function registerLeadReportController(
     async (req, reply) => {
       if (req.headers.origin !== req.canonicalOrigin) throw new AppError(403, 'ORIGIN_INVALID');
       await reports.recordBiodataDownload(req.tenant!.id, biodataDownloadSchema.parse(req.body));
+      return reply.code(204).send();
+    },
+  );
+
+  // What was chosen after that download, or that a registration form was sent from there. Only the choice is counted.
+  app.post(
+    '/api/v1/public/biodata-choices',
+    { config: { public: true, rateLimit: { max: 60, timeWindow: 60000 } } },
+    async (req, reply) => {
+      if (req.headers.origin !== req.canonicalOrigin) throw new AppError(403, 'ORIGIN_INVALID');
+      await reports.recordBiodataChoice(req.tenant!.id, biodataChoiceSchema.parse(req.body).choice);
       return reply.code(204).send();
     },
   );

@@ -14,6 +14,7 @@ import {
   type InvoiceType,
   type MemberPaymentLedger,
   type ReceivingAccountDetails,
+  type ReceivingWallets,
   type StaffPaymentLedger,
   type PaymentInput,
   type PaymentLedger,
@@ -480,7 +481,7 @@ export class PaymentService {
         actor.role as 'agent' | 'admin',
         { paidOn, method: 'cash' },
       );
-      if (!done) throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+      if (typeof done === 'string') throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
       await unit.appendEvent(
         this.event('payment.office_payment', actor, done.paymentId, correlationId),
       );
@@ -496,7 +497,7 @@ export class PaymentService {
    * file is optional and follows through `attachInvoice` (owner, 26 December 2026: MSBD's older payments have none).
    * It answers the open ask `requestId`, or a new ask is made for it without asking the client. `total` sets the total
    * fee first. The same `submissionId` again returns the payment already made. 409 as in setTotalFee, createAsk and
-   * recordOfficePayment.
+   * recordOfficePayment, and BANK_REFERENCE_USED for a bKash or Nagad transaction ID that is already on a payment.
    */
   async recordReceived(
     actor: ProfileActor,
@@ -539,9 +540,12 @@ export class PaymentService {
           method: input.method,
           submissionId: input.submissionId,
           ...(input.note ? { note: input.note } : {}),
+          ...(input.txnRef ? { txnRef: input.txnRef } : {}),
+          ...(input.senderNumber ? { senderNumber: input.senderNumber } : {}),
         },
       );
-      if (!done) throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+      if (done === 'referenceUsed') throw new AppError(409, 'BANK_REFERENCE_USED');
+      if (done === 'closed') throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
       await unit.appendEvent(
         this.event('payment.office_payment', actor, done.paymentId, correlationId),
       );
@@ -599,8 +603,8 @@ export class PaymentService {
   async getReceivingAccount(actor: ProfileActor) {
     if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
     return this.db.inTransaction(actor.agencyId, async (unit) => {
-      const { details, qrKey } = await unit.receivingAccount(actor.agencyId);
-      return { details, hasQr: qrKey !== null };
+      const { details, wallets, qrKey } = await unit.receivingAccount(actor.agencyId);
+      return { details, wallets, hasQr: qrKey !== null };
     });
   }
 
@@ -616,7 +620,24 @@ export class PaymentService {
         this.event('payment.receiving_account_changed', actor, actor.agencyId, correlationId),
       );
       const current = await unit.receivingAccount(actor.agencyId);
-      return { details, hasQr: current.qrKey !== null };
+      return { details, wallets: current.wallets, hasQr: current.qrKey !== null };
+    });
+  }
+
+  /** The agency's bKash and Nagad numbers (owner, 29 December 2026); null takes one away. */
+  async saveReceivingWallets(
+    actor: ProfileActor,
+    wallets: ReceivingWallets,
+    correlationId: string,
+  ) {
+    if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
+    return this.db.inTransaction(actor.agencyId, async (unit) => {
+      await unit.setReceivingWallets(actor.agencyId, wallets);
+      await unit.appendEvent(
+        this.event('payment.receiving_account_changed', actor, actor.agencyId, correlationId),
+      );
+      const current = await unit.receivingAccount(actor.agencyId);
+      return { details: current.details, wallets, hasQr: current.qrKey !== null };
     });
   }
 
@@ -1114,12 +1135,18 @@ export class PaymentService {
         ? await unit.receivingAccount(actor.agencyId)
         : null;
     return showReasons
-      ? { ...ledger, receivingAccountConfigured: Boolean(account?.details) }
+      ? {
+          ...ledger,
+          receivingAccountConfigured: Boolean(
+            account?.details || account?.wallets.bkash || account?.wallets.nagad,
+          ),
+        }
       : {
           ...ledger,
           receivingAccount: account?.details
             ? { ...account.details, hasQr: Boolean(account.qrKey) }
             : null,
+          receivingWallets: account?.wallets ?? null,
         };
   }
 

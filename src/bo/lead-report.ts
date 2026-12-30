@@ -38,6 +38,27 @@ export const biodataDownloadSchema = z
   .strict();
 export type BiodataDownload = z.infer<typeof biodataDownloadSchema>;
 
+/**
+ * What a person did after the download: chose help to find a match, help with the biodata or only the file (the first
+ * choice counts), or sent the registration form after coming from the biodata maker.
+ */
+export const BIODATA_CHOICES = ['find', 'improve', 'file_only', 'registered'] as const;
+export type BiodataChoice = (typeof BIODATA_CHOICES)[number];
+export const biodataChoiceSchema = z
+  .object({ choice: z.enum(BIODATA_CHOICES, fail('invalidOption')) })
+  .strict();
+
+/** What came of the free biodata maker in a period. */
+export interface BiodataResults {
+  find: number;
+  improve: number;
+  fileOnly: number;
+  registered: number;
+  /** Enquiries: a number left to look for a match, and one left to have the biodata improved. */
+  findNumbers: number;
+  improveNumbers: number;
+}
+
 export interface FunnelCounts {
   visits: number;
   leads: number;
@@ -55,6 +76,7 @@ export interface LeadFunnel {
   total: FunnelCounts;
   /** Biodatas downloaded from the free biodata maker in the period. */
   biodataDownloads: number;
+  biodataResults: BiodataResults;
   bySource: (FunnelCounts & { source: LeadSource })[];
   /** Staff-made links (and any tagged campaign), most enquiries first, at most 30. */
   byCampaign: (FunnelCounts & { campaign: string; source: LeadSource | null })[];

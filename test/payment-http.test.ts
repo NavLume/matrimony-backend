@@ -35,6 +35,7 @@ await test('payment foundation routes validate and authorize writes and keep ban
     rateLimit: (...args: unknown[]) =>
       (args.at(-1) as (err: null, value: number[]) => void)(null, [1, 60000]),
   } as unknown as Redis;
+  const wallets = { bkash: { number: '01712345678', kind: 'personal' as const }, nagad: null };
   const details = {
     accountName: 'Test agency',
     bank: 'Test bank',
@@ -102,10 +103,15 @@ await test('payment foundation routes validate and authorize writes and keep ban
       retiredPlanRoute: () => {
         throw new AppError(409, 'USE_PAYMENT_ASKS');
       },
-      getReceivingAccount: async () => ({ details, hasQr: true }),
+      getReceivingAccount: async () => ({ details, wallets, hasQr: true }),
       saveReceivingAccount: async () => {
         writes++;
-        return { details, hasQr: true };
+        return { details, wallets, hasQr: true };
+      },
+      saveReceivingWallets: async (actor, input) => {
+        assert.equal(actor.role, 'admin');
+        assert.deepEqual(input, wallets);
+        return { details, wallets: input, hasQr: true };
       },
       saveReceivingQr: async (_actor, bytes) => {
         writes++;
@@ -210,7 +216,14 @@ await test('payment foundation routes validate and authorize writes and keep ban
     assert.equal(refused.json().error.code, 'USE_PAYMENT_ASKS');
   }
   assert.equal(writes, 4);
-  assert.deepEqual((await call('GET', bankUrl)).json(), { details, hasQr: true });
+  assert.deepEqual((await call('GET', bankUrl)).json(), {
+    details,
+    wallets,
+    hasQr: true,
+  });
+  const walletsUrl = `${bankUrl}/wallets`;
+  assert.equal((await call('PUT', walletsUrl, wallets)).statusCode, 200);
+  assert.equal((await call('PUT', walletsUrl, { bkash: null })).statusCode, 400);
   const upload = await app.inject({
     method: 'PUT',
     url: `${bankUrl}/qr`,
@@ -220,6 +233,7 @@ await test('payment foundation routes validate and authorize writes and keep ban
   assert.equal(upload.statusCode, 204);
   role = 'agent';
   assert.equal((await call('PUT', bankUrl, details)).statusCode, 403);
+  assert.equal((await call('PUT', walletsUrl, wallets)).statusCode, 403);
   role = 'member';
   assert.equal((await call('PUT', totalUrl, { amount: 150000 })).statusCode, 403);
   assert.equal((await call('POST', asksUrl, { name: 'X', amount: 1 })).statusCode, 403);
@@ -242,6 +256,8 @@ await test('payment foundation routes validate and authorize writes and keep ban
     });
   assert.equal((await submit(claim(fields))).statusCode, 200);
   assert.equal((await submit(claim({ ...fields, unrelated: true }))).statusCode, 400);
+  // bKash and Nagad need the number the money came from and a transaction ID that can be one.
+  assert.equal((await submit(claim({ ...fields, method: 'bkash' }))).statusCode, 400);
   assert.equal((await submit(claim({ ...fields, txnRef: 'bad\0reference' }))).statusCode, 400);
   assert.equal((await submit('x'.repeat(1025))).json().error.code, 'CLAIM_FIELDS_INVALID');
   assert.equal(

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizePhone } from './phone-number.js';
 
 /**
  * Payments recorded in the office (decided with Shammo Bhai on 16 October 2026). Money is paid outside
@@ -18,7 +19,7 @@ export type PaymentStage = (typeof PAYMENT_STAGES)[number];
 /** What an agreement can be for: the whole fee (`total`), or, in older records, one stage. */
 export const AGREEMENT_STAGES = ['registration', 'success', 'total'] as const;
 export type AgreementStage = (typeof AGREEMENT_STAGES)[number];
-export const PAYMENT_METHODS = ['cash', 'bank', 'bkash', 'other'] as const;
+export const PAYMENT_METHODS = ['cash', 'bank', 'bkash', 'nagad', 'other'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number] | 'bangla_qr';
 
 export const MAX_PAYMENT_AMOUNT = 100_000_000;
@@ -111,6 +112,46 @@ export const receivingAccountSchema = z
 export type ReceivingAccountDetails = z.output<typeof receivingAccountSchema>;
 export type ReceivingAccount = ReceivingAccountDetails & { hasQr: boolean };
 
+/**
+ * bKash and Nagad (owner, 29 December 2026). The agency keeps one number for each; the client sends the money in their
+ * own app and reports it here. The kind says what the client presses there: Send Money, Payment or Cash Out.
+ */
+export const WALLETS = ['bkash', 'nagad'] as const;
+export type Wallet = (typeof WALLETS)[number];
+export const isWallet = (method: string): method is Wallet =>
+  (WALLETS as readonly string[]).includes(method);
+export const WALLET_KINDS = ['personal', 'merchant', 'agent'] as const;
+
+/** A Bangladeshi mobile number the way the bKash and Nagad apps take it: `01712345678`. */
+const walletNumber = z
+  .string(fail('required'))
+  .trim()
+  .min(1, fail('required'))
+  .max(40, fail('tooLong'))
+  .transform((value, ctx) => {
+    const phone = normalizePhone(value);
+    if (!phone?.startsWith('+880')) {
+      ctx.addIssue({ code: 'custom', message: 'invalidPhone' });
+      return z.NEVER;
+    }
+    return phone.slice(3);
+  });
+const receivingWallet = z
+  .object({ number: walletNumber, kind: z.enum(WALLET_KINDS, fail('invalidOption')) })
+  .strict();
+/** Both are always sent; null means the agency does not take money that way. */
+export const receivingWalletsSchema = z
+  .object({ bkash: receivingWallet.nullable(), nagad: receivingWallet.nullable() })
+  .strict();
+export type ReceivingWallets = z.output<typeof receivingWalletsSchema>;
+export const NO_WALLETS: ReceivingWallets = { bkash: null, nagad: null };
+
+/** A bKash or Nagad transaction ID without the spaces and hyphens people type, or null when it cannot be one. */
+export function walletTxnId(value: string | undefined): string | null {
+  const id = (value ?? '').replace(/[\s-]/g, '').toUpperCase();
+  return /^[A-Z0-9]{6,20}$/.test(id) ? id : null;
+}
+
 export interface PaymentRequest {
   id: string;
   stage: PaymentStage;
@@ -127,16 +168,36 @@ export const CLAIM_HEADER = 'x-payment-claim';
 export const MAX_CLAIM_HEADER_BYTES = 1024;
 export const claimInputSchema = z
   .object({
-    method: z.enum(['bank_transfer', 'bangla_qr'], fail('invalidOption')),
+    method: z.enum(['bank_transfer', 'bangla_qr', ...WALLETS], fail('invalidOption')),
     amount: amount(1).optional(),
     paidOn: z.iso.date(fail('invalid')).optional(),
     txnRef: text(60).refine((value) => value === undefined || !/[\p{Cc}\p{Cs}]/u.test(value), {
       message: 'invalid',
     }),
+    /** The number the money was sent from; bKash and Nagad only. */
+    senderNumber: walletNumber.optional(),
     submissionId: z.uuid(fail('invalid')),
     previousSubmissionId: z.uuid(fail('invalid')).optional(),
   })
-  .strict();
+  .strict()
+  // A screenshot is easy to fake, so a wallet payment needs what staff can look up in the agency's own wallet.
+  .transform((value, ctx) => {
+    if (!isWallet(value.method)) {
+      if (value.senderNumber)
+        ctx.addIssue({ code: 'custom', path: ['senderNumber'], message: 'invalid' });
+      return value;
+    }
+    const txnRef = walletTxnId(value.txnRef);
+    if (!value.senderNumber)
+      ctx.addIssue({ code: 'custom', path: ['senderNumber'], message: 'required' });
+    if (!txnRef)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['txnRef'],
+        message: value.txnRef ? 'invalid' : 'required',
+      });
+    return { ...value, txnRef: txnRef ?? undefined };
+  });
 export type ClaimInput = z.output<typeof claimInputSchema>;
 
 const decisionVersion = { submissionId: z.uuid(fail('invalid')) };
@@ -177,7 +238,7 @@ export type OfficePaymentInput = z.output<typeof officePaymentSchema>;
  * open ask (`requestId`) or names a new one; `total` sets or changes the total fee first. The receipt file is optional
  * and follows as the payment's invoice. `submissionId` makes a repeated save harmless.
  */
-export const RECEIVED_METHODS = ['cash', 'bank', 'bkash', 'bangla_qr', 'other'] as const;
+export const RECEIVED_METHODS = ['cash', 'bank', 'bkash', 'nagad', 'bangla_qr', 'other'] as const;
 export const receivedPaymentSchema = z
   .object({
     submissionId: z.uuid(fail('invalid')),
@@ -190,9 +251,23 @@ export const receivedPaymentSchema = z
     method: z.enum(RECEIVED_METHODS, fail('invalidOption')),
     paidOn: z.iso.date(fail('invalid')).optional(),
     note: text(300),
+    /** bKash and Nagad only, and optional: an older payment may have neither. */
+    txnRef: text(60),
+    senderNumber: walletNumber.optional(),
   })
   .strict()
-  .refine((value) => value.requestId || value.name, { path: ['name'], message: 'required' });
+  .refine((value) => value.requestId || value.name, { path: ['name'], message: 'required' })
+  .transform((value, ctx) => {
+    if (!isWallet(value.method)) {
+      for (const field of ['txnRef', 'senderNumber'] as const)
+        if (value[field]) ctx.addIssue({ code: 'custom', path: [field], message: 'invalid' });
+      return value;
+    }
+    const txnRef = walletTxnId(value.txnRef);
+    if (value.txnRef && !txnRef)
+      ctx.addIssue({ code: 'custom', path: ['txnRef'], message: 'invalid' });
+    return { ...value, txnRef: txnRef ?? undefined };
+  });
 export type ReceivedPaymentInput = z.output<typeof receivedPaymentSchema>;
 
 export const rejectClaimSchema = z
@@ -212,6 +287,8 @@ export type ClaimDecision =
 
 export interface StaffPaymentClaim {
   claim: PaymentClaim;
+  /** The transaction number is already on a confirmed payment, or on another claim that is waiting. */
+  txnRefUsed: boolean;
   request: PaymentRequest;
   profile: { id: string; fullName: string; memberCode: string };
 }
@@ -224,6 +301,8 @@ export interface PaymentClaim {
   amount: number;
   paidOn: string;
   txnRef: string | null;
+  /** The number the client paid from (bKash, Nagad). */
+  senderNumber: string | null;
   receipt: { mime: InvoiceType; size: number };
   submissionId: string;
   submittedAt: string;
@@ -259,6 +338,8 @@ export interface PaymentRow {
   paidOn: string;
   method: PaymentMethod;
   reference: string | null;
+  /** The number a bKash or Nagad payment came from, when it was written down. */
+  senderNumber?: string;
   note: string | null;
   /** The accepted proposal a success fee came from. */
   connection: { id: string; memberCode: string; fullName: string } | null;
@@ -351,6 +432,8 @@ export type MemberPaymentLedger = PaymentLedger &
     requests: PaymentRequest[];
     claims: PaymentClaim[];
     receivingAccount: ReceivingAccount | null;
+    /** Null under the same rule as the bank details: nothing is open or being checked. */
+    receivingWallets: ReceivingWallets | null;
   };
 
 /** A new amount for a recorded payment, with the reason it was changed. Admins only. */
