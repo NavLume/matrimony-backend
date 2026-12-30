@@ -13,7 +13,8 @@ import {
   type AmountChangeInput,
   type InvoiceType,
   type MemberPaymentLedger,
-  type ReceivingAccountDetails,
+  bankChoice,
+  type ReceivingBank,
   type ReceivingWallets,
   type StaffPaymentLedger,
   type PaymentInput,
@@ -81,6 +82,14 @@ function refuse(refusal: Refusal | null) {
 }
 
 const dhakaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dhaka', dateStyle: 'short' });
+
+/** The main bank account the way the phone app reads it: without the id, with the QR flag. */
+function mainAccount(account: { banks: ReceivingBank[]; qrKey: string | null } | null) {
+  if (!account?.banks[0]) return null;
+  const { accountName, bank, branch, accountNumber, routingNumber } = account.banks[0];
+  const hasQr = Boolean(account.qrKey);
+  return { accountName, bank, branch, accountNumber, routingNumber, hasQr };
+}
 
 /** A file starts with the bytes of the type it claims, so a renamed file is refused. */
 export function invoiceTypeOf(bytes: Buffer, declared: string): InvoiceType | null {
@@ -538,6 +547,7 @@ export class PaymentService {
         {
           paidOn,
           method: input.method,
+          paidTo: await this.bankPaidTo(unit, agencyId, input.bankId),
           submissionId: input.submissionId,
           ...(input.note ? { note: input.note } : {}),
           ...(input.txnRef ? { txnRef: input.txnRef } : {}),
@@ -603,24 +613,21 @@ export class PaymentService {
   async getReceivingAccount(actor: ProfileActor) {
     if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
     return this.db.inTransaction(actor.agencyId, async (unit) => {
-      const { details, wallets, qrKey } = await unit.receivingAccount(actor.agencyId);
-      return { details, wallets, hasQr: qrKey !== null };
+      const { banks, wallets, qrKey } = await unit.receivingAccount(actor.agencyId);
+      return { banks, wallets, hasQr: qrKey !== null };
     });
   }
 
-  async saveReceivingAccount(
-    actor: ProfileActor,
-    details: ReceivingAccountDetails,
-    correlationId: string,
-  ) {
+  /** The agency's bank accounts, the main one first; the list sent replaces the one before. */
+  async saveReceivingBanks(actor: ProfileActor, banks: ReceivingBank[], correlationId: string) {
     if (actor.role !== 'admin') throw new AppError(403, 'ROLE_FORBIDDEN');
     return this.db.inTransaction(actor.agencyId, async (unit) => {
-      await unit.setReceivingAccount(actor.agencyId, details);
+      await unit.setReceivingBanks(actor.agencyId, banks);
       await unit.appendEvent(
         this.event('payment.receiving_account_changed', actor, actor.agencyId, correlationId),
       );
       const current = await unit.receivingAccount(actor.agencyId);
-      return { details, wallets: current.wallets, hasQr: current.qrKey !== null };
+      return { banks, wallets: current.wallets, hasQr: current.qrKey !== null };
     });
   }
 
@@ -637,7 +644,7 @@ export class PaymentService {
         this.event('payment.receiving_account_changed', actor, actor.agencyId, correlationId),
       );
       const current = await unit.receivingAccount(actor.agencyId);
-      return { details: current.details, wallets, hasQr: current.qrKey !== null };
+      return { banks: current.banks, wallets, hasQr: current.qrKey !== null };
     });
   }
 
@@ -677,8 +684,8 @@ export class PaymentService {
         const profile = await this.profileOf(unit, actor, { kind: 'own' });
         if (!canReadReceivingAccount(await unit.requests(actor.agencyId, profile.id))) return null;
       }
-      const { details, qrKey } = await unit.receivingAccount(actor.agencyId);
-      return actor.role === 'admin' || details ? qrKey : null;
+      const { banks, qrKey } = await unit.receivingAccount(actor.agencyId);
+      return actor.role === 'admin' || banks.length ? qrKey : null;
     });
     const bytes = key && (await this.storage.get(key));
     if (!bytes) throw new AppError(404, 'RECEIVING_QR_NOT_FOUND');
@@ -750,12 +757,13 @@ export class PaymentService {
           previousKey = (await unit.claimReceipt(actor.agencyId, profile.id, current.id))?.key;
         else if (!(await unit.markClaimed(actor.agencyId, requestId)))
           throw new AppError(409, 'CLAIM_REQUEST_CLOSED');
+        const paidTo = await this.bankPaidTo(unit, actor.agencyId, input.bankId);
         const claim = await unit.saveClaim(
           actor.agencyId,
           requestId,
           actor.accountId,
           actor.role as 'member' | 'agent' | 'admin',
-          { ...input, amount: input.amount ?? request.amount, paidOn },
+          { ...input, amount: input.amount ?? request.amount, paidOn, paidTo },
           receipt,
         );
         await unit.appendEvent(
@@ -793,6 +801,15 @@ export class PaymentService {
     if (!storedClaim.usedFile) await this.deleteClaimReceipt(receipt.key);
     if (previousKey) await this.deleteClaimReceipt(previousKey);
     return storedClaim.claim;
+  }
+
+  /** The bank account a payment went to, in short, or null when it was not said. */
+  private async bankPaidTo(unit: PaymentUnit, agencyId: string, bankId: string | undefined) {
+    if (!bankId) return null;
+    const bank = (await unit.receivingAccount(agencyId)).banks.find(({ id }) => id === bankId);
+    // The agency took the account away in the meantime: the page reads the list again.
+    if (!bank) throw new AppError(409, 'PAYMENT_BANK_GONE');
+    return bankChoice(bank);
   }
 
   private async claimAttempt(
@@ -1138,14 +1155,14 @@ export class PaymentService {
       ? {
           ...ledger,
           receivingAccountConfigured: Boolean(
-            account?.details || account?.wallets.bkash || account?.wallets.nagad,
+            account?.banks.length || account?.wallets.bkash || account?.wallets.nagad,
           ),
+          bankChoices: account?.banks.map(bankChoice) ?? [],
         }
       : {
           ...ledger,
-          receivingAccount: account?.details
-            ? { ...account.details, hasQr: Boolean(account.qrKey) }
-            : null,
+          receivingAccount: mainAccount(account),
+          receivingBanks: account?.banks ?? [],
           receivingWallets: account?.wallets ?? null,
         };
   }

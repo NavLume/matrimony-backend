@@ -12,7 +12,7 @@ import {
   reversePaymentSchema,
   rejectClaimSchema,
   agreementInputSchema,
-  receivingAccountSchema,
+  receivingBanksSchema,
   receivingWalletsSchema,
   deletePaymentSchema,
   paymentInputSchema,
@@ -84,7 +84,7 @@ export function registerPaymentController(
     | 'cancelAsk'
     | 'retiredPlanRoute'
     | 'getReceivingAccount'
-    | 'saveReceivingAccount'
+    | 'saveReceivingBanks'
     | 'saveReceivingWallets'
     | 'saveReceivingQr'
     | 'receivingQrFile'
@@ -174,11 +174,11 @@ export function registerPaymentController(
     reply.header('cache-control', 'private, no-store');
     return payments.getReceivingAccount(actor(req));
   });
-  app.put(receiving, { config: adminOnly }, async (req, reply) => {
+  app.put(`${receiving}/banks`, { config: adminOnly }, async (req, reply) => {
     reply.header('cache-control', 'private, no-store');
-    return payments.saveReceivingAccount(
+    return payments.saveReceivingBanks(
       actor(req),
-      receivingAccountSchema.parse(req.body),
+      receivingBanksSchema.parse(req.body).banks,
       req.id,
     );
   });

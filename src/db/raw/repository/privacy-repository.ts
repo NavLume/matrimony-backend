@@ -218,6 +218,7 @@ export class PrivacyRepository {
     const paymentClaims = await many(
       `SELECT c.id, c.request_id AS "requestId", c.status, c.method, c.claimed_amount::integer AS amount,
               c.paid_on AS "paidOn", c.txn_ref AS "txnRef", c.sender_number AS "senderNumber",
+              c.paid_to AS "paidTo",
               c.receipt_mime AS "receiptMime",
               c.receipt_size AS "receiptSize", c.submitted_at AS "submittedAt", c.updated_at AS "updatedAt",
               c.decided_at AS "decidedAt", c.decision_note AS "decisionNote"

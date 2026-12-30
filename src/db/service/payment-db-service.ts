@@ -39,7 +39,7 @@ export interface PaymentUnit {
   cancelOpenRequest: PaymentRepositoryBound['cancelOpenRequest'];
   receivingAccount: PaymentRepositoryBound['receivingAccount'];
   setReceivingWallets: PaymentRepositoryBound['setReceivingWallets'];
-  setReceivingAccount: PaymentRepositoryBound['setReceivingAccount'];
+  setReceivingBanks: PaymentRepositoryBound['setReceivingBanks'];
   swapReceivingQr: PaymentRepositoryBound['swapReceivingQr'];
   payments: PaymentRepositoryBound['payments'];
   payment: PaymentRepositoryBound['payment'];
@@ -107,7 +107,7 @@ export class PaymentDbService {
       cancelOpenRequest: (...a) => repo.cancelOpenRequest(tx, ...a),
       receivingAccount: (...a) => repo.receivingAccount(tx, ...a),
       setReceivingWallets: (...a) => repo.setReceivingWallets(tx, ...a),
-      setReceivingAccount: (...a) => repo.setReceivingAccount(tx, ...a),
+      setReceivingBanks: (...a) => repo.setReceivingBanks(tx, ...a),
       swapReceivingQr: (...a) => repo.swapReceivingQr(tx, ...a),
       payments: (...a) => repo.payments(tx, ...a),
       payment: (...a) => repo.payment(tx, ...a),

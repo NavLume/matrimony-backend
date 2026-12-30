@@ -112,6 +112,34 @@ export const receivingAccountSchema = z
 export type ReceivingAccountDetails = z.output<typeof receivingAccountSchema>;
 export type ReceivingAccount = ReceivingAccountDetails & { hasQr: boolean };
 
+/** The agency's bank accounts, the main one first (owner, 30 December 2026). The client picks the one they pay into. */
+export const MAX_RECEIVING_BANKS = 10;
+const receivingBank = receivingAccountSchema.extend({ id: z.uuid(fail('invalid')) }).strict();
+export type ReceivingBank = z.output<typeof receivingBank>;
+export const receivingBanksSchema = z
+  .object({
+    banks: z
+      .array(receivingBank)
+      .max(MAX_RECEIVING_BANKS, fail('tooLong'))
+      .refine((banks) => new Set(banks.map(({ id }) => id)).size === banks.length, fail('invalid')),
+  })
+  .strict();
+
+/** A bank account in short: enough to know it by, without the whole number. */
+export interface BankChoice {
+  id: string;
+  bank: string;
+  branch: string;
+  /** The last four characters of the account number. */
+  accountEnd: string;
+}
+export const bankChoice = ({ id, bank, branch, accountNumber }: ReceivingBank): BankChoice => ({
+  id,
+  bank,
+  branch,
+  accountEnd: accountNumber.replace(/[\s-]/g, '').slice(-4),
+});
+
 /**
  * bKash and Nagad (owner, 29 December 2026). The agency keeps one number for each; the client sends the money in their
  * own app and reports it here. The kind says what the client presses there: Send Money, Payment or Cash Out.
@@ -176,10 +204,16 @@ export const claimInputSchema = z
     }),
     /** The number the money was sent from; bKash and Nagad only. */
     senderNumber: walletNumber.optional(),
+    /** Which of the agency's bank accounts it went to; bank transfers only. Older apps leave it out. */
+    bankId: z.uuid(fail('invalid')).optional(),
     submissionId: z.uuid(fail('invalid')),
     previousSubmissionId: z.uuid(fail('invalid')).optional(),
   })
   .strict()
+  .refine((value) => !value.bankId || value.method === 'bank_transfer', {
+    path: ['bankId'],
+    message: 'invalid',
+  })
   // A screenshot is easy to fake, so a wallet payment needs what staff can look up in the agency's own wallet.
   .transform((value, ctx) => {
     if (!isWallet(value.method)) {
@@ -254,9 +288,15 @@ export const receivedPaymentSchema = z
     /** bKash and Nagad only, and optional: an older payment may have neither. */
     txnRef: text(60),
     senderNumber: walletNumber.optional(),
+    /** Which of the agency's bank accounts it went to; bank only, and optional. */
+    bankId: z.uuid(fail('invalid')).optional(),
   })
   .strict()
   .refine((value) => value.requestId || value.name, { path: ['name'], message: 'required' })
+  .refine((value) => !value.bankId || value.method === 'bank', {
+    path: ['bankId'],
+    message: 'invalid',
+  })
   .transform((value, ctx) => {
     if (!isWallet(value.method)) {
       for (const field of ['txnRef', 'senderNumber'] as const)
@@ -303,6 +343,8 @@ export interface PaymentClaim {
   txnRef: string | null;
   /** The number the client paid from (bKash, Nagad). */
   senderNumber: string | null;
+  /** The bank account the client chose, as it was then. */
+  paidTo: BankChoice | null;
   receipt: { mime: InvoiceType; size: number };
   submissionId: string;
   submittedAt: string;
@@ -340,6 +382,8 @@ export interface PaymentRow {
   reference: string | null;
   /** The number a bKash or Nagad payment came from, when it was written down. */
   senderNumber?: string;
+  /** The agency's bank account it went to, when it was written down. */
+  paidTo?: BankChoice;
   note: string | null;
   /** The accepted proposal a success fee came from. */
   connection: { id: string; memberCode: string; fullName: string } | null;
@@ -426,12 +470,17 @@ export type StaffPaymentLedger = PaymentLedger &
     requests: PaymentRequest[];
     claims: PaymentClaim[];
     receivingAccountConfigured: boolean;
+    /** The agency's bank accounts in short, to say which one a payment went to. */
+    bankChoices: BankChoice[];
   };
 export type MemberPaymentLedger = PaymentLedger &
   AskLedger & {
     requests: PaymentRequest[];
     claims: PaymentClaim[];
+    /** The main (first) bank account, for the phone app that knows only one. */
     receivingAccount: ReceivingAccount | null;
+    /** Every bank account the client can pay into; empty under the same rule as `receivingAccount`. */
+    receivingBanks: ReceivingBank[];
     /** Null under the same rule as the bank details: nothing is open or being checked. */
     receivingWallets: ReceivingWallets | null;
   };

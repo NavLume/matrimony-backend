@@ -124,14 +124,15 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
   assert.equal(amounts.get('success'), 70000);
   assert.equal(amounts.get('total'), beforeMatch + 70000);
 
-  const details = {
+  const bank = {
+    id: randomUUID(),
     accountName: 'Test',
     bank: 'Test',
     branch: 'Test',
     accountNumber: '001',
     routingNumber: '002',
   };
-  await payment.saveReceivingAccount(admin, details, 'test');
+  await payment.saveReceivingBanks(admin, [bank], 'test');
   const qr = await sharp({ create: { width: 128, height: 128, channels: 3, background: '#fff' } })
     .png()
     .toBuffer();
@@ -143,7 +144,7 @@ await test('payment foundation on real PostgreSQL, with the runtime role and ten
     'test',
   );
   assert.deepEqual(await payment.getReceivingAccount(admin), {
-    details,
+    banks: [bank],
     wallets: { bkash: null, nagad: null },
     hasQr: true,
   });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import sharp from 'sharp';
+import type { MemberPaymentLedger } from '../../src/bo/payment.js';
 import { migrate } from '../../scripts/migrate.js';
 import { Database } from '../../src/db/config/database.js';
 import { EventRepository } from '../../src/db/raw/repository/event-repository.js';
@@ -115,7 +116,7 @@ await test('payments by bKash and Nagad, on real PostgreSQL', async (t) => {
     await payment.saveReceivingWallets(admin, wallets, 't');
     assert.equal(await configured(), true, 'a wallet is enough, without a bank account');
     assert.deepEqual(await payment.getReceivingAccount(admin), {
-      details: null,
+      banks: [],
       wallets,
       hasQr: false,
     });
@@ -178,6 +179,69 @@ await test('payments by bKash and Nagad, on real PostgreSQL', async (t) => {
       ['nagad', '7ABC1234', '01612345678'],
     );
     assert.equal(saved.ledger.asks.filter((item) => item.name === 'Third part').length, 1);
+  });
+
+  await t.test('the client picks one of several banks, and the claim keeps which one', async () => {
+    const bank = (name: string, accountNumber: string) => ({
+      id: randomUUID(),
+      accountName: 'Test agency',
+      bank: name,
+      branch: 'Gulshan',
+      accountNumber,
+      routingNumber: '0002',
+    });
+    const [first, second] = [bank('First Bank', '0001-1111'), bank('Second Bank', '0002-2222')];
+    await assert.rejects(payment.saveReceivingBanks(agent, [first], 't'), {
+      code: 'ROLE_FORBIDDEN',
+    });
+    await payment.saveReceivingBanks(admin, [first, second], 't');
+    const requestId = await ask('Bank part', 2_000);
+    const ledger = (await payment.ledger(owner, own)) as MemberPaymentLedger;
+    assert.deepEqual(ledger.receivingBanks, [first, second]);
+    assert.equal(ledger.receivingAccount?.bank, 'First Bank');
+    const send = (bankId?: string, previousSubmissionId?: string) =>
+      payment.submitClaim(
+        owner,
+        requestId,
+        { method: 'bank_transfer', bankId, submissionId: randomUUID(), previousSubmissionId },
+        receipt,
+        'image/png',
+        't',
+      );
+    await assert.rejects(send(randomUUID()), { code: 'PAYMENT_BANK_GONE' });
+    const paidTo = { id: second.id, bank: 'Second Bank', branch: 'Gulshan', accountEnd: '2222' };
+    let claim = await send(second.id);
+    assert.deepEqual(claim.paidTo, paidTo);
+    // A phone app that knows only one bank leaves it out; a replacement may name it again.
+    claim = await send(undefined, claim.submissionId);
+    assert.equal(claim.paidTo, null);
+    claim = await send(second.id, claim.submissionId);
+    // The account is taken away; the claim and the payment still say where the money went.
+    await payment.saveReceivingBanks(admin, [first], 't');
+    const { paymentId } = await confirm(claim, 2_000);
+    const row = (await payment.ledger(owner, own)).payments.find((p) => p.id === paymentId);
+    assert.deepEqual(row?.paidTo, paidTo);
+
+    const saved = await payment.recordReceived(
+      agent,
+      clientId,
+      {
+        submissionId: randomUUID(),
+        name: 'Told us later',
+        amount: 1_000,
+        method: 'bank',
+        bankId: first.id,
+      },
+      't',
+    );
+    assert.equal(
+      saved.ledger.payments.find((p) => p.id === saved.paymentId)?.paidTo?.accountEnd,
+      '1111',
+    );
+    assert.deepEqual(
+      saved.ledger.bankChoices.map((b) => b.bank),
+      ['First Bank'],
+    );
   });
 
   await t.test('the number a client paid from goes when the client is erased', async () => {

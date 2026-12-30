@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
@@ -6,7 +7,7 @@ import type {
   AgreementStage,
   PaymentRequest,
   PaymentRow,
-  ReceivingAccountDetails,
+  ReceivingBank,
 } from '../src/bo/payment.js';
 import type { PaymentUnit } from '../src/db/service/payment-db-service.js';
 import { amountChangeSchema, NO_WALLETS } from '../src/bo/payment.js';
@@ -64,7 +65,7 @@ function fixture() {
     removed: boolean;
   }[] = [];
   const state = { matched: false, packageStarts: 0 };
-  let details: ReceivingAccountDetails | null = null;
+  let banks: readonly ReceivingBank[] = [];
   let qrKey: string | null = null;
   let nextReference = 0;
   let invoiceKey: string | null = null;
@@ -175,9 +176,9 @@ function fixture() {
     removeInstalment: async (_a: string, id: string) => {
       instalments.find((row) => row.id === id)!.removed = true;
     },
-    receivingAccount: async () => ({ details, wallets: NO_WALLETS, qrKey }),
-    setReceivingAccount: async (_a: string, next: ReceivingAccountDetails) => {
-      details = next;
+    receivingAccount: async () => ({ banks: [...banks], wallets: NO_WALLETS, qrKey }),
+    setReceivingBanks: async (_a: string, next: readonly ReceivingBank[]) => {
+      banks = next;
     },
     swapReceivingQr: async (_a: string, next: string | null) => {
       const previous = qrKey;
@@ -352,7 +353,8 @@ await test('receiving information is conditional and the stored QR preserves pix
   const { service, requests, files } = fixture();
   const admin = staff('admin');
   const member = { ...staff(), role: 'member' as const };
-  const details = {
+  const bank = {
+    id: randomUUID(),
     accountName: 'Test agency',
     bank: 'Test bank',
     branch: 'Test branch',
@@ -361,7 +363,7 @@ await test('receiving information is conditional and the stored QR preserves pix
   };
   const own = { kind: 'own' } as const;
   await assert.rejects(
-    service.saveReceivingAccount(staff(), details, 'test'),
+    service.saveReceivingBanks(staff(), [bank], 'test'),
     code(403, 'ROLE_FORBIDDEN'),
   );
   await service.setTotalFee(staff(), profile.id, { amount: 50000 }, 'test');
@@ -370,7 +372,7 @@ await test('receiving information is conditional and the stored QR preserves pix
     ((await service.ledger(member, own)) as { receivingAccount?: unknown }).receivingAccount,
     null,
   );
-  await service.saveReceivingAccount(admin, details, 'test');
+  await service.saveReceivingBanks(admin, [bank], 'test');
   const qr = (side: number) =>
     sharp(Buffer.from(Array.from({ length: side * side * 3 }, (_, index) => (index * 13) % 256)), {
       raw: { width: side, height: side, channels: 3 },

@@ -1409,23 +1409,34 @@ paths:
       security: [{ bearerAuth: [] }]
       responses:
         '200':
-          description: Details or null, and whether a QR has been uploaded.
+          description: The bank accounts (the main one first), the wallets, and whether a QR has been uploaded.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminReceivingAccount' }
         '403': { $ref: '#/components/responses/Error403' }
+
+  /api/v1/admin/settings/receiving-account/banks:
     put:
       tags: [Payments]
-      summary: Save the agency's receiving account (admin only)
+      summary: Save the agency's bank accounts (admin only)
+      description: The whole list is sent, the main account first; an account left out is taken away. A new account gets its id from the caller.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ReceivingAccountDetails' }
+            schema:
+              type: object
+              additionalProperties: false
+              required: [banks]
+              properties:
+                banks:
+                  type: array
+                  maxItems: 10
+                  items: { $ref: '#/components/schemas/ReceivingBank' }
       responses:
         '200':
-          description: Saved details and whether a QR has been uploaded.
+          description: The receiving account as it now stands.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminReceivingAccount' }
@@ -2272,7 +2283,8 @@ paths:
         the total fee first. `paidOn` defaults to today in Dhaka and may not be in the future. `note` is for the
         office only. The same `submissionId` again returns the payment already made. 409 `TOTAL_FEE_NOT_SET`,
         `TOTAL_BELOW_PAID`, `TOTAL_BELOW_ASKED`, `ASK_OVER_REMAINING`, `PAYMENT_ASK_LIMIT`, `CLAIM_PENDING`,
-        `CLAIM_REQUEST_CLOSED`, `BANK_REFERENCE_USED` (the bKash or Nagad transaction ID is already on a payment).
+        `CLAIM_REQUEST_CLOSED`, `BANK_REFERENCE_USED` (the bKash or Nagad transaction ID is already on a payment),
+        `PAYMENT_BANK_GONE` (the bank account is no longer in the agency's list).
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -2296,6 +2308,12 @@ paths:
                 txnRef:
                   { type: string, maxLength: 60, description: Optional; bkash and nagad only. }
                 senderNumber: { type: string, description: Optional; bkash and nagad only. }
+                bankId:
+                  {
+                    type: string,
+                    format: uuid,
+                    description: Optional; bank only. The agency's account it went to.,
+                  }
       responses:
         '200':
           description: The payment and the client's ledger.
@@ -11442,6 +11460,7 @@ components:
             type: string,
             description: 'The number a bKash or Nagad payment came from, when written down.',
           }
+        paidTo: { $ref: '#/components/schemas/BankChoice' }
         instalment:
           { type: string, description: "The instalment's name, when the payment went through one." }
         receipt:
@@ -13758,6 +13777,12 @@ components:
             type: string,
             description: 'The Bangladeshi mobile number the money came from. Required for bkash and nagad, refused otherwise.',
           }
+        bankId:
+          {
+            type: string,
+            format: uuid,
+            description: "The agency's bank account the money went to; bank_transfer only. 409 `PAYMENT_BANK_GONE` when it is no longer in the list.",
+          }
         submissionId: { type: string, format: uuid }
         previousSubmissionId: { type: string, format: uuid }
     PaymentClaim:
@@ -13773,6 +13798,7 @@ components:
           paidOn,
           txnRef,
           senderNumber,
+          paidTo,
           receipt,
           submissionId,
           submittedAt,
@@ -13788,6 +13814,9 @@ components:
         txnRef: { type: [string, 'null'] }
         senderNumber:
           { type: [string, 'null'], description: 'The number a bKash or Nagad payment came from.' }
+        paidTo:
+          description: The bank account the client chose, as it was then.
+          oneOf: [{ $ref: '#/components/schemas/BankChoice' }, { type: 'null' }]
         receipt:
           type: object
           required: [mime, size]
@@ -13822,11 +13851,22 @@ components:
             id: { type: string, format: uuid }
             memberCode: { type: string }
             fullName: { type: string }
-    ReceivingAccountDetails:
+    BankChoice:
       type: object
-      required: [accountName, bank, branch, accountNumber, routingNumber]
+      description: One of the agency's bank accounts in short.
+      additionalProperties: false
+      required: [id, bank, branch, accountEnd]
+      properties:
+        id: { type: string, format: uuid }
+        bank: { type: string }
+        branch: { type: string }
+        accountEnd: { type: string, description: The last four characters of the account number. }
+    ReceivingBank:
+      type: object
+      required: [id, accountName, bank, branch, accountNumber, routingNumber]
       additionalProperties: false
       properties:
+        id: { type: string, format: uuid }
         accountName: { type: string, minLength: 1, maxLength: 160 }
         bank: { type: string, minLength: 1, maxLength: 120 }
         branch: { type: string, minLength: 1, maxLength: 120 }
@@ -13858,13 +13898,10 @@ components:
     AdminReceivingAccount:
       type: object
       additionalProperties: false
-      required: [details, wallets, hasQr]
+      required: [banks, wallets, hasQr]
       properties:
         wallets: { $ref: '#/components/schemas/ReceivingWallets' }
-        details:
-          oneOf:
-            - $ref: '#/components/schemas/ReceivingAccountDetails'
-            - { type: 'null' }
+        banks: { type: array, items: { $ref: '#/components/schemas/ReceivingBank' } }
         hasQr: { type: boolean }
     PaymentLedger:
       type: object
@@ -13889,8 +13926,16 @@ components:
         requests: { type: array, items: { $ref: '#/components/schemas/PaymentRequest' } }
         claims: { type: array, items: { $ref: '#/components/schemas/PaymentClaim' } }
         receivingAccountConfigured: { type: boolean, description: Present only in a staff ledger. }
+        bankChoices:
+          description: Present only in a staff ledger. The agency's bank accounts in short.
+          type: array
+          items: { $ref: '#/components/schemas/BankChoice' }
+        receivingBanks:
+          description: Present only in a member ledger. Every bank account the client can pay into; empty unless a request is open or claimed.
+          type: array
+          items: { $ref: '#/components/schemas/ReceivingBank' }
         receivingAccount:
-          description: Present only in a member ledger. Null unless a request is open or claimed and bank details have been set.
+          description: Present only in a member ledger. The main (first) bank account. Null unless a request is open or claimed and bank details have been set.
           oneOf:
             - type: object
               additionalProperties: false

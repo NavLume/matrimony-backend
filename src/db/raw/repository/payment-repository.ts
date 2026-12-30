@@ -12,14 +12,15 @@ import type {
   ClaimReceipt,
   ClaimDecision,
   StaffPaymentClaim,
-  ReceivingAccountDetails,
+  BankChoice,
+  ReceivingBank,
   ReceivingWallets,
 } from '../../../bo/payment.js';
 import type { AskRow } from '../../../bo/payment-ask.js';
 import {
   isWallet,
   NO_WALLETS,
-  receivingAccountSchema,
+  receivingBanksSchema,
   receivingWalletsSchema,
 } from '../../../bo/payment.js';
 import type { Transaction } from '../../config/database.js';
@@ -41,7 +42,7 @@ const PAYMENT_COLUMNS = `p.id, p.stage, p.amount::bigint AS amount, to_char(p.pa
        p.method, p.reference, p.note, p.created_at, p.invoice_name, p.invoice_mime, p.invoice_size,
        p.voided_at, p.void_reason, p.interest_id, a.display_name AS received_by_name,
        o.member_code AS other_code, o.full_name AS other_name, p.receipt_no, r.reference_code,
-       q.sender_number,
+       q.sender_number, q.paid_to,
        (SELECT fi.name FROM matrimony.fee_instalments fi
          WHERE fi.agency_id = r.agency_id AND fi.id = r.instalment_id) AS instalment_name`;
 
@@ -54,8 +55,8 @@ const PAYMENT_JOINS = `FROM matrimony.client_payments p
         AND o.id = CASE WHEN i.sender_profile_id = p.profile_id THEN i.recipient_profile_id ELSE i.sender_profile_id END`;
 
 const CLAIM_COLUMNS = `c.id, c.request_id, c.status, c.method, c.claimed_amount,
-    to_char(c.paid_on, 'YYYY-MM-DD') AS paid_on, c.txn_ref, c.sender_number, c.receipt_key, c.receipt_mime,
-    c.receipt_size, c.submission_id, c.submitted_at, c.updated_at, c.decision_note`;
+    to_char(c.paid_on, 'YYYY-MM-DD') AS paid_on, c.txn_ref, c.sender_number, c.paid_to, c.receipt_key,
+    c.receipt_mime, c.receipt_size, c.submission_id, c.submitted_at, c.updated_at, c.decision_note`;
 const claimRow = (row: Row): PaymentClaim => ({
   id: row.id as string,
   requestId: row.request_id as string,
@@ -65,6 +66,7 @@ const claimRow = (row: Row): PaymentClaim => ({
   paidOn: row.paid_on as string,
   txnRef: row.txn_ref as string | null,
   senderNumber: (row.sender_number as string | null) ?? null,
+  paidTo: (row.paid_to as BankChoice | null) ?? null,
   receipt: { mime: row.receipt_mime as InvoiceType, size: row.receipt_size as number },
   submissionId: row.submission_id as string,
   submittedAt: (row.submitted_at as Date).toISOString(),
@@ -80,6 +82,7 @@ const paymentRow = (row: Row): PaymentRow => ({
   method: row.method as PaymentMethod,
   reference: (row.reference as string | null) ?? null,
   ...(row.sender_number ? { senderNumber: row.sender_number as string } : {}),
+  ...(row.paid_to ? { paidTo: row.paid_to as BankChoice } : {}),
   note: (row.note as string | null) ?? null,
   connection: row.interest_id
     ? {
@@ -413,17 +416,18 @@ export class PaymentRepository {
     requestId: string,
     memberId: string,
     submittedRole: 'member' | 'agent' | 'admin',
-    input: ClaimInput & { amount: number; paidOn: string },
+    input: ClaimInput & { amount: number; paidOn: string; paidTo: BankChoice | null },
     receipt: ClaimReceipt,
   ): Promise<PaymentClaim> {
     const result = await tx.query(
       `INSERT INTO matrimony.payment_claims AS c
          (agency_id, request_id, submitted_by, submitted_role, method, claimed_amount, paid_on,
-          txn_ref, receipt_key, receipt_mime, receipt_size, submission_id, sender_number)
-       VALUES ($1, $2, $3, $12, $4, $5, $6, $7, $8, $9, $10, $11, $13)
+          txn_ref, receipt_key, receipt_mime, receipt_size, submission_id, sender_number, paid_to)
+       VALUES ($1, $2, $3, $12, $4, $5, $6, $7, $8, $9, $10, $11, $13, $14)
        ON CONFLICT (agency_id, request_id) WHERE status = 'pending' DO UPDATE
          SET method = EXCLUDED.method, claimed_amount = EXCLUDED.claimed_amount, paid_on = EXCLUDED.paid_on,
-             txn_ref = EXCLUDED.txn_ref, sender_number = EXCLUDED.sender_number, receipt_key = EXCLUDED.receipt_key, receipt_mime = EXCLUDED.receipt_mime,
+             txn_ref = EXCLUDED.txn_ref, sender_number = EXCLUDED.sender_number, paid_to = EXCLUDED.paid_to,
+             receipt_key = EXCLUDED.receipt_key, receipt_mime = EXCLUDED.receipt_mime,
              submitted_by = EXCLUDED.submitted_by, submitted_role = EXCLUDED.submitted_role,
              receipt_size = EXCLUDED.receipt_size, submission_id = EXCLUDED.submission_id, updated_at = now()
        RETURNING ${CLAIM_COLUMNS}`,
@@ -441,6 +445,7 @@ export class PaymentRepository {
         input.submissionId,
         submittedRole,
         input.senderNumber ?? null,
+        input.paidTo,
       ],
     );
     return claimRow(result.rows[0]!);
@@ -655,23 +660,23 @@ export class PaymentRepository {
 
   async receivingAccount(tx: Transaction, agencyId: string, lock = false) {
     const result = await tx.query(
-      `SELECT details, qr_key, wallets FROM matrimony.payment_receiving_accounts WHERE agency_id = $1${lock ? ' FOR UPDATE' : ''}`,
+      `SELECT banks, qr_key, wallets FROM matrimony.payment_receiving_accounts WHERE agency_id = $1${lock ? ' FOR UPDATE' : ''}`,
       [agencyId],
     );
-    const details = receivingAccountSchema.safeParse(result.rows[0]?.details);
+    const saved = receivingBanksSchema.safeParse({ banks: result.rows[0]?.banks });
     const wallets = receivingWalletsSchema.safeParse(result.rows[0]?.wallets);
     return {
-      details: details.success ? details.data : null,
+      banks: saved.success ? saved.data.banks : [],
       wallets: wallets.success ? wallets.data : NO_WALLETS,
       qrKey: (result.rows[0]?.qr_key as string | null) ?? null,
     };
   }
 
-  async setReceivingAccount(tx: Transaction, agencyId: string, details: ReceivingAccountDetails) {
+  async setReceivingBanks(tx: Transaction, agencyId: string, banks: readonly ReceivingBank[]) {
     await tx.query(
-      `INSERT INTO matrimony.payment_receiving_accounts (agency_id, details) VALUES ($1, $2)
-       ON CONFLICT (agency_id) DO UPDATE SET details = EXCLUDED.details`,
-      [agencyId, details],
+      `INSERT INTO matrimony.payment_receiving_accounts (agency_id, banks) VALUES ($1, $2)
+       ON CONFLICT (agency_id) DO UPDATE SET banks = EXCLUDED.banks`,
+      [agencyId, JSON.stringify(banks)],
     );
   }
 
@@ -903,6 +908,7 @@ export class PaymentRepository {
       submissionId?: string;
       txnRef?: string;
       senderNumber?: string;
+      paidTo?: BankChoice | null;
     },
   ): Promise<{ paymentId: string; claimId: string } | 'closed' | 'referenceUsed'> {
     const { paidOn, method } = input;
@@ -915,8 +921,8 @@ export class PaymentRepository {
     const claim = await tx.query(
       `INSERT INTO matrimony.payment_claims
          (agency_id, request_id, method, claimed_amount, paid_on, status, submitted_by, submitted_role, decided_by, decided_at,
-          submission_id, txn_ref, sender_number)
-       VALUES ($1, $2, $7, $3, $4, 'confirmed', $5, $6, $5, now(), $8, $9, $10) RETURNING id`,
+          submission_id, txn_ref, sender_number, paid_to)
+       VALUES ($1, $2, $7, $3, $4, 'confirmed', $5, $6, $5, now(), $8, $9, $10, $11) RETURNING id`,
       [
         agencyId,
         request.id,
@@ -928,6 +934,7 @@ export class PaymentRepository {
         input.submissionId ?? null,
         input.txnRef ?? null,
         input.senderNumber ?? null,
+        input.paidTo ?? null,
       ],
     );
     const credit = await tx.query(

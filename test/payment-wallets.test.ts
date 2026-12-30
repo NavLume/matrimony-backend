@@ -52,6 +52,11 @@ await test('a wallet claim needs the number it came from and a transaction ID; a
   assert.equal(good.data?.senderNumber, '01712345678');
   assert.equal(good.data?.txnRef, 'BL7X2K9QA1');
   assert.ok(claim({ method: 'bank_transfer' }).success);
+  // The bank account it went to belongs to a bank transfer only.
+  assert.equal(claim({ method: 'bank_transfer', bankId: submissionId }).data?.bankId, submissionId);
+  assert.deepEqual(problems(claim({ method: 'bangla_qr', bankId: submissionId })), [
+    'bankId:invalid',
+  ]);
   assert.equal(claim({ method: 'bank_transfer', txnRef: 'লেনদেন-৪২' }).data?.txnRef, 'লেনদেন-৪২');
   assert.deepEqual(problems(claim({ method: 'bank_transfer', senderNumber: '01712345678' })), [
     'senderNumber:invalid',
